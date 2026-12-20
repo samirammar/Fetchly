@@ -1,0 +1,175 @@
+{
+  "id": "_OBlgSz8sSM",
+  "title": "Charlie bit my finger - again !",
+  "channel": "HDCYT",
+  "uploader": "HDCYT",
+  "duration": 56,
+  "thumbnail": "https://i.ytimg.com/vi/_OBlgSz8sSM/hqdefault.jpg",
+  "extractor": "youtube",
+  "formats": [
+    {
+      "format_id": "sb3",
+      "ext": "mhtml",
+      "width": 48,
+      "height": 27,
+      "fps": 1.7857142857142858,
+      "vcodec": "none",
+      "acodec": "none",
+      "filesize_approx": null
+    },
+    {
+      "format_id": "sb2",
+      "ext": "mhtml",
+      "width": 60,
+      "height": 45,
+      "fps": 1.0178571428571428,
+      "vcodec": "none",
+      "acodec": "none",
+      "filesize_approx": null
+    },
+    {
+      "format_id": "sb1",
+      "ext": "mhtml",
+      "width": 120,
+      "height": 90,
+      "fps": 1.0178571428571428,
+      "vcodec": "none",
+      "acodec": "none",
+      "filesize_approx": null
+    },
+    {
+      "format_id": "sb0",
+      "ext": "mhtml",
+      "width": 240,
+      "height": 180,
+      "fps": 1.0178571428571428,
+      "vcodec": "none",
+      "acodec": "none",
+      "filesize_approx": null
+    },
+    {
+      "format_id": "233",
+      "ext": "mp4",
+      "vcodec": "none",
+      "has_drm": false
+    },
+    {
+      "format_id": "234",
+      "ext": "mp4",
+      "vcodec": "none",
+      "has_drm": false
+    },
+    {
+      "format_id": "139",
+      "ext": "m4a",
+      "width": null,
+      "height": null,
+      "fps": null,
+      "vcodec": "none",
+      "acodec": "mp4a.40.5",
+      "filesize": 341917,
+      "filesize_approx": 341914,
+      "has_drm": false
+    },
+    {
+      "format_id": "140",
+      "ext": "m4a",
+      "width": null,
+      "height": null,
+      "fps": null,
+      "vcodec": "none",
+      "acodec": "mp4a.40.2",
+      "filesize": 904950,
+      "filesize_approx": 904947,
+      "has_drm": false
+    },
+    {
+      "format_id": "269",
+      "ext": "mp4",
+      "width": 192,
+      "height": 144,
+      "fps": 30.0,
+      "vcodec": "avc1.4D400C",
+      "acodec": "none",
+      "has_drm": false
+    },
+    {
+      "format_id": "160",
+      "ext": "mp4",
+      "width": 192,
+      "height": 144,
+      "fps": 30,
+      "vcodec": "avc1.4D400C",
+      "acodec": "none",
+      "filesize": 349187,
+      "filesize_approx": 349183,
+      "has_drm": false
+    },
+    {
+      "format_id": "229",
+      "ext": "mp4",
+      "width": 320,
+      "height": 240,
+      "fps": 30.0,
+      "vcodec": "avc1.4D400D",
+      "acodec": "none",
+      "has_drm": false
+    },
+    {
+      "format_id": "133",
+      "ext": "mp4",
+      "width": 320,
+      "height": 240,
+      "fps": 30,
+      "vcodec": "avc1.4D400D",
+      "acodec": "none",
+      "filesize": 676866,
+      "filesize_approx": 676861,
+      "has_drm": false
+    },
+    {
+      "format_id": "230",
+      "ext": "mp4",
+      "width": 480,
+      "height": 360,
+      "fps": 30.0,
+      "vcodec": "avc1.4D401E",
+      "acodec": "none",
+      "has_drm": false
+    },
+    {
+      "format_id": "134",
+      "ext": "mp4",
+      "width": 480,
+      "height": 360,
+      "fps": 30,
+      "vcodec": "avc1.4D401E",
+      "acodec": "none",
+      "filesize": 1212926,
+      "filesize_approx": 1212922,
+      "has_drm": false
+    },
+    {
+      "format_id": "231",
+      "ext": "mp4",
+      "width": 640,
+      "height": 480,
+      "fps": 30.0,
+      "vcodec": "avc1.4D401E",
+      "acodec": "none",
+      "has_drm": false
+    },
+    {
+      "format_id": "135",
+      "ext": "mp4",
+      "width": 640,
+      "height": 480,
+      "fps": 30,
+      "vcodec": "avc1.4D401E",
+      "acodec": "none",
+      "filesize": 2128569,
+      "filesize_approx": 2128565,
+      "has_drm": false
+    }
+  ]
+}
