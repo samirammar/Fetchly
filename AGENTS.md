@@ -1,0 +1,171 @@
+# AGENTS.md — Fetchly Agent Guide
+
+This is the standard entry point for any AI coding agent working in this repository. Read it completely before making changes.
+
+## 1. Project Overview
+
+**Fetchly** is a lightweight desktop app (Snaptube-like, **YouTube only**) that:
+
+- Plays YouTube videos in-app through the official embedded player.
+- Downloads a single video at a chosen quality (best / 1080p / 720p / 480p / 360p) or audio-only M4A.
+- Downloads a full or partial playlist as grouped, numbered jobs.
+- Searches YouTube or opens pasted YouTube URLs.
+- Manages a persistent download queue (pause/resume/cancel/retry, safe restart).
+- Indexes completed downloads in a local library with local playback, reveal-in-folder, and delete.
+
+**Stack (fixed, D-001):** Tauri 2 + Leptos 0.8 (CSR, Rust/WASM) + Trunk + organized CSS + Rust + SQLite (`sqlx`). No Node.js, Vite, React, or Tailwind.
+
+**Target platforms for v1.0 (D-010):** Windows 10/11 and Linux (Ubuntu 22.04+). macOS and auto-update are Backlog.
+
+Current project status: planning complete, no feature code implemented yet. The repository contains the Tauri 2 + Leptos 0.8 + Trunk starter.
+
+## 2. Documentation Map & Reading Order
+
+1. **`AGENTS.md`** (this file) — rules and workflow.
+2. **`docs/PROGRESS.md`** — the **single source of truth** for task status, gates, decisions, open decisions, blockers, and the execution log. Read it at the start of every session.
+3. **`docs/implementation_plan.md`** — full architecture, flows, testing strategy, security constraints, and all 55 tasks.
+4. **The current task file** under `docs/tasks/phase-*/T-xxx-*.md`.
+5. **`docs/tasks/_TEMPLATE.md`** — template for any new task.
+
+`docs/snaptube_desktop_project_analysis.md` is a broader legacy background reference and is **not authoritative**; the plan is `docs/implementation_plan.md`.
+
+All documentation and code are written in **English**. The application UI is bilingual Arabic/English with RTL support.
+
+## 3. Current State & Next Task
+
+- **Phase:** 0 — Technical Proof of Concept (PoC)
+- **Next task:** `docs/tasks/phase-0-poc/T-001-dev-environment.md` (Development Environment Setup & Tauri 2 Verification)
+- **Gate G0:** closed until T-001..T-004 complete, `docs/poc_report.md` is written, and an explicit **Go** decision is recorded in `docs/PROGRESS.md`. **T-101 must not start before G0.**
+- **Backlog (Phase 8):** postponed; start only after T-706 and an explicit product decision.
+
+## 4. Mandatory Workflow for Every Task
+
+1. **Select the task:** take the first unfinished core MVP task in phase order (0 → 7) whose dependencies in the task header are all ✅ and whose phase gate requirement is satisfied. Parallel exceptions are listed in `docs/PROGRESS.md` §2.1.
+2. **Start:** read the full task file. Change status to `🔄 In progress` in the **task file header** and in the **tracking table** in `docs/PROGRESS.md`. Record the start date and owner in the task's `Execution Log`, and add a row to the `Execution Log` in `docs/PROGRESS.md`.
+3. **Implement strictly within scope:** follow `Implementation Steps` and `Scope`. Do not add out-of-scope work to the same task.
+4. **Create a new task for out-of-scope work:** copy `docs/tasks/_TEMPLATE.md` to `docs/tasks/phase-X-.../T-XXX-short-slug.md`, fill it in, add it to `docs/PROGRESS.md` and to the plan, and record why in the execution log.
+5. **Test:** add/update the tests listed in the task and run `cargo fmt --check`, `cargo clippy`, and `cargo test` for the affected package scope. Never rely on internet access in automated tests; use fixtures and the fake engine.
+6. **Complete:** verify every `Definition of Done` checkbox. Fill the task's `Execution Log` (what changed, deviations, decisions, files, test commands/results, technical debt). Set status to `✅ Completed` in the task file **and** in `docs/PROGRESS.md`, update the dashboard and gates, and add an execution log row.
+7. **Blocked:** if stopped by a dependency, decision, or environment issue, set status to `⛔ Blocked`, document the blocker in `docs/PROGRESS.md` §8, and state what is needed.
+8. **Deviations:** any scope, architecture, or dependency change is recorded in the Decision Log in `docs/PROGRESS.md` and reflected in `docs/implementation_plan.md` when needed.
+
+The task file header status and the tracking table status in `docs/PROGRESS.md` **must always match**.
+
+### Status symbols
+| Symbol | Status |
+|---|---|
+| ⬜ | Not started |
+| 🔄 | In progress |
+| 🧪 | Ready for review |
+| ✅ | Completed |
+| ⛔ | Blocked |
+| ⏸️ | Postponed (optional/backlog) |
+
+## 5. Non-Negotiable Rules
+
+### Security & compliance
+- Never bypass DRM, paywalls, login walls, age/geo restrictions, or authentication. No private/members-only content. No cookie/session extraction. No unofficial logins.
+- Online playback uses **only** the official YouTube IFrame embed. Never extract stream URLs for viewing. Never block ads.
+- Do not download live streams in v1; reject them with a clear message.
+- Do not store or log secrets, tokens, or cookies. No telemetry, no remote logging, no cloud sync. The only network traffic is YouTube via the official player and `yt-dlp` for public content.
+- External tools:
+  - Always invoke `yt-dlp` / `FFmpeg` as external processes with **explicit argument arrays** via process APIs. **Never** build shell command strings or concatenate user input.
+  - Always use `--ignore-config` and place `--` before any URL passed to `yt-dlp`.
+  - Use `stdin(null)`, timeouts, cancellation, and process-tree termination. Never expose raw stderr to the UI; map to `ErrorCode`/`ApiError`.
+- Never pass file paths or raw engine options from the UI to the core. UI sends IDs/enums only; validation is authoritative in Rust.
+- Path safety: all generated output paths must stay inside the configured download root; sanitize names for Windows and Linux; never overwrite user files; require explicit confirmation before permanent deletion.
+- Local media is served only through the custom `fetchly-media://` protocol for indexed library records with Range support. Do not use public `asset:` access.
+- Keep Tauri capabilities at least privilege. Add permissions only when a task requires them and justify them. Restrict the opener to validated YouTube links.
+- Never mark a download `Completed` until the final file exists and its path is verified.
+- Never auto-start or auto-resume downloads on app startup. Interrupted `running` jobs become `paused` (T-404).
+- No CI tests that touch the internet or external sites. Use `test-assets/fixtures` and `test-support/fake-engine`.
+
+### Code & conventions
+- Keep Tauri commands thin: validate input → call a service → map result/error. No business logic in commands.
+- Keep yt-dlp/FFmpeg-specific parsing inside `src-tauri/src/adapters/`; never leak raw engine types into shared DTOs or the UI.
+- Shared DTOs live in `crates/shared` (`fetchly-shared`) with `serde` only and `#[serde(rename_all = "camelCase")]`. No Tauri/Leptos/Tokio dependencies there.
+- Core layout: `src-tauri/src/{app,domain,services,adapters,repositories,database,errors}`. UI layout: `src/{app,features,components,state,ipc,i18n}`. Follow the module skeleton in the plan and task files.
+- Use `sqlx` with runtime queries (no build-time `DATABASE_URL`) and `sqlx::migrate!`; SQLite with WAL and foreign keys; UTC ISO-8601 timestamps.
+- Errors: `ApiError` + `ErrorCode` with stable message keys and suggested actions; no raw stderr. Logs are rotating and local, sanitized of paths/secrets.
+- UI: Leptos 0.8 CSR, hash routing, CSS with design tokens/variables in `styles.css`, logical CSS properties for RTL, system fonts/local SVG icons only, no CDN assets. Support Arabic/English and light/dark/system themes.
+- Accessible UI: keyboard navigation, visible focus, focus trap in dialogs, ARIA attributes where needed, respect `prefers-reduced-motion`.
+- Every task must leave `cargo fmt --check`, `cargo clippy` (as applicable to the target), and relevant tests passing.
+
+## 6. Architecture Decisions (Summary)
+
+| ID | Decision |
+|---|---|
+| D-001 | Tauri 2 + Leptos 0.8 (CSR) + Trunk + CSS + Rust + SQLite (`sqlx`) |
+| D-002 | Official embedded YouTube player for online viewing; bridge decided by T-003 |
+| D-003 | `yt-dlp` + `FFmpeg` behind isolated shell-free adapter |
+| D-004 | External engines (PATH or user-set path); not bundled in v1 |
+| D-005 | SQLite via `sqlx` (runtime queries + migrations, WAL) |
+| D-006 | Shared crate `crates/shared` (`fetchly-shared`), serde only, camelCase |
+| D-007 | Local playback via custom `fetchly-media://` protocol (library records only, Range) |
+| D-008 | Unified `ApiError` + `ErrorCode`, message keys, no raw stderr |
+| D-009 | No telemetry; rotating sanitized local logs |
+| D-010 | v1.0 targets Windows 10/11 + Linux (Ubuntu 22.04+); macOS and auto-update are Backlog |
+| D-011 | Scope is YouTube only: in-app playback + video/playlist downloads |
+
+Full details and the Decision Log are in `docs/implementation_plan.md` and `docs/PROGRESS.md`.
+
+## 7. Repository Layout (Target)
+
+```text
+Fetchly/
+├─ AGENTS.md
+├─ docs/
+│  ├─ implementation_plan.md
+│  ├─ PROGRESS.md
+│  ├─ tasks/_TEMPLATE.md
+│  ├─ tasks/phase-0-poc/ … phase-8-backlog/
+│  └─ analysis/reference docs (dev-environment.md, poc_report.md, qa-matrix.md, …)
+├─ Cargo.toml                  # workspace + fetchly-ui package
+├─ Trunk.toml / index.html / styles.css
+├─ crates/shared/              # fetchly-shared DTOs
+├─ test-support/fake-engine/   # offline fake yt-dlp engine
+├─ test-assets/                # fixtures + generated sample.mp4
+├─ src/                        # Leptos UI
+├─ src-tauri/                  # Rust core, migrations, capabilities, tests
+└─ .github/workflows/ci.yml
+```
+
+## 8. Commands (Reference)
+
+Commands become fully available as the relevant tasks are completed; verify exact package/target commands in each task file and README:
+
+```bash
+# Run the desktop app in development (Tauri invokes `trunk serve` for the UI)
+cargo tauri dev
+
+# Build the Leptos UI only
+trunk build
+
+# Check core / shared workspace packages
+cargo check -p fetchly -p fetchly-shared
+
+# Check UI for WASM
+cargo check -p fetchly-ui --target wasm32-unknown-unknown
+
+# Format check / lint / tests
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test -p fetchly-shared
+cargo test -p fetchly
+```
+
+External tools required on the machine (not bundled): `yt-dlp`, `ffmpeg`, Rust stable with `wasm32-unknown-unknown`, `trunk`, and Tauri CLI v2. Record versions in `docs/dev-environment.md` (T-001).
+
+## 9. Open Decisions
+
+Tracked in `docs/PROGRESS.md` §6 (license, bundling engines, minimum OS versions, macOS in v1, MP3/subtitles in v1). They do not block starting T-001. Do not silently change the assumed defaults; when resolving one, update the Decision Log and `docs/implementation_plan.md` §10.
+
+## 10. Agent Checklist Before Any Change
+
+- [ ] Read `docs/PROGRESS.md` and the current task file.
+- [ ] Confirm dependencies and gate requirements are satisfied.
+- [ ] Update task status to `🔄 In progress` and log the start.
+- [ ] Stay within the task scope; create a new task for anything extra.
+- [ ] Follow all non-negotiable security rules.
+- [ ] Add/run tests and fmt/clippy checks.
+- [ ] Update the task file (`Definition of Done`, `Execution Log`, status) and `docs/PROGRESS.md` (status, dashboard, execution log, gates if applicable).

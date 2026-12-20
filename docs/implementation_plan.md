@@ -1,0 +1,351 @@
+# Fetchly Implementation Plan — YouTube Desktop Player & Downloader
+
+**Document type:** Detailed implementation plan (version 2.0 — YouTube-only scope)  
+**Version:** 2.0  
+**Date:** December 20, 2026  
+**Supersedes:** v1.0 multi-platform plan  
+**Background document:** [snaptube_desktop_project_analysis.md](snaptube_desktop_project_analysis.md) (broader analysis reference; some parts are outside this plan's scope)  
+**Execution tracking file (single source of truth for status):** [PROGRESS.md](PROGRESS.md)
+
+> **Working rule:** Task status is never managed in this file; it is managed only in [`docs/PROGRESS.md`](PROGRESS.md) and at the top of each task file. This file describes "what and why"; PROGRESS describes "where we are now".
+
+---
+
+## 1. Goal and Scope
+
+**Fetchly** is a lightweight desktop app similar to Snaptube but **dedicated to YouTube only**:
+
+1. **Plays YouTube videos inside the app** through the official embedded player (IFrame Embed) — no stream URL extraction for viewing.
+2. **Downloads a single video** ("episode") at the best available quality or a selected quality (up to 1080p/720p/480p/360p) or **audio only M4A**.
+3. **Downloads a full playlist or selected playlist entries** as linked jobs inside an organized, numbered playlist folder.
+4. Searches YouTube videos by keyword or opens a pasted URL.
+5. Manages a **download queue** (progress, speed, pause, resume, cancel, retry, safe restart).
+6. Keeps a **local library** of downloaded videos with local playback, reveal-in-folder, and delete.
+
+### In scope for v1
+- YouTube only (videos, Shorts as videos, playlists, search).
+- Viewing through the official embedded player.
+- Public content available without signing in.
+- Downloading through `yt-dlp` + muxing through `FFmpeg` (two external engines).
+- Arabic/English UI with RTL, light/dark/system themes.
+- Windows 10/11 and Linux (Ubuntu 22.04+ or equivalent).
+
+### Out of scope for v1 (deferred or rejected)
+- **Always rejected:** bypassing DRM, protection, or paywalls; extracting cookies/sessions; stolen or unofficial accounts; telemetry or sending data anywhere.
+- **Deferred (Backlog):** other platforms (Facebook/Instagram/TikTok...) — removed from the core plan; automatic app updates (T-801); macOS (T-802); automatic engine installation/updates (T-803); MP3/metadata tags (T-804); subtitles (T-805).
+- **Permanently out of scope for v1:** live stream downloading, private/members-only/age-restricted/geo-restricted content, full-channel downloads, custom filename templates, proxies, user accounts, cloud sync.
+
+### MVP success definition
+A new user can — after installing `yt-dlp` and `FFmpeg` — paste a video or playlist URL or search, watch the video inside the app, download the video or playlist at a chosen quality, follow and control progress, then find the file in the library and play it locally — all with local data only and a polished Arabic UI.
+
+---
+
+## 2. Core Architecture Decisions
+
+| Decision | Choice | Notes |
+|---|---|---|
+| **D-001 Stack** | Tauri 2 + Leptos 0.8 (CSR — Rust/WASM) + Trunk + Rust + SQLite | The stack already present in the repository; no Node.js/Vite/Tailwind |
+| **D-002 Playback** | The official embedded player (IFrame Embed) is the only way to watch online | PoC T-003 determines the control bridge (postMessage or iframe_api); no stream URL extraction |
+| **D-003 Engines** | `yt-dlp` for metadata/downloads and `FFmpeg` for muxing behind an isolated adapter | Invoked as an external process with argument arrays, `--ignore-config`, `--` before URLs, no shell |
+| **D-004 Engine provisioning** | External engines discovered from PATH or a user-set path; not bundled in v1 | Automatic installation is Backlog T-803 |
+| **D-005 Database** | Local SQLite via `sqlx` (runtime queries + `migrate!`) | WAL, foreign keys, UTC timestamps |
+| **D-006 Types** | Shared crate `crates/shared` (`fetchly-shared`) with serde only | Used by both UI and core; camelCase |
+| **D-007 Local media** | Custom Tauri protocol `fetchly-media://` serving only library records + Range | No public `asset:` protocol and no paths from the UI |
+| **D-008 Error handling** | Unified `ApiError` + `ErrorCode` with message keys and a suggested action | No raw stderr shown to users |
+| **D-009 Privacy** | Local data only, no telemetry or accounts, rotating local logs | No network except YouTube through the player and yt-dlp |
+| **D-010 Initial release** | Windows + Linux; macOS and auto-update are Backlog | Minimum versions: Windows 10 1903+, Ubuntu 22.04+ |
+| **D-011 v2.0 scope** | Drop the multi-platform scope; YouTube only (playback + video/playlist download) | User request; old tasks deleted and replaced |
+
+### Architecture principles
+- **Rust core** is split into: `domain` (types and rules), `services` (orchestration), `adapters` (yt-dlp/FFmpeg/processes), `repositories` (SQLite), `app` (Tauri commands/state/events).
+- **No business logic in Tauri commands**: only input validation → call service → map result/error.
+- **Viewing and playback are separate:** the embedded YouTube player for online viewing (T-205), a local `<video>` player over the library protocol (T-504).
+- **yt-dlp work is isolated:** any change in its output is handled inside `adapters` without leaking raw types to the UI.
+- **No automatic download start after app restart**; interrupted jobs become "paused" and wait for user action (T-404).
+
+### Target repository structure
+
+```text
+Fetchly/
+├─ AGENTS.md                           ← agent entry point and workflow rules
+├─ docs/
+│  ├─ implementation_plan.md          ← this file
+│  ├─ PROGRESS.md                     ← orchestrator procedure and single source of truth for status
+│  ├─ snaptube_desktop_project_analysis.md
+│  ├─ dev-environment.md              ← T-001
+│  ├─ poc_report.md                   ← T-004
+│  ├─ qa-matrix.md                    ← T-702
+│  ├─ engine-setup.md / user-guide.md / usage-policy.md   ← T-705
+│  ├─ release-notes-1.0.md            ← T-706
+│  └─ tasks/
+│     ├─ _TEMPLATE.md
+│     ├─ phase-0-poc/ … phase-8-backlog/
+├─ Cargo.toml                         ← workspace + UI package fetchly-ui
+├─ Trunk.toml / index.html / styles.css
+├─ crates/
+│  └─ shared/                         ← fetchly-shared (DTOs, serde only)
+├─ test-support/
+│  └─ fake-engine/                    ← fake engine for tests (T-107)
+├─ test-assets/
+│  ├─ fixtures/                       ← JSON/error/progress samples
+│  └─ sample.mp4                      ← generated test media
+├─ src/                               ← Leptos UI
+│  ├─ main.rs / app.rs
+│  ├─ app/            (router, shell, theme)
+│  ├─ features/       (home, watch, playlist, player, downloads, library, settings, about)
+│  ├─ components/     (button, modal, toast, progress, states…)
+│  ├─ state/ / ipc/ / i18n/
+├─ src-tauri/
+│  ├─ Cargo.toml                      ← fetchly (fetchly_lib)
+│  ├─ migrations/
+│  ├─ capabilities/
+│  ├─ icons/
+│  ├─ src/
+│  │  ├─ lib.rs / main.rs
+│  │  ├─ app/         (state, error, events, commands/)
+│  │  ├─ domain/      (youtube_url, quality, download_state)
+│  │  ├─ services/    (engine_manager, download_manager, playlist_*, library_*, settings, notifications, updater)
+│  │  ├─ adapters/    (process_runner, youtube_metadata, playlist_metadata, search, download_engine)
+│  │  ├─ repositories/ / database/ / errors/ / logging / media_protocol
+│  └─ tests/
+└─ .github/workflows/ci.yml           ← T-701
+```
+
+---
+
+## 3. System Flows
+
+### 3.1 Viewing
+URL or search → `youtube_url` normalizes the URL (T-201) → the Watch page (T-206) fetches `youtube_video_info` (T-202) and loads the official player (T-205) → the user watches and controls playback (play/pause/seek/volume). If the video disables embedding → message + "Open on YouTube" + "Download" (downloading remains possible where the engine allows it).
+
+### 3.2 Single video download
+Quality dialog (T-307) shows only actually available qualities + audio-only M4A → `download_start_single` → `DownloadManager` (T-303) inserts a job into SQLite and launches `yt-dlp` through the adapter (T-302) with explicit arguments → progress/state events to the UI (T-306) → on completion the file is recorded in the library (T-501).
+
+### 3.3 Playlist download
+`youtube_playlist_info` (T-203) → playlist panel (T-207) for full/partial selection → `playlist_plan` (T-401) shows what will be downloaded/skipped → `download_start_playlist` (T-402) creates item jobs inside the folder `<playlist title> [<playlist_id>]` numbered `001 - <title> [<id>]` → the global queue runs them (one item failing does not stop the rest) → the group UI (T-403) shows the summary and allows retrying failed items.
+
+### 3.4 Library and local playback
+Job completion → `library_items` record (T-501) → Library page (T-503) → playback through `<video>` from `fetchly-media://item/<id>` (T-502 with Range) → local player (T-504); reveal-in-folder/delete through safe operations (T-505).
+
+### 3.5 Job state machine
+
+```text
+queued ──► running ──► completed
+  │           │  │
+  │           │  ├──► failed ──(retry)──► queued
+  │           │  ├──► paused ──(resume)─► queued (yt-dlp --continue)
+  │           │  └──► canceled
+  └───────────┴──(cancel from queued/running/paused)──► canceled
+On startup: running ──► paused (reason: interrupted by app shutdown) — no auto-start
+```
+
+### 3.6 Compact data schema (T-103)
+- `settings(key, value, updated_at)`
+- `downloads(id, video_id, playlist_id, playlist_index, title, channel, duration_sec, preset, audio_only, status, progress, downloaded_bytes, total_bytes, speed_bps, eta_sec, dest_dir, file_path, error_code, error_message, retry_count, created_at, started_at, finished_at)`
+- `playlists(id, title, uploader, item_count, source_url, created_at)`
+- `library_items(id, download_id, video_id, playlist_id, playlist_index, title, channel, duration_sec, file_path, file_size_bytes, status, quality, format, downloaded_at)`
+
+---
+
+## 4. Phase Overview
+
+| Phase | Folder | Tasks | Estimate | Gate |
+|---|---|---:|---:|---|
+| 0 — Technical Proof of Concept (PoC) | `tasks/phase-0-poc/` | 4 | 16–22 h | **G0:** PoC report + Go decision |
+| 1 — Foundation & Architecture | `tasks/phase-1-foundation/` | 7 | 24–33 h | **G1:** Architecture + DB + settings + IPC + UI shell + fake engine |
+| 2 — YouTube Data & Playback | `tasks/phase-2-youtube-playback/` | 8 | 28–38 h | **G2:** Watch + search + playlists working |
+| 3 — Download Engine & Queue | `tasks/phase-3-download-engine/` | 8 | 32–42 h | **G3:** Full single-video flow from URL to file |
+| 4 — Playlist Downloads & Resilience | `tasks/phase-4-playlist-resilience/` | 5 | 20–27 h | **G4:** Playlists + resume + clear errors |
+| 5 — Library & Local Playback | `tasks/phase-5-library/` | 5 | 19–27 h | **G5:** Library + local playback + safe delete |
+| 6 — Product & Polish | `tasks/phase-6-product/` | 7 | 22–31 h | **G6:** Settings + i18n/RTL + accessibility + notifications + diagnostics + performance |
+| 7 — Testing, Packaging & 1.0 Release | `tasks/phase-7-release/` | 6 | 21–32 h | **G7:** Green CI + QA + packages + 1.0 release |
+| **MVP Total** | — | **50 tasks** | **182–252 h** | — |
+| 8 — Optional Backlog (Post-MVP) | `tasks/phase-8-backlog/` | 5 | 25–41 h | After 1.0 and an explicit product decision |
+
+> Estimates are approximate for one developer familiar with Rust/Leptos. 182–252 hours ≈ 4.5–6.3 full-time work weeks (40 h/week) or 9–13 weeks at 20 h/week. Testing inside each task is included. The Backlog is separate and not part of the baseline estimate.
+
+---
+
+## 5. Task List per Phase
+
+### Phase 0 — Technical Proof of Concept (PoC)
+| ID | Task | Estimate |
+|---|---|---:|
+| [T-001](tasks/phase-0-poc/T-001-dev-environment.md) | Development Environment Setup & Tauri 2 Verification | 3–4 h |
+| [T-002](tasks/phase-0-poc/T-002-external-engine-poc.md) | Isolated yt-dlp Engine Proof of Concept | 4–6 h |
+| [T-003](tasks/phase-0-poc/T-003-embedded-player-poc.md) | In-App YouTube Playback Proof of Concept | 4–5 h |
+| [T-004](tasks/phase-0-poc/T-004-download-mux-playlist-poc.md) | Download, Mux, Playlist PoC & G0 Report | 5–7 h |
+
+### Phase 1 — Foundation & Architecture
+| ID | Task | Dependencies | Estimate |
+|---|---|---|---:|
+| [T-101](tasks/phase-1-foundation/T-101-stack-restructure.md) | Repository Restructure & Stack Setup | T-004 + G0 | 3–4 h |
+| [T-102](tasks/phase-1-foundation/T-102-shared-domain-types.md) | Shared Domain Model & DTOs | T-101 | 3–4 h |
+| [T-103](tasks/phase-1-foundation/T-103-database-migrations.md) | SQLite Layer, Migrations & Repositories | T-102 | 4–6 h |
+| [T-104](tasks/phase-1-foundation/T-104-settings-service.md) | Settings Service & Application Paths | T-103 | 3–4 h |
+| [T-105](tasks/phase-1-foundation/T-105-ipc-state-events.md) | IPC Bridge, Errors & Events | T-102, T-103, T-104 | 4–5 h |
+| [T-106](tasks/phase-1-foundation/T-106-ui-shell.md) | UI Shell, Routing, Theme & RTL Foundation | T-101, T-105 | 4–6 h |
+| [T-107](tasks/phase-1-foundation/T-107-test-fixtures-fake-engine.md) | Local Test Fixtures & Fake Engine | T-101, T-102 | 3–4 h |
+
+### Phase 2 — YouTube Data & Playback
+| ID | Task | Dependencies | Estimate |
+|---|---|---|---:|
+| [T-201](tasks/phase-2-youtube-playback/T-201-youtube-url-parser.md) | YouTube URL Parser & Normalizer | T-102 | 2–3 h |
+| [T-202](tasks/phase-2-youtube-playback/T-202-video-metadata-adapter.md) | Video Metadata Adapter via yt-dlp | T-201, T-105, T-107 | 4–5 h |
+| [T-203](tasks/phase-2-youtube-playback/T-203-playlist-metadata-adapter.md) | Playlist Metadata Adapter | T-202 | 3–4 h |
+| [T-204](tasks/phase-2-youtube-playback/T-204-search-adapter.md) | YouTube Search Adapter | T-202, T-107 | 3–4 h |
+| [T-205](tasks/phase-2-youtube-playback/T-205-embedded-player-bridge.md) | Embedded YouTube Player Bridge Component | T-106 + T-003 findings | 4–6 h |
+| [T-206](tasks/phase-2-youtube-playback/T-206-watch-page.md) | Watch Page & Video Info | T-205, T-202 | 4–5 h |
+| [T-207](tasks/phase-2-youtube-playback/T-207-playlist-panel.md) | Playlist Panel & Entry Navigation | T-203, T-206 | 4–5 h |
+| [T-208](tasks/phase-2-youtube-playback/T-208-home-search-ui.md) | Home Page & Search | T-204, T-206 | 4–6 h |
+
+### Phase 3 — Download Engine & Queue
+| ID | Task | Dependencies | Estimate |
+|---|---|---|---:|
+| [T-301](tasks/phase-3-download-engine/T-301-engine-manager.md) | External Engine Manager & Safe Process Runner | T-104, T-107 | 4–5 h |
+| [T-302](tasks/phase-3-download-engine/T-302-download-engine-adapter.md) | Download Engine Adapter: Arguments & Progress Parsing | T-301, T-107 | 5–7 h |
+| [T-303](tasks/phase-3-download-engine/T-303-download-manager-queue.md) | Download Manager & Queue | T-302, T-103, T-104 | 6–8 h |
+| [T-304](tasks/phase-3-download-engine/T-304-quality-output-planner.md) | Quality Presets & Safe Output Path Planning | T-102, T-104 | 3–4 h |
+| [T-305](tasks/phase-3-download-engine/T-305-download-ipc.md) | Download IPC Commands | T-303, T-304, T-105 | 3–4 h |
+| [T-306](tasks/phase-3-download-engine/T-306-downloads-page.md) | Downloads Page & Job Actions | T-305, T-106 | 5–6 h |
+| [T-307](tasks/phase-3-download-engine/T-307-format-picker-dialog.md) | Quality Picker Dialog & Start Download | T-305, T-206, T-304 | 3–4 h |
+| [T-308](tasks/phase-3-download-engine/T-308-single-video-e2e.md) | Single-Video Flow End-to-End Closure | T-305, T-306, T-307 | 3–4 h |
+
+### Phase 4 — Playlist Downloads & Resilience
+| ID | Task | Dependencies | Estimate |
+|---|---|---|---:|
+| [T-401](tasks/phase-4-playlist-resilience/T-401-playlist-download-planner.md) | Playlist Download Planner | T-203, T-303, T-304 | 4–5 h |
+| [T-402](tasks/phase-4-playlist-resilience/T-402-playlist-queue-bulk.md) | Playlist Download Queue & Bulk Controls | T-401, T-303, T-305 | 5–7 h |
+| [T-403](tasks/phase-4-playlist-resilience/T-403-playlist-download-ui.md) | Playlist Download Preview & Progress UI | T-402, T-306, T-207 | 4–5 h |
+| [T-404](tasks/phase-4-playlist-resilience/T-404-resume-reconciliation.md) | Resume & Startup State Reconciliation | T-303, T-402 | 4–6 h |
+| [T-405](tasks/phase-4-playlist-resilience/T-405-error-taxonomy-messages.md) | Error Taxonomy & User-Facing Messages | T-302, T-305, T-306 | 3–4 h |
+
+### Phase 5 — Library & Local Playback
+| ID | Task | Dependencies | Estimate |
+|---|---|---|---:|
+| [T-501](tasks/phase-5-library/T-501-library-service.md) | Library Service & File Indexing | T-103, T-303 | 4–6 h |
+| [T-502](tasks/phase-5-library/T-502-local-media-protocol.md) | Local Media Protocol & Safe Streaming | T-104, T-101 | 5–7 h |
+| [T-503](tasks/phase-5-library/T-503-library-page.md) | Library Page | T-501, T-505, T-106 | 4–6 h |
+| [T-504](tasks/phase-5-library/T-504-local-player.md) | Local Playback Player for Downloaded Files | T-502, T-503 | 3–4 h |
+| [T-505](tasks/phase-5-library/T-505-safe-file-operations.md) | Safe File Operations from the Library | T-501, T-103 | 3–4 h |
+
+> Ordering note: T-505 is a backend service and can be implemented after T-501 in parallel with T-502, then wired into the UI in T-503.
+
+### Phase 6 — Product & Polish
+| ID | Task | Dependencies | Estimate |
+|---|---|---|---:|
+| [T-601](tasks/phase-6-product/T-601-settings-page.md) | Full Settings Page | T-104, T-301, T-106 | 4–6 h |
+| [T-602](tasks/phase-6-product/T-602-i18n-rtl.md) | Internationalization, Arabic & RTL | T-106 | 4–6 h |
+| [T-603](tasks/phase-6-product/T-603-theme-accessibility-shortcuts.md) | Theme, Accessibility & Keyboard Shortcuts | T-106, T-601 | 3–4 h |
+| [T-604](tasks/phase-6-product/T-604-notifications.md) | Notifications & Completion Status | T-303, T-105, T-106 | 3–4 h |
+| [T-605](tasks/phase-6-product/T-605-about-diagnostics.md) | About & Diagnostics Page | T-301, T-104, T-106 | 2–3 h |
+| [T-606](tasks/phase-6-product/T-606-logging-diagnostics.md) | Logging & Diagnostics | T-105 | 2–3 h |
+| [T-607](tasks/phase-6-product/T-607-performance-polish.md) | Performance & Responsiveness | T-208, T-306, T-503 | 4–5 h |
+
+### Phase 7 — Testing, Packaging & 1.0 Release
+| ID | Task | Dependencies | Estimate |
+|---|---|---|---:|
+| [T-701](tasks/phase-7-release/T-701-ci-pipeline.md) | Baseline CI Pipeline | T-101, T-107 | 3–5 h |
+| [T-702](tasks/phase-7-release/T-702-e2e-qa-matrix.md) | Flow E2E Tests & QA Matrix | T-308, T-403, T-504, T-607 | 4–6 h |
+| [T-703](tasks/phase-7-release/T-703-windows-packaging.md) | Windows Packaging & Signing | T-701, T-702 | 4–6 h |
+| [T-704](tasks/phase-7-release/T-704-linux-packaging.md) | Linux Packaging | T-701, T-702 | 3–5 h |
+| [T-705](tasks/phase-7-release/T-705-docs-licenses.md) | User Docs, Licenses & Usage Policy | T-605, T-601 | 3–4 h |
+| [T-706](tasks/phase-7-release/T-706-release-1-0.md) | 1.0 Release & Final Verification | T-703, T-704, T-705, T-702 | 4–6 h |
+
+### Phase 8 — Optional Backlog (Post-MVP)
+| ID | Task | Dependencies | Estimate |
+|---|---|---|---:|
+| [T-801](tasks/phase-8-backlog/T-801-auto-updater.md) | Automatic App Updates | T-706 | 6–10 h |
+| [T-802](tasks/phase-8-backlog/T-802-macos-packaging.md) | macOS Packaging, Signing & Notarization | T-706 | 6–10 h |
+| [T-803](tasks/phase-8-backlog/T-803-engine-manager-updater.md) | In-App Engine Installation & Updates | T-706 | 6–10 h |
+| [T-804](tasks/phase-8-backlog/T-804-audio-mp3-tags.md) | MP3 Conversion & Metadata Tags | T-706 | 4–6 h |
+| [T-805](tasks/phase-8-backlog/T-805-subtitles-download.md) | Subtitle Download & Sidecar Files | T-706 | 3–5 h |
+
+---
+
+## 6. Critical Path and Execution Order
+
+```text
+T-001 → T-002 ─┐
+T-001 → T-003 ─┴→ T-004 → [G0] → T-101 → T-102 → T-103 → T-104 → T-105 → T-106
+                                                    │              │
+                                     T-107 ─────────┴──────────────┴→ T-201/T-202 → T-205 → T-206 → T-207
+                                                                                         │
+T-301 → T-302 → T-303 → T-304 → T-305 → T-306 → T-307 → T-308 → [G3]
+                                   │
+                                  T-401 → T-402 → T-403
+                                   │        └────→ T-404
+                                  T-501 → T-502 → T-503 → T-504   + T-505
+                                                     │
+                                             T-601..T-607 → [G6] → T-701/T-702 → T-703/T-704/T-705 → T-706 → [G7]
+```
+
+- **G0 is mandatory:** T-101 does not start before a Go decision.
+- After G0 completes, the UI track (T-106) and the engines/download track (T-301+) can proceed in reasonable parallel once T-102..T-105 are done.
+- T-701 (CI) can be prepared early after T-101/T-107, but is officially closed in Phase 7.
+- T-602 (i18n) can start after T-106 and be completed progressively until it closes in Phase 6.
+
+---
+
+## 7. Testing Strategy
+
+| Level | Tool/Method | Coverage |
+|---|---|---|
+| Unit — core | `cargo test` | URL parser, quality presets, filename sanitization, yt-dlp argument building, progress parsing, download state machine, error classifier, playlist planner, log sanitization |
+| Unit — types | `cargo test -p fetchly-shared` | JSON serialization/deserialization and compatibility |
+| Integration — services | `cargo test -p fetchly` with temporary SQLite + **fake engine** + temporary folders | Queue, concurrency, pause/resume/cancel/retry, startup reconciliation, library, delete, media protocol, playlist downloads and partial failure |
+| Component — UI | `cargo test` for pure state logic + `wasm-bindgen-test` where available | Downloads store, quality selection, playlist entry selection, search/filtering, i18n |
+| E2E (optional/light) | tauri-driver/WebDriver with the fake engine if practical + manual checklist | Critical flows on final packages |
+| Manual/real | Real yt-dlp and FFmpeg with short public videos/playlists | PoC checks (T-004) and final verification (T-308, T-702, T-706) |
+
+**Testing rules:**
+- No internet access in automated tests (CI); fixtures and the fake engine are used.
+- No copyrighted media; `test-assets/sample.mp4` is synthetically generated.
+- Every task adds/updates its tests within its scope.
+- A task cannot be delivered without running `cargo fmt --check`, `cargo clippy`, and `cargo test` for the relevant package scope.
+
+---
+
+## 8. Security, Privacy & Compliance
+
+| Area | Control | Task/Reference |
+|---|---|---|
+| No protection bypass | No DRM, no cookies/accounts, no private/restricted content; clear message on rejection | T-202, T-405, T-705 |
+| Safe external execution | Argument arrays only, no shell, `--ignore-config`, `--` before URLs, `stdin(null)`, timeout and cancellation | T-002, T-301, T-302 |
+| File access | No paths from the UI; path guard; media protocol serves only library records with Range | T-304, T-502, T-505 |
+| Tauri permissions | Least privilege, restricted `capabilities`, opener limited to allowed YouTube links only, dialog for pickers only | T-105, T-206, T-505, T-601 |
+| Viewing | Official player only, no ad blocking, CSP allows YouTube `frame-src` only | T-003, T-205 |
+| Data | Local SQLite only, no telemetry/accounts/API keys | T-103, T-605 |
+| Logs | Rotating local logs, sanitized of paths/secrets, no raw stderr shown to users | T-405, T-606 |
+| External links | Normalize and reject any non-YouTube host | T-201 |
+| Licenses | yt-dlp/FFmpeg not bundled; document licenses and compliance with YouTube terms | T-705 |
+
+---
+
+## 9. Assumptions
+
+1. The stack Tauri 2 + Leptos 0.8 (CSR) + Trunk + Rust + SQLite (D-001) is already set up in the repository.
+2. The user/developer installs `yt-dlp` and `FFmpeg` on test and target machines (D-004).
+3. Public embeddable videos are the primary case; non-embeddable videos can be opened externally or downloaded if the engine allows it.
+4. The development machine is Linux; Windows is tested in an environment/VM before release.
+5. No Node.js is needed for the UI; styling uses organized CSS with variables only.
+6. `yt-dlp` output may change; adapters and classifiers are designed to be tolerant and easy to update.
+
+## 10. Open Decisions (resolved at their deadline; they do not block the start)
+
+| # | Decision | Current assumption | Resolved before | Status |
+|---|---|---|---|---|
+| 1 | Project license (MIT/Apache/GPL...) | MIT | T-705 | 🔴 Open |
+| 2 | Should yt-dlp/FFmpeg be bundled in the final package? | No (D-004); automatic installation is Backlog T-803 | T-703 | 🔴 Open |
+| 3 | Official minimums: Windows 10 1903+, Ubuntu 22.04+? | Yes | T-703/T-704 | 🔴 Open |
+| 4 | Is macOS part of v1.0? | No (Backlog T-802) | T-702 | 🔴 Open |
+| 5 | Are MP3/subtitles part of v1.0? | No (Backlog T-804/T-805) | T-706 | 🔴 Open |
+
+## 11. Plan Management Rules
+
+- Follow [`docs/PROGRESS.md`](PROGRESS.md) to select the next task and update statuses, gates, and the execution log.
+- Do not start a task before its dependencies are complete (or an explicit documented decision is made).
+- Any out-of-scope work discovered during a task gets a new task file from [`tasks/_TEMPLATE.md`](tasks/_TEMPLATE.md) and is added to this plan and to PROGRESS.
+- Any scope/architecture deviation is recorded in the decision log, and this file is updated when needed.
+- Each task's status at the top of its file must match its tracking status in `PROGRESS.md`.
+- All repository documentation and code (including task files, comments, and logs/messages in code) are written in English; the app UI itself is bilingual Arabic/English.

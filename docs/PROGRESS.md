@@ -1,0 +1,261 @@
+# PROGRESS — Execution Orchestration & Progress Tracker
+
+**Project:** Fetchly — YouTube desktop video player & downloader (YouTube-only scope)  
+**Version:** 2.0 — **Last updated:** 2026-12-20  
+**Reference documents:** [Full plan](implementation_plan.md) · [Task template](tasks/_TEMPLATE.md) · [Project analysis (broader background reference)](snaptube_desktop_project_analysis.md) · [Agent entry point](../AGENTS.md)
+
+> **This file is the single source of truth for execution status.** Every task has a detailed file in `docs/tasks/`, but anyone asking "where are we now and what is next?" reads this file first.
+
+---
+
+## 1. Quick Status Dashboard
+
+| Metric | Value |
+|---|---|
+| Total tasks | 55 (50 core MVP + 5 optional Backlog) |
+| ⬜ Not started | 50 |
+| 🔄 In progress | 0 |
+| 🧪 Ready for review | 0 |
+| ✅ Completed | 0 |
+| ⛔ Blocked | 0 |
+| ⏸️ Postponed (optional) | 5 |
+| Current phase | 0 — Technical Proof of Concept (PoC) |
+| Next task | [T-001 — Development Environment Setup & Tauri 2 Verification](tasks/phase-0-poc/T-001-dev-environment.md) |
+| Gate G0 (PoC Go/No-Go) | ⛔ Not opened — requires T-001..T-004 completion and an explicit Go decision |
+| MVP completion | 0 / 50 (0%) |
+
+---
+
+## 2. Workflow — How to Execute the Plan
+
+### 2.1 Selecting the next task
+1. Pick the **first unfinished task** in phase order (0 → 7) among core MVP tasks, respecting dependencies.
+2. Verify that **all dependencies listed in the task header are ✅** (and previous phase gates are closed where required).
+3. Allowed parallel exceptions:
+   - T-701 (CI) can be prepared after T-101 and T-107 complete, then officially closed in Phase 7.
+   - T-602 (i18n/RTL) can start after T-106 and be completed progressively until it closes in Phase 6.
+   - T-505 (file operations) can be implemented after T-501 in parallel with T-502, then wired into the T-503 UI.
+   - T-106 (UI shell) and T-301+ (download track) can proceed in parallel after T-102..T-105 complete.
+4. Do not start a task from a later phase before the previous phase gate closes (see the Gates section); if you must do so, record an explicit decision first.
+5. Phase 8 (Backlog) tasks start only after T-706 completes and an explicit product decision is made for each task.
+
+### 2.2 Task lifecycle
+1. **Start:** Read the task file completely. Change status to `🔄 In progress` in the **task file header** and in the **tracking table** here, record the start date and owner in the task's "Execution Log", then add a row to the "Execution Log" at the bottom of this file.
+2. **Implement:** Execute the "Implementation Steps" strictly within the "Scope". Tick off "Definition of Done" items in the task file as you go. Any work outside scope → create a new task from the template (section 2.5).
+3. **Test:** Run the required tests and confirm fmt/clippy/tests/build pass.
+4. **Review/Ready (optional):** If the task needs human or independent review, change status to `🧪 Ready for review` and continue after feedback.
+5. **Complete:** Verify every Definition of Done item. Fill in the task's "Execution Log" (what was done, deviations, decisions, files, test commands and results, technical debt). Change status to `✅ Completed` in the task file and tracking table, update the dashboard, gates, and execution log here, then move to the next task.
+6. **Blockers:** If a task stops due to a decision/dependency/environment, change status to `⛔ Blocked`, record the reason and what is needed under "Blockers" below, and add a row to the execution log. Never leave a task "In progress" without an update for a long time.
+7. **Deviations:** Any change to scope, architecture, or dependencies is recorded in the "Decision Log" and reflected in `implementation_plan.md` when needed.
+
+### 2.3 Approved statuses
+| Symbol | Status | Meaning |
+|---|---|---|
+| ⬜ | Not started | No work done yet |
+| 🔄 | In progress | Work is actively underway (start date recorded) |
+| 🧪 | Ready for review | Work is done and waiting for review/verification |
+| ✅ | Completed | All Definition of Done items and tests pass, execution log is complete |
+| ⛔ | Blocked | Stopped by a documented blocker in the Blockers section |
+| ⏸️ | Postponed (optional) | Backlog task after MVP; start only by explicit decision |
+
+### 2.4 Non-negotiable rules
+- Never execute shell commands built by concatenating strings or user input; always pass separate arguments via process APIs.
+- Never bypass DRM, paywalls, geo/age restrictions, or authentication; never extract cookies/sessions from browsers; no unofficial login.
+- Online viewing uses only the official embedded player; no stream URL extraction for viewing and no ad blocking.
+- Never store secrets, cookies, or tokens in the database/settings/logs, and never send anything to a remote server.
+- Never pass a file path or raw engine arguments from the UI; validation always happens in the core.
+- Never mark a job `Completed` before verifying the final file exists and its path is safe.
+- Never auto-resume or auto-start jobs after app restart (T-404).
+- Never delete or overwrite user files without confirmation or safe conflict resolution (T-304, T-505).
+- No broad Tauri permissions for files/shell/links; add each permission only when needed and justify it.
+- No CI tests that depend on the internet or external sites; use the fake engine and fixtures only.
+- Never close a task without updating: the task file + the tracking table here + the dashboard + the execution log.
+- Task status in the task file header **must match** its status in the tracking table here.
+
+### 2.5 Creating a new task (out-of-scope work discovered during execution)
+1. Copy `_TEMPLATE.md` into the appropriate folder: `tasks/phase-X-.../T-XXX-short-slug.md`.
+2. Fill in the fields (phase, estimate, dependencies, priority, goal, scope, steps, deliverables, definition of done, tests, files).
+3. Add a row to the tracking table here and to the phase task list in `implementation_plan.md`.
+4. Record why the task was added in the "Execution Log" here.
+
+---
+
+## 3. Gates
+
+| Gate | Condition | Status |
+|---|---|---|
+| **G0 — PoC** | T-001..T-004 completed + `docs/poc_report.md` written + **Go** decision recorded here | ⛔ Not opened |
+| **G1 — Foundation** | T-101..T-107 completed and database/IPC/shell working | ⬜ |
+| **G2 — Playback & Data** | T-201..T-208 completed: watch + search + playlists work with real data | ⬜ |
+| **G3 — Single-Video Flow** | T-301..T-308 completed with a passing integration test and a full flow from URL to file | ⬜ |
+| **G4 — Playlists & Resilience** | T-401..T-405 completed: playlists + resume + clear errors | ⬜ |
+| **G5 — Library** | T-501..T-505 completed: library + local playback + safe delete | ⬜ |
+| **G6 — Product** | T-601..T-607 completed: settings + i18n/RTL + accessibility + notifications + diagnostics + performance | ⬜ |
+| **G7 — 1.0 Release** | T-701..T-706 completed + green CI + complete `docs/qa-matrix.md` + Windows/Linux packages + `v1.0.0` release | ⬜ |
+
+> **Gate G0:** When T-004 completes, write here and in the decision log: `G0 decision: Go` or `No-Go` with rationale and remediation plan. T-101 does not start before Go.
+
+---
+
+## 4. Task Tracking Table
+
+### Phase 0 — Technical Proof of Concept (PoC)
+
+| Task | Dependencies | Estimate | Status | Notes |
+|---|---|---:|---|---|
+| [T-001 — Development Environment Setup & Tauri 2 Verification](tasks/phase-0-poc/T-001-dev-environment.md) | — | 3–4 h | ⬜ Not started | — |
+| [T-002 — Isolated yt-dlp Engine Proof of Concept](tasks/phase-0-poc/T-002-external-engine-poc.md) | T-001 | 4–6 h | ⬜ Not started | — |
+| [T-003 — In-App YouTube Playback Proof of Concept](tasks/phase-0-poc/T-003-embedded-player-poc.md) | T-001 | 4–5 h | ⬜ Not started | — |
+| [T-004 — Download, Mux, Playlist PoC & G0 Report](tasks/phase-0-poc/T-004-download-mux-playlist-poc.md) | T-002, T-003 | 5–7 h | ⬜ Not started | — |
+
+### Phase 1 — Foundation & Architecture
+
+| Task | Dependencies | Estimate | Status | Notes |
+|---|---|---:|---|---|
+| [T-101 — Repository Restructure & Stack Setup](tasks/phase-1-foundation/T-101-stack-restructure.md) | T-004 + G0 | 3–4 h | ⬜ Not started | Stack: Leptos + Trunk (D-001) |
+| [T-102 — Shared Domain Model & DTOs](tasks/phase-1-foundation/T-102-shared-domain-types.md) | T-101 | 3–4 h | ⬜ Not started | — |
+| [T-103 — SQLite Layer, Migrations & Repositories](tasks/phase-1-foundation/T-103-database-migrations.md) | T-102 | 4–6 h | ⬜ Not started | — |
+| [T-104 — Settings Service & Application Paths](tasks/phase-1-foundation/T-104-settings-service.md) | T-103 | 3–4 h | ⬜ Not started | — |
+| [T-105 — IPC Bridge, Errors & Events](tasks/phase-1-foundation/T-105-ipc-state-events.md) | T-102, T-103, T-104 | 4–5 h | ⬜ Not started | — |
+| [T-106 — UI Shell, Routing, Theme & RTL Foundation](tasks/phase-1-foundation/T-106-ui-shell.md) | T-101, T-105 | 4–6 h | ⬜ Not started | — |
+| [T-107 — Local Test Fixtures & Fake Engine](tasks/phase-1-foundation/T-107-test-fixtures-fake-engine.md) | T-101, T-102 | 3–4 h | ⬜ Not started | — |
+
+### Phase 2 — YouTube Data & Playback
+
+| Task | Dependencies | Estimate | Status | Notes |
+|---|---|---:|---|---|
+| [T-201 — YouTube URL Parser & Normalizer](tasks/phase-2-youtube-playback/T-201-youtube-url-parser.md) | T-102 | 2–3 h | ⬜ Not started | — |
+| [T-202 — Video Metadata Adapter via yt-dlp](tasks/phase-2-youtube-playback/T-202-video-metadata-adapter.md) | T-201, T-105, T-107 | 4–5 h | ⬜ Not started | — |
+| [T-203 — Playlist Metadata Adapter](tasks/phase-2-youtube-playback/T-203-playlist-metadata-adapter.md) | T-202 | 3–4 h | ⬜ Not started | — |
+| [T-204 — YouTube Search Adapter](tasks/phase-2-youtube-playback/T-204-search-adapter.md) | T-202, T-107 | 3–4 h | ⬜ Not started | — |
+| [T-205 — Embedded YouTube Player Bridge Component](tasks/phase-2-youtube-playback/T-205-embedded-player-bridge.md) | T-106 + T-003 findings | 4–6 h | ⬜ Not started | — |
+| [T-206 — Watch Page & Video Info](tasks/phase-2-youtube-playback/T-206-watch-page.md) | T-205, T-202 | 4–5 h | ⬜ Not started | — |
+| [T-207 — Playlist Panel & Entry Navigation](tasks/phase-2-youtube-playback/T-207-playlist-panel.md) | T-203, T-206 | 4–5 h | ⬜ Not started | — |
+| [T-208 — Home Page & Search](tasks/phase-2-youtube-playback/T-208-home-search-ui.md) | T-204, T-206 | 4–6 h | ⬜ Not started | — |
+
+### Phase 3 — Download Engine & Queue
+
+| Task | Dependencies | Estimate | Status | Notes |
+|---|---|---:|---|---|
+| [T-301 — External Engine Manager & Safe Process Runner](tasks/phase-3-download-engine/T-301-engine-manager.md) | T-104, T-107 | 4–5 h | ⬜ Not started | — |
+| [T-302 — Download Engine Adapter: Arguments & Progress Parsing](tasks/phase-3-download-engine/T-302-download-engine-adapter.md) | T-301, T-107 | 5–7 h | ⬜ Not started | — |
+| [T-303 — Download Manager & Queue](tasks/phase-3-download-engine/T-303-download-manager-queue.md) | T-302, T-103, T-104 | 6–8 h | ⬜ Not started | — |
+| [T-304 — Quality Presets & Safe Output Path Planning](tasks/phase-3-download-engine/T-304-quality-output-planner.md) | T-102, T-104 | 3–4 h | ⬜ Not started | — |
+| [T-305 — Download IPC Commands](tasks/phase-3-download-engine/T-305-download-ipc.md) | T-303, T-304, T-105 | 3–4 h | ⬜ Not started | — |
+| [T-306 — Downloads Page & Job Actions](tasks/phase-3-download-engine/T-306-downloads-page.md) | T-305, T-106 | 5–6 h | ⬜ Not started | — |
+| [T-307 — Quality Picker Dialog & Start Download](tasks/phase-3-download-engine/T-307-format-picker-dialog.md) | T-305, T-206, T-304 | 3–4 h | ⬜ Not started | — |
+| [T-308 — Single-Video Flow End-to-End Closure](tasks/phase-3-download-engine/T-308-single-video-e2e.md) | T-305, T-306, T-307 | 3–4 h | ⬜ Not started | — |
+
+### Phase 4 — Playlist Downloads & Resilience
+
+| Task | Dependencies | Estimate | Status | Notes |
+|---|---|---:|---|---|
+| [T-401 — Playlist Download Planner](tasks/phase-4-playlist-resilience/T-401-playlist-download-planner.md) | T-203, T-303, T-304 | 4–5 h | ⬜ Not started | — |
+| [T-402 — Playlist Download Queue & Bulk Controls](tasks/phase-4-playlist-resilience/T-402-playlist-queue-bulk.md) | T-401, T-303, T-305 | 5–7 h | ⬜ Not started | — |
+| [T-403 — Playlist Download Preview & Progress UI](tasks/phase-4-playlist-resilience/T-403-playlist-download-ui.md) | T-402, T-306, T-207 | 4–5 h | ⬜ Not started | — |
+| [T-404 — Resume & Startup State Reconciliation](tasks/phase-4-playlist-resilience/T-404-resume-reconciliation.md) | T-303, T-402 | 4–6 h | ⬜ Not started | — |
+| [T-405 — Error Taxonomy & User-Facing Messages](tasks/phase-4-playlist-resilience/T-405-error-taxonomy-messages.md) | T-302, T-305, T-306 | 3–4 h | ⬜ Not started | — |
+
+### Phase 5 — Library & Local Playback
+
+| Task | Dependencies | Estimate | Status | Notes |
+|---|---|---:|---|---|
+| [T-501 — Library Service & File Indexing](tasks/phase-5-library/T-501-library-service.md) | T-103, T-303 | 4–6 h | ⬜ Not started | — |
+| [T-502 — Local Media Protocol & Safe Streaming](tasks/phase-5-library/T-502-local-media-protocol.md) | T-104, T-101 | 5–7 h | ⬜ Not started | — |
+| [T-503 — Library Page](tasks/phase-5-library/T-503-library-page.md) | T-501, T-505, T-106 | 4–6 h | ⬜ Not started | — |
+| [T-504 — Local Playback Player for Downloaded Files](tasks/phase-5-library/T-504-local-player.md) | T-502, T-503 | 3–4 h | ⬜ Not started | — |
+| [T-505 — Safe File Operations from the Library](tasks/phase-5-library/T-505-safe-file-operations.md) | T-501, T-103 | 3–4 h | ⬜ Not started | — |
+
+### Phase 6 — Product & Polish
+
+| Task | Dependencies | Estimate | Status | Notes |
+|---|---|---:|---|---|
+| [T-601 — Full Settings Page](tasks/phase-6-product/T-601-settings-page.md) | T-104, T-301, T-106 | 4–6 h | ⬜ Not started | — |
+| [T-602 — Internationalization, Arabic & RTL](tasks/phase-6-product/T-602-i18n-rtl.md) | T-106 | 4–6 h | ⬜ Not started | Can start after T-106 and complete progressively |
+| [T-603 — Theme, Accessibility & Keyboard Shortcuts](tasks/phase-6-product/T-603-theme-accessibility-shortcuts.md) | T-106, T-601 | 3–4 h | ⬜ Not started | — |
+| [T-604 — Notifications & Completion Status](tasks/phase-6-product/T-604-notifications.md) | T-303, T-105, T-106 | 3–4 h | ⬜ Not started | — |
+| [T-605 — About & Diagnostics Page](tasks/phase-6-product/T-605-about-diagnostics.md) | T-301, T-104, T-106 | 2–3 h | ⬜ Not started | — |
+| [T-606 — Logging & Diagnostics](tasks/phase-6-product/T-606-logging-diagnostics.md) | T-105 | 2–3 h | ⬜ Not started | — |
+| [T-607 — Performance & Responsiveness](tasks/phase-6-product/T-607-performance-polish.md) | T-208, T-306, T-503 | 4–5 h | ⬜ Not started | — |
+
+### Phase 7 — Testing, Packaging & 1.0 Release
+
+| Task | Dependencies | Estimate | Status | Notes |
+|---|---|---:|---|---|
+| [T-701 — Baseline CI Pipeline](tasks/phase-7-release/T-701-ci-pipeline.md) | T-101, T-107 | 3–5 h | ⬜ Not started | Can be prepared early after T-101/T-107 |
+| [T-702 — Flow E2E Tests & QA Matrix](tasks/phase-7-release/T-702-e2e-qa-matrix.md) | T-308, T-403, T-504, T-607 | 4–6 h | ⬜ Not started | — |
+| [T-703 — Windows Packaging & Signing](tasks/phase-7-release/T-703-windows-packaging.md) | T-701, T-702 | 4–6 h | ⬜ Not started | — |
+| [T-704 — Linux Packaging](tasks/phase-7-release/T-704-linux-packaging.md) | T-701, T-702 | 3–5 h | ⬜ Not started | — |
+| [T-705 — User Docs, Licenses & Usage Policy](tasks/phase-7-release/T-705-docs-licenses.md) | T-605, T-601 | 3–4 h | ⬜ Not started | — |
+| [T-706 — 1.0 Release & Final Verification](tasks/phase-7-release/T-706-release-1-0.md) | T-703, T-704, T-705, T-702 | 4–6 h | ⬜ Not started | — |
+
+### Phase 8 — Optional Backlog (Post-MVP)
+
+| Task | Dependencies | Estimate | Status | Notes |
+|---|---|---:|---|---|
+| [T-801 — Automatic App Updates](tasks/phase-8-backlog/T-801-auto-updater.md) | T-706 | 6–10 h | ⏸️ Postponed (optional) | Optional after 1.0 |
+| [T-802 — macOS Packaging, Signing & Notarization](tasks/phase-8-backlog/T-802-macos-packaging.md) | T-706 | 6–10 h | ⏸️ Postponed (optional) | Optional after 1.0 |
+| [T-803 — In-App Engine Installation & Updates](tasks/phase-8-backlog/T-803-engine-manager-updater.md) | T-706 | 6–10 h | ⏸️ Postponed (optional) | Optional after 1.0 |
+| [T-804 — MP3 Conversion & Metadata Tags](tasks/phase-8-backlog/T-804-audio-mp3-tags.md) | T-706 | 4–6 h | ⏸️ Postponed (optional) | Optional after 1.0 |
+| [T-805 — Subtitle Download & Sidecar Files](tasks/phase-8-backlog/T-805-subtitles-download.md) | T-706 | 3–5 h | ⏸️ Postponed (optional) | Optional after 1.0 |
+
+---
+
+## 5. Decision Log
+
+| ID | Date | Decision | Status | Affects | Notes |
+|---|---|---|---|---|---|
+| D-001 | 2026-12-20 | Adopt Tauri 2 + Leptos 0.8 (CSR — Rust/WASM) + Trunk + organized CSS for the UI, Rust for the core | ✅ Fixed | All tasks | Stack already present in the repository; no Node.js/Vite/Tailwind |
+| D-002 | 2026-12-20 | Viewing uses only the official embedded YouTube player (IFrame Embed); no stream URL extraction for viewing | ✅ Fixed (technical bridge decided in T-003) | T-003, T-205, T-206 | Control bridge is postMessage or iframe_api based on PoC findings |
+| D-003 | 2026-12-20 | Download through `yt-dlp` and mux through `FFmpeg` behind an isolated shell-free adapter with `--ignore-config` | ✅ Fixed | T-002, T-202, T-302, T-401+ | Argument arrays, `--` before URLs, timeout and cancellation |
+| D-004 | 2026-12-20 | External engines discovered from PATH or a custom path; not bundled in v1 | ✅ Adopted default (open decision #2) | T-301, T-601, T-703, T-705 | Automatic install/update is Backlog T-803 |
+| D-005 | 2026-12-20 | Local SQLite via `sqlx` (runtime queries + `migrate!`) with WAL | ✅ Fixed | T-103, T-501 | No build-time DATABASE_URL dependency |
+| D-006 | 2026-12-20 | Shared types in crate `crates/shared` (`fetchly-shared`, serde only) | ✅ Fixed | T-102, entire UI | camelCase fields |
+| D-007 | 2026-12-20 | Local file playback through custom Tauri protocol `fetchly-media://` serving only library records with Range | ✅ Fixed | T-502, T-504 | No public `asset:` protocol and no paths from the UI |
+| D-008 | 2026-12-20 | Unified errors via `ApiError` + `ErrorCode` with message keys and a suggested action, no raw stderr to users | ✅ Fixed | T-105, T-302, T-405 | Stable codes translated in T-602 |
+| D-009 | 2026-12-20 | No telemetry or cloud data; sanitized rotating local logs; no automatic reporting | ✅ Fixed | T-405, T-605, T-606 | Privacy by design |
+| D-010 | 2026-12-20 | v1.0 scope: Windows 10/11 + Linux (Ubuntu 22.04+); no macOS or auto-update before 1.0 | ✅ Adopted default (open decision #4) | T-703, T-704, T-801, T-802 | macOS and auto-update are Backlog |
+| D-011 | 2026-12-20 | Drop multi-platform scope; the project is now **YouTube only**: playback + video/playlist download | ✅ Fixed (user request) | Entire plan | v2.0 plan; old tasks deleted and replaced |
+
+---
+
+## 6. Open Decisions
+
+| # | Question | Current assumption | Resolved before | Status |
+|---|---|---|---|---|
+| 1 | Project license (MIT / Apache-2.0 / GPL...) | MIT | T-705 | 🔴 Open |
+| 2 | Should yt-dlp/FFmpeg be bundled in the final package? | No — external engines (D-004) and automatic installation in T-803 | T-703 | 🔴 Open |
+| 3 | Official minimum OS versions? | Windows 10 1903+, Ubuntu 22.04+ | T-703 / T-704 | 🔴 Open |
+| 4 | Is macOS part of v1.0? | No — Backlog T-802 | T-702 | 🔴 Open |
+| 5 | Are MP3/subtitles part of v1.0? | No — Backlog T-804/T-805 | T-706 | 🔴 Open |
+
+> These decisions do not block work on unrelated tasks; they are resolved before the listed tasks and recorded in the Decision Log above.
+
+---
+
+## 7. Execution Log
+
+| Date | Task | Event | Details | Result |
+|---|---|---|---|---|
+| 2026-12-20 | — | Original v1.0 plan created | Broad multi-platform plan (58 tasks) | Later superseded |
+| 2026-12-20 | — | Complete rewrite to v2.0 | Scope narrowed to a YouTube-only app: in-app playback + video/playlist download, 50 MVP tasks + 5 Backlog, old scope tasks deleted and task files replaced | ✅ Plan ready |
+| 2026-12-20 | — | Stack fixed | Adopted Tauri 2 + Leptos 0.8 (CSR) + Trunk + Rust + SQLite based on the existing repository (D-001) | ✅ |
+| 2026-12-20 | — | Documentation converted to English | `implementation_plan.md`, `PROGRESS.md`, `tasks/_TEMPLATE.md`, and all 55 task files translated/regenerated in English | ✅ |
+| 2026-12-20 | — | Agent entry point added | Added root `AGENTS.md` describing workflow, rules, commands, and reading order | ✅ |
+
+---
+
+## 8. Blockers
+
+| Date | Task | Blocker | What is needed to resolve | Status |
+|---|---|---|---|---|
+| — | — | No current blockers | — | — |
+
+---
+
+## 9. Quick Notes
+
+- **Start now with T-001** (development environment setup & Tauri 2 verification), then T-002/T-003, then T-004 and the G0 report.
+- The current repository is a Tauri 2 + Leptos 0.8 + Trunk starter; see T-001 for Git verification (it may need initialization).
+- Do not start T-101 before a **Go** decision from G0.
+- All relative links in this file point to `docs/tasks/...`, `docs/implementation_plan.md`, and `docs/tasks/_TEMPLATE.md`.
