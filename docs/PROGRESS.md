@@ -13,16 +13,16 @@
 | Metric | Value |
 |---|---|
 | Total tasks | 55 (50 core MVP + 5 optional Backlog) |
-| ⬜ Not started | 50 |
+| ⬜ Not started | 49 |
 | 🔄 In progress | 0 |
 | 🧪 Ready for review | 0 |
-| ✅ Completed | 0 |
+| ✅ Completed | 1 |
 | ⛔ Blocked | 0 |
 | ⏸️ Postponed (optional) | 5 |
 | Current phase | 0 — Technical Proof of Concept (PoC) |
-| Next task | [T-001 — Development Environment Setup & Tauri 2 Verification](tasks/phase-0-poc/T-001-dev-environment.md) |
+| Next task | [T-002 — Isolated yt-dlp Engine Proof of Concept](tasks/phase-0-poc/T-002-external-engine-poc.md) |
 | Gate G0 (PoC Go/No-Go) | ⛔ Not opened — requires T-001..T-004 completion and an explicit Go decision |
-| MVP completion | 0 / 50 (0%) |
+| MVP completion | 1 / 50 (2%) |
 
 ---
 
@@ -103,7 +103,7 @@
 
 | Task | Dependencies | Estimate | Status | Notes |
 |---|---|---:|---|---|
-| [T-001 — Development Environment Setup & Tauri 2 Verification](tasks/phase-0-poc/T-001-dev-environment.md) | — | 3–4 h | ⬜ Not started | — |
+| [T-001 — Development Environment Setup & Tauri 2 Verification](tasks/phase-0-poc/T-001-dev-environment.md) | — | 3–4 h | ✅ Completed | Toolchain verified; see `docs/dev-environment.md` (completed 2026-12-20) |
 | [T-002 — Isolated yt-dlp Engine Proof of Concept](tasks/phase-0-poc/T-002-external-engine-poc.md) | T-001 | 4–6 h | ⬜ Not started | — |
 | [T-003 — In-App YouTube Playback Proof of Concept](tasks/phase-0-poc/T-003-embedded-player-poc.md) | T-001 | 4–5 h | ⬜ Not started | — |
 | [T-004 — Download, Mux, Playlist PoC & G0 Report](tasks/phase-0-poc/T-004-download-mux-playlist-poc.md) | T-002, T-003 | 5–7 h | ⬜ Not started | — |
@@ -242,6 +242,8 @@
 | 2026-12-20 | — | Stack fixed | Adopted Tauri 2 + Leptos 0.8 (CSR) + Trunk + Rust + SQLite based on the existing repository (D-001) | ✅ |
 | 2026-12-20 | — | Documentation converted to English | `implementation_plan.md`, `PROGRESS.md`, `tasks/_TEMPLATE.md`, and all 55 task files translated/regenerated in English | ✅ |
 | 2026-12-20 | — | Agent entry point added | Added root `AGENTS.md` describing workflow, rules, commands, and reading order | ✅ |
+| 2026-12-20 | T-001 | Task started | Started development environment setup and Tauri 2 verification (owner: OpenCode agent) | 🔄 |
+| 2026-12-20 | T-001 | Task completed | Installed `wasm32-unknown-unknown`, `trunk 0.22.2`, `tauri-cli 2.13.1`, `yt-dlp 2026.12.12`; verified FFmpeg 8.1.3 and WebKitGTK 4.1; `trunk build`, fmt/clippy/check and `cargo tauri dev` passed with the starter window verified; wrote `docs/dev-environment.md` and updated `README.md`; Git state confirmed | ✅ Completed |
 
 ---
 
@@ -255,7 +257,7 @@
 
 ## 9. Quick Notes
 
-- **Start now with T-001** (development environment setup & Tauri 2 verification), then T-002/T-003, then T-004 and the G0 report.
-- The current repository is a Tauri 2 + Leptos 0.8 + Trunk starter; see T-001 for Git verification (it may need initialization).
+- **Start now with T-002** (isolated yt-dlp engine proof of concept) and T-003 (embedded player PoC), then T-004 and the G0 report.
+- T-001 is complete: the local toolchain (Rust, Trunk, Tauri CLI v2, yt-dlp, FFmpeg) and the Tauri 2 + Leptos 0.8 starter are verified; see [dev-environment.md](dev-environment.md).
 - Do not start T-101 before a **Go** decision from G0.
 - All relative links in this file point to `docs/tasks/...`, `docs/implementation_plan.md`, and `docs/tasks/_TEMPLATE.md`.
