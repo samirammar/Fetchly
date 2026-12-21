@@ -45,7 +45,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use fetchly_shared::media::{PlaylistEntry, PlaylistInfo};
 use fetchly_shared::{
-    ApiError, ErrorCode, FormatPreset, PlaylistPlan, PlaylistSkipReason, PlaylistSummary,
+    ApiError, ErrorCode, FormatPreset, Language, PlaylistPlan, PlaylistSkipReason, PlaylistSummary,
     SkippedItem,
 };
 use leptos::prelude::*;
@@ -53,16 +53,15 @@ use leptos::task::spawn_local;
 
 use crate::app::router::is_valid_playlist_route_id;
 use crate::components::{Button, ButtonVariant, Icon, IconName, Modal};
-use crate::features::downloads::format::{
-    download_error_guidance, download_error_title, preset_label,
-};
+use crate::features::downloads::format::preset_label;
 use crate::features::playlist::selection::{PlaylistDownloadMode, PlaylistDownloadRequest};
+use crate::i18n::{error_action, error_message};
 use crate::ipc;
-use crate::state::settings::SettingsStore;
+use crate::state::settings::{SettingsStore, language_signal};
 
 use super::download_dialog::{
     PLAYLIST_QUALITY_NOTE, QualityOptionList, SETTINGS_FALLBACK_NOTE, default_playlist_preset,
-    playlist_quality_dialog_notes, playlist_quality_options, start_error_copy,
+    playlist_quality_dialog_notes, playlist_quality_options, start_error_copy_in,
 };
 
 /// Dialog title (placeholder English until T-602).
@@ -569,17 +568,11 @@ pub struct PlaylistPreviewErrorCopy {
     pub show_settings_link: bool,
 }
 
-/// Maps a preview failure's shared `ErrorCode` to safe dialog copy.
-pub fn preview_error_copy(code: ErrorCode) -> PlaylistPreviewErrorCopy {
-    let guidance = match code {
-        ErrorCode::InvalidInput => "Check the playlist selection and try again.",
-        ErrorCode::SettingsInvalid => "Check your download settings and try again.",
-        ErrorCode::PlaylistEmpty => "There are no entries to preview in this playlist.",
-        _ => download_error_guidance(code),
-    };
+/// Maps a preview failure's shared `ErrorCode` to localized safe dialog copy.
+pub fn preview_error_copy_in(code: ErrorCode, language: Language) -> PlaylistPreviewErrorCopy {
     PlaylistPreviewErrorCopy {
-        title: download_error_title(code),
-        guidance,
+        title: error_message(code, language),
+        guidance: error_action(code, language),
         show_settings_link: matches!(
             code,
             ErrorCode::SettingsInvalid
@@ -588,6 +581,11 @@ pub fn preview_error_copy(code: ErrorCode) -> PlaylistPreviewErrorCopy {
                 | ErrorCode::EngineNotExecutable
         ),
     }
+}
+
+/// English view of [`preview_error_copy_in`] (compatibility helper/tests).
+pub fn preview_error_copy(code: ErrorCode) -> PlaylistPreviewErrorCopy {
+    preview_error_copy_in(code, Language::En)
 }
 
 /// Returns `true` when the preview is ready for the current target/preset and
@@ -799,6 +797,7 @@ pub fn PlaylistStartDialog(
     starter: PlaylistStarter,
 ) -> impl IntoView {
     let settings_ctx = use_context::<SettingsStore>();
+    let language = language_signal();
     let selected_preset = RwSignal::new(Option::<FormatPreset>::None);
     let preview = RwSignal::new(PlaylistPreviewMachine::new());
     let preview_status = Signal::derive(move || preview.with(|machine| machine.status().clone()));
@@ -1080,13 +1079,15 @@ pub fn PlaylistStartDialog(
                                             .into_any()
                                     }
                                     PlaylistPreviewStatus::Error { error, .. } => {
-                                        let copy = preview_error_copy(error.code);
+                                        let copy = preview_error_copy_in(error.code, language.get());
                                         let message_key = error.message_key.clone();
                                         view! {
                                             <div
                                                 class="download-dialog-error playlist-preview-error"
                                                 role="alert"
                                                 data-error-code=message_key
+                                                data-action-key=error.code.suggested_action_key()
+                                                data-retryable=error.code.is_retryable().to_string()
                                             >
                                                 <div class="download-dialog-error-head">
                                                     <Icon name=IconName::Alert/>
@@ -1320,7 +1321,7 @@ pub fn PlaylistStartDialog(
 
                 {move || match start_state.get() {
                     PlaylistDialogStartState::Failed(error) => {
-                        let copy = start_error_copy(error.code);
+                        let copy = start_error_copy_in(error.code, language.get());
                         let message_key = error.message_key.clone();
                         Some(
                             view! {
@@ -1328,6 +1329,8 @@ pub fn PlaylistStartDialog(
                                     class="download-dialog-error"
                                     role="alert"
                                     data-error-code=message_key
+                                    data-action-key=error.code.suggested_action_key()
+                                    data-retryable=error.code.is_retryable().to_string()
                                 >
                                     <div class="download-dialog-error-head">
                                         <Icon name=IconName::Alert/>
@@ -2003,7 +2006,16 @@ mod tests {
         assert!(!copy.guidance.is_empty());
         assert!(!copy.title.contains('/'));
         let copy = preview_error_copy(ErrorCode::InvalidInput);
-        assert!(copy.guidance.contains("selection"));
+        assert!(!copy.guidance.is_empty());
+        assert!(!copy.show_settings_link);
+
+        let arabic = preview_error_copy_in(ErrorCode::Network, Language::Ar);
+        assert!(arabic.title.contains("يوتيوب"));
+        assert!(arabic.guidance.contains("الإنترنت"));
+        assert!(!arabic.show_settings_link);
+        let settings_arabic = preview_error_copy_in(ErrorCode::SettingsInvalid, Language::Ar);
+        assert!(settings_arabic.show_settings_link);
+        assert!(settings_arabic.title.contains("الإعدادات"));
 
         let mut summary = sample_summary("PLfetchlyTestSmall01", 5, 2);
         summary.queued = 3;

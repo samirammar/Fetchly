@@ -56,6 +56,9 @@ use crate::adapters::process_runner::{
 };
 use crate::adapters::youtube_metadata::DEFAULT_YTDLP_BINARY;
 use crate::domain::youtube_url::{YouTubeUrlError, parse_youtube_url};
+use crate::errors::classify::{
+    StderrContext, classify_engine_failure, classify_stderr, log_classified_failure,
+};
 
 /// Default timeout for flat playlist metadata extraction. Playlists are larger
 /// and slower than single-video metadata (T-202 uses 30 s).
@@ -204,8 +207,11 @@ impl PlaylistMetadataAdapter {
         let output = self.runner.run(request).await?;
         if !output.status.success {
             let stderr = String::from_utf8_lossy(&output.stderr);
+            let code =
+                classify_engine_failure(&stderr, output.status.code, StderrContext::Playlist);
+            log_classified_failure(StderrContext::Playlist, code, output.status.code);
             return Err(PlaylistMetadataError::EngineFailed {
-                code: classify_playlist_stderr(&stderr),
+                code,
                 exit_code: output.status.code,
             });
         }
@@ -278,105 +284,10 @@ pub fn parse_playlist_info(raw: &[u8]) -> Result<PlaylistInfo, PlaylistMetadataE
 
 /// Maps sanitized `yt-dlp` stderr fragments to a stable shared [`ErrorCode`].
 ///
-/// Matching order is specific-to-general: private/empty playlist signals are
-/// checked before generic sign-in/cookie advice, then network and invalid-URL
-/// failures, then generic unavailability.
+/// Delegates to the unified T-405 classifier in playlist context; matching
+/// order and sanitization rules live in [`crate::errors::classify`].
 pub fn classify_playlist_stderr(stderr: &str) -> ErrorCode {
-    let lower = stderr.to_ascii_lowercase();
-
-    if contains_any(
-        &lower,
-        &[
-            "playlist is private",
-            "private playlist",
-            "playlist is no longer available",
-            "playlist has been removed",
-            "playlist was deleted",
-            "playlist does not exist",
-            "playlist not found",
-            "playlist is unavailable",
-            "playlist unavailable",
-            "unable to find playlist",
-        ],
-    ) {
-        return ErrorCode::PlaylistUnavailable;
-    }
-
-    if contains_any(
-        &lower,
-        &[
-            "playlist is empty",
-            "playlist has no videos",
-            "playlist does not have any videos",
-            "no videos in this playlist",
-            "this playlist is empty",
-        ],
-    ) {
-        return ErrorCode::PlaylistEmpty;
-    }
-
-    if contains_any(
-        &lower,
-        &[
-            "sign in to confirm",
-            "not a bot",
-            "cookies-from-browser",
-            "cookies for the authentication",
-            "sign in if allowed",
-            "please sign in",
-            "login required",
-            "confirm your age",
-            "age-restricted",
-            "age restricted",
-        ],
-    ) {
-        return ErrorCode::YoutubeSignInRequired;
-    }
-
-    if contains_any(
-        &lower,
-        &[
-            "unable to download webpage",
-            "getaddrinfo",
-            "temporary failure in name resolution",
-            "network is unreachable",
-            "connection refused",
-            "connection reset",
-            "timed out",
-            "http error",
-            "urlopen error",
-            "no route to host",
-            "name or service not known",
-            "failed to resolve",
-            "certificate verify failed",
-            "remote end closed connection",
-        ],
-    ) {
-        return ErrorCode::Network;
-    }
-
-    if contains_any(
-        &lower,
-        &["is not a valid url", "unsupported url", "invalid url"],
-    ) {
-        return ErrorCode::InvalidUrl;
-    }
-
-    if contains_any(
-        &lower,
-        &[
-            "video unavailable",
-            "playlist is unavailable",
-            "content isn't available",
-            "content is not available",
-            "no longer available",
-            "does not exist",
-        ],
-    ) {
-        return ErrorCode::PlaylistUnavailable;
-    }
-
-    ErrorCode::EngineProcessFailed
+    classify_stderr(stderr, StderrContext::Playlist)
 }
 
 fn parse_entry(value: &Value, offset: usize) -> PlaylistEntry {
@@ -444,10 +355,6 @@ fn unavailable_reason(
     }
 
     None
-}
-
-fn contains_any(haystack: &str, needles: &[&str]) -> bool {
-    needles.iter().any(|needle| haystack.contains(needle))
 }
 
 fn string_field(value: &Value, key: &str) -> Option<String> {

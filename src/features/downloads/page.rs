@@ -35,13 +35,15 @@ use crate::components::{
     Button, ButtonSize, ButtonVariant, EmptyState, ErrorBanner, Icon, IconName, Modal, ProgressBar,
     Skeleton, SkeletonVariant,
 };
+use crate::i18n::{error_action, error_message};
 use crate::ipc::{self, DownloadEvent, DownloadEventSubscription};
+use crate::state::settings::language_signal;
 
 use super::format::{
-    active_stage_label, display_job_channel, display_job_title, download_error_guidance,
-    download_error_title, format_eta, format_speed, format_transferred, format_video_duration,
-    job_error_key, job_error_message, preset_label, retry_count_label, status_css_class,
-    status_label, status_wire,
+    active_stage_label, display_job_channel, display_job_title, format_eta, format_speed,
+    format_transferred, format_video_duration, job_error_action_in, job_error_key,
+    job_error_message_in, preset_label, retry_count_label, status_css_class, status_label,
+    status_wire,
 };
 use super::playlist_group::{
     DownloadRow, PlaylistGroupActionRequest, PlaylistGroupCard, build_download_rows,
@@ -268,6 +270,7 @@ fn JobCard(
     job_id: String,
     on_action: UnsyncCallback<JobActionRequest>,
 ) -> impl IntoView {
+    let language = language_signal();
     let entry_job_id = job_id.clone();
     let entry = Signal::derive(move || {
         store
@@ -360,8 +363,25 @@ fn JobCard(
         }
         DownloadStatus::Running | DownloadStatus::Failed => None,
     });
-    let failure_message =
-        Memo::new(move |_| entry.get().and_then(|entry| job_error_message(&entry.job)));
+    let failure_message = Memo::new(move |_| {
+        let entry = entry.get()?;
+        let language = language.get();
+        job_error_message_in(&entry.job, language)
+    });
+    let failure_action = Memo::new(move |_| {
+        let entry = entry.get()?;
+        let language = language.get();
+        job_error_action_in(&entry.job, language)
+    });
+    let failure_action_key = Memo::new(move |_| {
+        entry.get().map_or_else(String::new, |entry| {
+            entry
+                .job
+                .error_code
+                .map(|code| code.suggested_action_key().to_string())
+                .unwrap_or_else(|| "action_retry".to_string())
+        })
+    });
     let failure_key = Memo::new(move |_| {
         entry
             .get()
@@ -521,6 +541,22 @@ fn JobCard(
             }}
 
             {move || {
+                failure_action
+                    .get()
+                    .map(|action| {
+                        let key = failure_action_key.get();
+                        view! {
+                            <p
+                                class="download-card-note download-card-error-action"
+                                data-action-key=key
+                            >
+                                {action}
+                            </p>
+                        }
+                    })
+            }}
+
+            {move || {
                 status_note
                     .get()
                     .map(|note| view! { <p class="download-card-note">{note}</p> })
@@ -595,6 +631,7 @@ fn JobCard(
 #[component]
 pub fn DownloadsPage() -> impl IntoView {
     let store = DownloadsStore::new();
+    let language = language_signal();
     let subscription_slot: SubscriptionSlot =
         StoredValue::new_local(EventSubscriptionSlot::<DownloadEventSubscription>::new());
     let cancel_target = RwSignal::new(Option::<CancelTarget>::None);
@@ -718,13 +755,6 @@ pub fn DownloadsPage() -> impl IntoView {
     });
 
     let action_error_dismiss = UnsyncCallback::new(move |()| store.dismiss_action_error());
-    let action_error_message = move |error: ApiError| {
-        format!(
-            "{} {}",
-            download_error_title(error.code),
-            download_error_guidance(error.code)
-        )
-    };
 
     view! {
         <div class="page downloads-page">
@@ -740,11 +770,10 @@ pub fn DownloadsPage() -> impl IntoView {
                 action_error
                     .get()
                     .map(|error| {
-                        let message = action_error_message(error.clone());
                         view! {
                             <ErrorBanner
                                 title="Download action failed"
-                                message=message
+                                code=error.code
                                 details=error.message_key
                                 on_dismiss=action_error_dismiss
                             />
@@ -752,7 +781,9 @@ pub fn DownloadsPage() -> impl IntoView {
                     })
             }}
 
-            {move || match view_state.get() {
+            {move || {
+                let current_language = language.get();
+                match view_state.get() {
                 DownloadsViewState::Loading => {
                     view! {
                         <section
@@ -796,15 +827,18 @@ pub fn DownloadsPage() -> impl IntoView {
                             class="card downloads-error-card"
                             role="alert"
                             data-error-code=message_key.clone()
+                            data-message-key=code.message_key()
+                            data-action-key=code.suggested_action_key()
+                            data-retryable=code.is_retryable().to_string()
                         >
                             <div class="downloads-error-head">
                                 <Icon name=IconName::Alert/>
                                 <h2 class="downloads-error-title">
-                                    {download_error_title(code)}
+                                    {error_message(code, current_language)}
                                 </h2>
                             </div>
                             <p class="downloads-error-guidance">
-                                {download_error_guidance(code)}
+                                {error_action(code, current_language)}
                             </p>
                             <p class="downloads-error-key">{message_key.clone()}</p>
                             <div class="downloads-error-actions">
@@ -957,6 +991,7 @@ pub fn DownloadsPage() -> impl IntoView {
                         </section>
                     }
                         .into_any()
+                }
                 }
             }}
 

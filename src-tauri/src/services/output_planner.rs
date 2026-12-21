@@ -152,7 +152,8 @@ fn invalid(field: &'static str, reason: &'static str) -> OutputPlannerError {
 
 fn map_io_error(error: std::io::Error) -> OutputPlannerError {
     OutputPlannerError::Io {
-        permission_denied: error.kind() == ErrorKind::PermissionDenied,
+        permission_denied: crate::errors::classify::classify_io_error(&error)
+            == ErrorCode::PermissionDenied,
     }
 }
 

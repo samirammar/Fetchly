@@ -142,7 +142,7 @@ pub fn AppShell() -> impl IntoView {
                                 view! {
                                     <ErrorBanner
                                         title="Saved settings unavailable"
-                                        message="Default preferences are active for this session."
+                                        code=error.code
                                         details=error.message_key
                                         on_dismiss=move || store.clear_load_error()
                                     />
@@ -157,7 +157,7 @@ pub fn AppShell() -> impl IntoView {
                                 view! {
                                     <ErrorBanner
                                         title="Preference not saved"
-                                        message="Your change is active for this session, but it couldn't be saved."
+                                        code=error.code
                                         details=error.message_key
                                         on_dismiss=move || store.clear_save_error()
                                     />

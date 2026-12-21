@@ -6,9 +6,10 @@
 //! unit-tested on the host toolchain.
 
 use fetchly_shared::media::{VideoInfo, VideoStatus, is_valid_video_id};
-use fetchly_shared::{ApiError, ErrorCode, ParsedYouTubeUrl};
+use fetchly_shared::{ApiError, ErrorCode, Language, ParsedYouTubeUrl};
 
 use crate::app::router::is_valid_playlist_route_id;
+use crate::i18n::{error_action, error_message};
 
 /// Returns `true` when a playlist ID from route/query state matches the T-201
 /// playlist ID contract (10–64 `[A-Za-z0-9_-]`).
@@ -451,74 +452,18 @@ pub fn sanitized_thumbnail_url(video_id: &str, candidate: Option<&str>) -> Optio
     Some(url.to_string())
 }
 
-/// Short English title for a metadata/IPC error (placeholder until T-602).
+/// Short English title for a metadata/IPC error (T-405 catalog, English view).
+///
+/// Localized rendering uses `crate::i18n::error_message(code, language)`.
 pub const fn error_title(code: ErrorCode) -> &'static str {
-    match code {
-        ErrorCode::InvalidInput | ErrorCode::InvalidUrl => {
-            "That link isn't a supported YouTube URL."
-        }
-        ErrorCode::NotFound => "This item wasn't found.",
-        ErrorCode::VideoUnavailable => "This video is unavailable.",
-        ErrorCode::VideoPrivate => "This video is private.",
-        ErrorCode::VideoDeleted => "This video was deleted.",
-        ErrorCode::GeoBlocked => "This video isn't available in your region.",
-        ErrorCode::LiveUnsupported => "Live downloads aren't supported in v1.",
-        ErrorCode::PlaylistEmpty => "This playlist has no entries.",
-        ErrorCode::PlaylistUnavailable => "This playlist isn't available.",
-        ErrorCode::Network => "Couldn't reach YouTube.",
-        ErrorCode::EngineTimeout => "YouTube took too long to respond.",
-        ErrorCode::Canceled => "The request was canceled.",
-        ErrorCode::EngineNotInstalled => "yt-dlp isn't installed or configured.",
-        ErrorCode::FfmpegNotInstalled => "FFmpeg isn't installed or configured.",
-        ErrorCode::EngineNotExecutable => "The engine program couldn't be run.",
-        ErrorCode::EngineProcessFailed => "The metadata engine stopped unexpectedly.",
-        ErrorCode::EngineParseError => "The video information couldn't be read.",
-        ErrorCode::EngineIoError => "The engine couldn't be started.",
-        ErrorCode::YoutubeSignInRequired => "YouTube requires sign-in for this video.",
-        ErrorCode::DiskFull => "There isn't enough disk space.",
-        ErrorCode::PermissionDenied => "Access was denied.",
-        ErrorCode::FileExists => "A file with that name already exists.",
-        ErrorCode::PathOutsideRoot => "The destination path isn't allowed.",
-        ErrorCode::DuplicateDownload => "This video is already downloading or saved.",
-        ErrorCode::InvalidStateTransition => "That action isn't allowed right now.",
-        ErrorCode::DatabaseError | ErrorCode::SettingsInvalid | ErrorCode::Internal => {
-            "Something went wrong."
-        }
-    }
+    error_message(code, Language::En)
 }
 
-/// Guidance line for a metadata/IPC error (placeholder until T-405/T-602).
+/// Suggested action for a metadata/IPC error (T-405 catalog, English view).
+///
+/// Localized rendering uses `crate::i18n::error_action(code, language)`.
 pub const fn error_guidance(code: ErrorCode) -> &'static str {
-    match code {
-        ErrorCode::InvalidInput | ErrorCode::InvalidUrl => {
-            "Paste a link from youtube.com or youtu.be."
-        }
-        ErrorCode::NotFound => "It may have been removed. Try another video.",
-        ErrorCode::VideoUnavailable
-        | ErrorCode::VideoPrivate
-        | ErrorCode::VideoDeleted
-        | ErrorCode::GeoBlocked => "Try another video. Fetchly doesn't bypass restrictions.",
-        ErrorCode::LiveUnsupported => "You can still watch live streams in the player.",
-        ErrorCode::PlaylistEmpty => "Try another playlist.",
-        ErrorCode::PlaylistUnavailable => "It may be private or deleted. Try another playlist.",
-        ErrorCode::Network => "Check your internet connection and try again.",
-        ErrorCode::EngineTimeout
-        | ErrorCode::Canceled
-        | ErrorCode::EngineProcessFailed
-        | ErrorCode::EngineParseError
-        | ErrorCode::EngineIoError => "Try again.",
-        ErrorCode::EngineNotInstalled => "Install yt-dlp or set its path in Settings.",
-        ErrorCode::FfmpegNotInstalled => "Install FFmpeg or set its path in Settings.",
-        ErrorCode::EngineNotExecutable => "Check the engine path in Settings.",
-        ErrorCode::YoutubeSignInRequired => "Signing in or bypassing restrictions isn't supported.",
-        ErrorCode::DiskFull => "Free up disk space and try again.",
-        ErrorCode::PermissionDenied => "Check folder permissions and try again.",
-        ErrorCode::FileExists => "Choose a different destination.",
-        ErrorCode::PathOutsideRoot => "Choose a destination inside the download folder.",
-        ErrorCode::DuplicateDownload => "Open Downloads to see its progress.",
-        ErrorCode::InvalidStateTransition => "Refresh and try again.",
-        ErrorCode::DatabaseError | ErrorCode::SettingsInvalid | ErrorCode::Internal => "Try again.",
-    }
+    error_action(code, Language::En)
 }
 
 #[cfg(test)]

@@ -46,6 +46,9 @@ use crate::adapters::process_runner::{
     CancellationToken, ProcessError, ProcessRequest, ProcessRunner, TokioProcessRunner,
 };
 use crate::adapters::youtube_metadata::{DEFAULT_YTDLP_BINARY, thumbnail_url};
+use crate::errors::classify::{
+    StderrContext, classify_engine_failure, classify_stderr, log_classified_failure,
+};
 
 /// Default timeout for a search request.
 pub const DEFAULT_SEARCH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -196,57 +199,11 @@ pub fn parse_search_results(raw: &[u8], limit: u32) -> Result<Vec<SearchResult>,
 }
 
 /// Maps sanitized `yt-dlp` stderr fragments to a stable shared [`ErrorCode`].
+///
+/// Delegates to the unified T-405 classifier in search context; matching order
+/// and sanitization rules live in [`crate::errors::classify`].
 pub fn classify_search_stderr(stderr: &str) -> ErrorCode {
-    let lower = stderr.to_ascii_lowercase();
-
-    if contains_any(
-        &lower,
-        &[
-            "sign in to confirm",
-            "not a bot",
-            "cookies-from-browser",
-            "cookies for the authentication",
-            "sign in if allowed",
-            "please sign in",
-            "login required",
-            "confirm your age",
-            "age-restricted",
-            "age restricted",
-        ],
-    ) {
-        return ErrorCode::YoutubeSignInRequired;
-    }
-
-    if contains_any(
-        &lower,
-        &[
-            "unable to download webpage",
-            "getaddrinfo",
-            "temporary failure in name resolution",
-            "network is unreachable",
-            "connection refused",
-            "connection reset",
-            "timed out",
-            "http error",
-            "urlopen error",
-            "no route to host",
-            "name or service not known",
-            "failed to resolve",
-            "certificate verify failed",
-            "remote end closed connection",
-        ],
-    ) {
-        return ErrorCode::Network;
-    }
-
-    if contains_any(
-        &lower,
-        &["is not a valid url", "unsupported url", "invalid url"],
-    ) {
-        return ErrorCode::InvalidUrl;
-    }
-
-    ErrorCode::EngineProcessFailed
+    classify_stderr(stderr, StderrContext::Search)
 }
 
 /// YouTube search adapter with an injectable process runner.
@@ -324,18 +281,16 @@ impl YoutubeSearchAdapter {
         let output = self.runner.run(request).await?;
         if !output.status.success {
             let stderr = String::from_utf8_lossy(&output.stderr);
+            let code = classify_engine_failure(&stderr, output.status.code, StderrContext::Search);
+            log_classified_failure(StderrContext::Search, code, output.status.code);
             return Err(SearchError::EngineFailed {
-                code: classify_search_stderr(&stderr),
+                code,
                 exit_code: output.status.code,
             });
         }
 
         parse_search_results(&output.stdout, limit)
     }
-}
-
-fn contains_any(haystack: &str, needles: &[&str]) -> bool {
-    needles.iter().any(|needle| haystack.contains(needle))
 }
 
 fn string_field(value: &Value, key: &str) -> Option<String> {

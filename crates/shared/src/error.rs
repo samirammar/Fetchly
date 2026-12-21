@@ -70,7 +70,57 @@ pub enum ErrorCode {
     Internal,
 }
 
+/// Stable UI/metadata description for one [`ErrorCode`] (T-405).
+///
+/// The message and suggested-action keys are the stable identifiers translated
+/// by the initial EN/AR catalog (T-405) and finalized in T-602. `retryable`
+/// describes whether retrying the same operation may reasonably succeed
+/// without first changing input, settings, or the selected media.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ErrorMetadata {
+    /// Stable snake_case message key for localization.
+    pub message_key: &'static str,
+    /// Stable snake_case suggested-action key for localization.
+    pub suggested_action_key: &'static str,
+    /// Whether retrying the same operation may be useful.
+    pub retryable: bool,
+}
+
 impl ErrorCode {
+    /// Every error code in the stable shared contract (wire values are never
+    /// removed or reordered).
+    pub const ALL: [Self; 29] = [
+        Self::InvalidInput,
+        Self::InvalidUrl,
+        Self::NotFound,
+        Self::VideoUnavailable,
+        Self::VideoPrivate,
+        Self::VideoDeleted,
+        Self::GeoBlocked,
+        Self::LiveUnsupported,
+        Self::PlaylistEmpty,
+        Self::PlaylistUnavailable,
+        Self::Network,
+        Self::EngineTimeout,
+        Self::Canceled,
+        Self::EngineNotInstalled,
+        Self::FfmpegNotInstalled,
+        Self::EngineNotExecutable,
+        Self::EngineProcessFailed,
+        Self::EngineParseError,
+        Self::EngineIoError,
+        Self::YoutubeSignInRequired,
+        Self::DiskFull,
+        Self::PermissionDenied,
+        Self::FileExists,
+        Self::PathOutsideRoot,
+        Self::DuplicateDownload,
+        Self::InvalidStateTransition,
+        Self::DatabaseError,
+        Self::SettingsInvalid,
+        Self::Internal,
+    ];
+
     /// Stable snake_case message key for localization (T-405/T-602).
     pub const fn message_key(self) -> &'static str {
         match self {
@@ -136,6 +186,55 @@ impl ErrorCode {
             Self::InvalidStateTransition => "action_refresh",
         }
     }
+
+    /// Whether retrying the same operation may reasonably succeed without
+    /// first changing input, settings, or the selected media (T-405).
+    ///
+    /// This is user-facing metadata only; it does not permit unlimited
+    /// automatic retries (the T-303/T-306 bounded retry policy stays
+    /// authoritative).
+    pub const fn is_retryable(self) -> bool {
+        match self {
+            Self::Network
+            | Self::EngineTimeout
+            | Self::Canceled
+            | Self::EngineProcessFailed
+            | Self::EngineParseError
+            | Self::EngineIoError
+            | Self::DatabaseError
+            | Self::Internal => true,
+            Self::InvalidInput
+            | Self::InvalidUrl
+            | Self::NotFound
+            | Self::VideoUnavailable
+            | Self::VideoPrivate
+            | Self::VideoDeleted
+            | Self::GeoBlocked
+            | Self::LiveUnsupported
+            | Self::PlaylistEmpty
+            | Self::PlaylistUnavailable
+            | Self::EngineNotInstalled
+            | Self::FfmpegNotInstalled
+            | Self::EngineNotExecutable
+            | Self::YoutubeSignInRequired
+            | Self::DiskFull
+            | Self::PermissionDenied
+            | Self::FileExists
+            | Self::PathOutsideRoot
+            | Self::DuplicateDownload
+            | Self::InvalidStateTransition
+            | Self::SettingsInvalid => false,
+        }
+    }
+
+    /// Complete stable metadata for this code (keys + retryability).
+    pub const fn metadata(self) -> ErrorMetadata {
+        ErrorMetadata {
+            message_key: self.message_key(),
+            suggested_action_key: self.suggested_action_key(),
+            retryable: self.is_retryable(),
+        }
+    }
 }
 
 /// Serializable error DTO returned to the UI.
@@ -187,42 +286,18 @@ mod tests {
 
     use super::*;
 
-    const ALL_CODES: [ErrorCode; 29] = [
-        ErrorCode::InvalidInput,
-        ErrorCode::InvalidUrl,
-        ErrorCode::NotFound,
-        ErrorCode::VideoUnavailable,
-        ErrorCode::VideoPrivate,
-        ErrorCode::VideoDeleted,
-        ErrorCode::GeoBlocked,
-        ErrorCode::LiveUnsupported,
-        ErrorCode::PlaylistEmpty,
-        ErrorCode::PlaylistUnavailable,
-        ErrorCode::Network,
-        ErrorCode::EngineTimeout,
-        ErrorCode::Canceled,
-        ErrorCode::EngineNotInstalled,
-        ErrorCode::FfmpegNotInstalled,
-        ErrorCode::EngineNotExecutable,
-        ErrorCode::EngineProcessFailed,
-        ErrorCode::EngineParseError,
-        ErrorCode::EngineIoError,
-        ErrorCode::YoutubeSignInRequired,
-        ErrorCode::DiskFull,
-        ErrorCode::PermissionDenied,
-        ErrorCode::FileExists,
-        ErrorCode::PathOutsideRoot,
-        ErrorCode::DuplicateDownload,
-        ErrorCode::InvalidStateTransition,
-        ErrorCode::DatabaseError,
-        ErrorCode::SettingsInvalid,
-        ErrorCode::Internal,
-    ];
+    const ALL_CODES: [ErrorCode; 29] = ErrorCode::ALL;
 
     #[test]
-    fn all_error_codes_have_stable_non_empty_keys() {
+    fn all_error_codes_have_stable_non_empty_keys_and_metadata() {
         let mut message_keys = std::collections::BTreeSet::new();
+        let mut action_keys = std::collections::BTreeSet::new();
         for code in ALL_CODES {
+            let metadata = code.metadata();
+            assert_eq!(metadata.message_key, code.message_key());
+            assert_eq!(metadata.suggested_action_key, code.suggested_action_key());
+            assert_eq!(metadata.retryable, code.is_retryable());
+            action_keys.insert(metadata.suggested_action_key);
             let message_key = code.message_key();
             let action_key = code.suggested_action_key();
             assert!(!message_key.is_empty());
@@ -244,6 +319,51 @@ mod tests {
                 "duplicate message key {message_key}"
             );
         }
+        assert_eq!(ALL_CODES.len(), 29);
+        assert_eq!(message_keys.len(), 29);
+        assert_eq!(action_keys.len(), 12);
+    }
+
+    #[test]
+    fn retryable_metadata_matches_suggested_actions_and_restrictions() {
+        for code in ErrorCode::ALL {
+            let retryable = code.is_retryable();
+            match code.suggested_action_key() {
+                "action_retry" | "action_check_connection" => {
+                    assert!(retryable, "{code:?} should be retryable");
+                }
+                "action_fix_input"
+                | "action_refresh"
+                | "action_try_another_video"
+                | "action_wait_for_completion"
+                | "action_open_settings"
+                | "action_try_later"
+                | "action_free_space"
+                | "action_check_permissions"
+                | "action_change_destination"
+                | "action_open_downloads" => {
+                    assert!(!retryable, "{code:?} should not be retryable");
+                }
+                other => panic!("unexpected suggested action key {other} for {code:?}"),
+            }
+        }
+        let retryable_codes: Vec<ErrorCode> = ALL_CODES
+            .into_iter()
+            .filter(|code| code.is_retryable())
+            .collect();
+        assert_eq!(
+            retryable_codes,
+            vec![
+                ErrorCode::Network,
+                ErrorCode::EngineTimeout,
+                ErrorCode::Canceled,
+                ErrorCode::EngineProcessFailed,
+                ErrorCode::EngineParseError,
+                ErrorCode::EngineIoError,
+                ErrorCode::DatabaseError,
+                ErrorCode::Internal,
+            ]
+        );
     }
 
     #[test]

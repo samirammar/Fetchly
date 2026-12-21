@@ -394,40 +394,28 @@ fn number_as_f64(value: &Value) -> Option<f64> {
 }
 
 /// Map `yt-dlp` stderr to a stable error category without exposing the raw text.
+///
+/// The T-002 proof-of-concept error enum is preserved for its existing tests,
+/// but keyword matching is delegated to the unified T-405 classifier so the
+/// legacy PoC and production adapters cannot drift apart.
 pub fn classify_stderr(stderr: &str, exit_code: Option<i32>) -> EngineError {
-    let lower = stderr.to_ascii_lowercase();
+    use crate::errors::classify::{StderrContext, classify_engine_failure};
+    use fetchly_shared::ErrorCode;
 
-    if lower.contains("private video") || lower.contains("this video is private") {
-        EngineError::PrivateVideo
-    } else if lower.contains("has been removed")
-        || lower.contains("video has been deleted")
-        || lower.contains("account associated with this video has been terminated")
-    {
-        EngineError::DeletedVideo
-    } else if lower.contains("video unavailable")
-        || lower.contains("video is unavailable")
-        || lower.contains("this video is not available")
-    {
-        EngineError::VideoUnavailable
-    } else if lower.contains("not a valid url") || lower.contains("unsupported url") {
-        EngineError::InvalidUrl
-    } else if lower.contains("sign in to confirm")
-        || lower.contains("not a bot")
-        || lower.contains("cookies-from-browser")
-    {
-        EngineError::Blocked
-    } else if lower.contains("unable to download webpage")
-        || lower.contains("getaddrinfo")
-        || lower.contains("temporary failure in name resolution")
-        || lower.contains("network is unreachable")
-        || lower.contains("connection refused")
-        || lower.contains("connection reset")
-        || lower.contains("timed out")
-        || lower.contains("http error")
-    {
-        EngineError::Network
-    } else {
-        EngineError::ProcessFailed { exit_code }
+    let code = classify_engine_failure(stderr, exit_code, StderrContext::Metadata);
+    match code {
+        ErrorCode::EngineNotInstalled => EngineError::NotInstalled,
+        ErrorCode::Canceled => EngineError::Canceled,
+        ErrorCode::InvalidUrl => EngineError::InvalidUrl,
+        ErrorCode::VideoPrivate => EngineError::PrivateVideo,
+        ErrorCode::VideoUnavailable | ErrorCode::GeoBlocked | ErrorCode::PlaylistUnavailable => {
+            EngineError::VideoUnavailable
+        }
+        ErrorCode::VideoDeleted => EngineError::DeletedVideo,
+        ErrorCode::Network => EngineError::Network,
+        ErrorCode::YoutubeSignInRequired => EngineError::Blocked,
+        ErrorCode::EngineTimeout => EngineError::Timeout,
+        _ => EngineError::ProcessFailed { exit_code },
     }
 }
 

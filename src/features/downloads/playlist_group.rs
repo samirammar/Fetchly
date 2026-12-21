@@ -50,11 +50,13 @@ use fetchly_shared::{ApiError, DownloadJob, DownloadStatus, FormatPreset, Playli
 use leptos::prelude::*;
 
 use crate::components::{Button, ButtonSize, ButtonVariant, Icon, IconName, ProgressBar};
+use crate::i18n::{error_action, error_message};
+use crate::state::settings::language_signal;
 
 use super::format::{
-    active_stage_label, display_job_title, download_error_guidance, download_error_title,
-    format_eta, format_speed, format_transferred, job_error_key, job_error_message, preset_label,
-    retry_count_label, status_css_class, status_label, status_wire,
+    active_stage_label, display_job_title, format_eta, format_speed, format_transferred,
+    job_error_action_in, job_error_key, job_error_message_in, preset_label, retry_count_label,
+    status_css_class, status_label, status_wire,
 };
 use super::store::{
     DownloadEntry, DownloadFilter, DownloadsStore, JobsState, MAX_JOB_RETRIES, PlaylistGroupAction,
@@ -440,6 +442,7 @@ pub fn PlaylistGroupCard(
     let entry_count = Memo::new(move |_| entry_ids.get().len());
     let overall_progress = Signal::derive(move || summary.get().overall_progress);
 
+    let language = language_signal();
     let summary_error = {
         let playlist_id = playlist_id.clone();
         Memo::new(move |_| {
@@ -617,20 +620,23 @@ pub fn PlaylistGroupCard(
                 summary_error
                     .get()
                     .map(|error: ApiError| {
-                        let title = download_error_title(error.code);
-                        let guidance = download_error_guidance(error.code);
+                        let current_language = language.get();
+                        let title = error_message(error.code, current_language);
+                        let action = error_action(error.code, current_language);
                         let message_key = error.message_key.clone();
                         view! {
                             <div
                                 class="playlist-group-summary-note playlist-group-summary-error"
                                 role="status"
                                 data-error-code=message_key
+                                data-action-key=error.code.suggested_action_key()
+                                data-retryable=error.code.is_retryable().to_string()
                             >
                                 <div class="playlist-group-summary-error-head">
                                     <Icon name=IconName::Alert/>
                                     <span>
                                         {format!(
-                                            "{title} {guidance} Showing progress from loaded entries.",
+                                            "{title} {action} Showing progress from loaded entries.",
                                         )}
                                     </span>
                                 </div>
@@ -784,6 +790,7 @@ fn PlaylistGroupEntryRow(
     job_id: String,
     on_retry_entry: UnsyncCallback<String>,
 ) -> impl IntoView {
+    let language = language_signal();
     let entry = {
         let job_id = job_id.clone();
         Signal::derive(move || {
@@ -878,8 +885,25 @@ fn PlaylistGroupEntryRow(
         DownloadStatus::Completed => Some("Completed."),
         DownloadStatus::Running | DownloadStatus::Failed => None,
     });
-    let failure_message =
-        Memo::new(move |_| entry.get().and_then(|entry| job_error_message(&entry.job)));
+    let failure_message = Memo::new(move |_| {
+        let entry = entry.get()?;
+        let language = language.get();
+        job_error_message_in(&entry.job, language)
+    });
+    let failure_action = Memo::new(move |_| {
+        let entry = entry.get()?;
+        let language = language.get();
+        job_error_action_in(&entry.job, language)
+    });
+    let failure_action_key = Memo::new(move |_| {
+        entry.get().map_or_else(String::new, |entry| {
+            entry
+                .job
+                .error_code
+                .map(|code| code.suggested_action_key().to_string())
+                .unwrap_or_else(|| "action_retry".to_string())
+        })
+    });
     let failure_key = Memo::new(move |_| {
         entry
             .get()
@@ -1038,6 +1062,22 @@ fn PlaylistGroupEntryRow(
                                 data-error-code=key
                             >
                                 {message}
+                            </p>
+                        }
+                    })
+            }}
+
+            {move || {
+                failure_action
+                    .get()
+                    .map(|action| {
+                        let key = failure_action_key.get();
+                        view! {
+                            <p
+                                class="download-card-note playlist-group-entry-error-action"
+                                data-action-key=key
+                            >
+                                {action}
                             </p>
                         }
                     })

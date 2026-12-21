@@ -11,6 +11,17 @@ use leptos::task::spawn_local;
 
 use crate::ipc;
 
+/// Reactive UI language signal for localized error rendering (T-405).
+///
+/// Reads the shared [`SettingsStore`] from context when available and falls
+/// back to English outside a mounted app (for isolated component rendering).
+pub fn language_signal() -> Signal<Language> {
+    match use_context::<SettingsStore>() {
+        Some(store) => Signal::derive(move || store.settings().get().language),
+        None => Signal::derive(|| Language::En),
+    }
+}
+
 /// Builds the partial update for a theme change.
 pub fn theme_patch(theme: Theme) -> SettingsPatch {
     SettingsPatch {

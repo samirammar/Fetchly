@@ -43,16 +43,15 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use fetchly_shared::media::{VideoInfo, VideoStatus, is_valid_video_id};
-use fetchly_shared::{ApiError, DownloadJob, DownloadStatus, ErrorCode, FormatPreset};
+use fetchly_shared::{ApiError, DownloadJob, DownloadStatus, ErrorCode, FormatPreset, Language};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::components::{Button, ButtonVariant, Icon, IconName, Modal};
-use crate::features::downloads::format::{
-    download_error_guidance, download_error_title, status_label, status_wire,
-};
+use crate::features::downloads::format::{status_label, status_wire};
+use crate::i18n::{error_action, error_message};
 use crate::ipc;
-use crate::state::settings::SettingsStore;
+use crate::state::settings::{SettingsStore, language_signal};
 
 use super::video_info::{display_channel, display_title};
 
@@ -801,32 +800,30 @@ pub struct DialogStartErrorCopy {
     pub show_downloads_link: bool,
 }
 
-/// Maps a shared `ErrorCode` into safe dialog error copy and action links.
+/// Maps a shared `ErrorCode` into localized safe dialog error copy and action
+/// links.
 ///
-/// Engine-missing errors point to Settings; duplicate errors point to
-/// Downloads; other codes reuse the exhaustive safe download copy. Raw
+/// Engine-missing/settings errors point to Settings; duplicate errors point
+/// to Downloads; all copy comes from the T-405 EN/AR error catalog. Raw
 /// `ApiError::details`/paths/stderr are never rendered.
-pub fn start_error_copy(code: ErrorCode) -> DialogStartErrorCopy {
-    let guidance = match code {
-        ErrorCode::FfmpegNotInstalled => {
-            "Install FFmpeg or set its path in Settings. You can also choose Audio only (M4A)."
-        }
-        ErrorCode::DuplicateDownload => {
-            "Open Downloads to check the existing download, or try again if the earlier file was removed."
-        }
-        _ => download_error_guidance(code),
-    };
+pub fn start_error_copy_in(code: ErrorCode, language: Language) -> DialogStartErrorCopy {
     DialogStartErrorCopy {
-        title: download_error_title(code),
-        guidance,
+        title: error_message(code, language),
+        guidance: error_action(code, language),
         show_settings_link: matches!(
             code,
             ErrorCode::EngineNotInstalled
                 | ErrorCode::FfmpegNotInstalled
                 | ErrorCode::EngineNotExecutable
+                | ErrorCode::SettingsInvalid
         ),
         show_downloads_link: matches!(code, ErrorCode::DuplicateDownload),
     }
+}
+
+/// English view of [`start_error_copy_in`] (compatibility helper/tests).
+pub fn start_error_copy(code: ErrorCode) -> DialogStartErrorCopy {
+    start_error_copy_in(code, Language::En)
 }
 
 /// Confirmation text after the core created a job snapshot.
@@ -847,12 +844,17 @@ pub fn start_success_message(status: DownloadStatus) -> String {
     }
 }
 
-/// Safe non-blocking note when checking existing downloads fails.
-pub fn existing_downloads_lookup_error_note(code: ErrorCode) -> String {
+/// Safe, localized non-blocking note when checking existing downloads fails.
+pub fn existing_downloads_lookup_error_note_in(code: ErrorCode, language: Language) -> String {
     format!(
         "{EXISTING_DOWNLOADS_LOOKUP_ERROR_NOTE} ({})",
-        download_error_title(code)
+        error_message(code, language)
     )
+}
+
+/// English view of [`existing_downloads_lookup_error_note_in`].
+pub fn existing_downloads_lookup_error_note(code: ErrorCode) -> String {
+    existing_downloads_lookup_error_note_in(code, Language::En)
 }
 
 // ---------------------------------------------------------------------------
@@ -1059,6 +1061,7 @@ pub fn DownloadDialog(
     starter: DownloadStarter,
 ) -> impl IntoView {
     let settings_ctx = use_context::<SettingsStore>();
+    let language = language_signal();
     let selected_preset = RwSignal::new(Option::<FormatPreset>::None);
     let start_state = RwSignal::new(DialogStartState::Idle);
     let existing_jobs = RwSignal::new(Vec::<DownloadJob>::new());
@@ -1353,7 +1356,10 @@ pub fn DownloadDialog(
                                 }}
                                 {move || {
                                     jobs_error.get().map(|error| {
-                                        let note = existing_downloads_lookup_error_note(error.code);
+                                        let note = existing_downloads_lookup_error_note_in(
+                                            error.code,
+                                            language.get(),
+                                        );
                                         view! {
                                             <p
                                                 class="download-dialog-note download-dialog-lookup-error"
@@ -1423,7 +1429,7 @@ pub fn DownloadDialog(
 
                 {move || match start_state.get() {
                     DialogStartState::Failed(error) => {
-                        let copy = start_error_copy(error.code);
+                        let copy = start_error_copy_in(error.code, language.get());
                         let message_key = error.message_key.clone();
                         Some(
                             view! {
@@ -1431,6 +1437,8 @@ pub fn DownloadDialog(
                                     class="download-dialog-error"
                                     role="alert"
                                     data-error-code=message_key
+                                    data-action-key=error.code.suggested_action_key()
+                                    data-retryable=error.code.is_retryable().to_string()
                                 >
                                     <div class="download-dialog-error-head">
                                         <Icon name=IconName::Alert/>
@@ -1558,6 +1566,7 @@ mod tests {
     use fetchly_shared::AppSettings;
 
     use super::*;
+    use crate::features::downloads::format::download_error_title;
 
     fn sample_info(id: &str) -> VideoInfo {
         VideoInfo {
@@ -2110,6 +2119,15 @@ mod tests {
         assert!(!generic.show_downloads_link);
         assert_eq!(generic.title, download_error_title(ErrorCode::Internal));
         assert!(!generic.title.contains('/'));
+
+        let settings = start_error_copy(ErrorCode::SettingsInvalid);
+        assert!(settings.show_settings_link);
+        let arabic = start_error_copy_in(ErrorCode::FfmpegNotInstalled, Language::Ar);
+        assert!(arabic.title.contains("FFmpeg"));
+        assert!(arabic.guidance.contains("الإعدادات"));
+        assert!(arabic.guidance.contains("M4A"));
+        assert!(arabic.show_settings_link);
+        assert!(!arabic.show_downloads_link);
     }
 
     #[test]

@@ -27,7 +27,7 @@ pub use download::{
     DownloadJob, DownloadStage, DownloadStatus, PlannedItem, PlaylistPlan, PlaylistSkipReason,
     PlaylistSummary, SkippedItem,
 };
-pub use error::{ApiError, ErrorCode};
+pub use error::{ApiError, ErrorCode, ErrorMetadata};
 pub use events::{
     DownloadProgressEvent, DownloadStateEvent, EVENT_DOWNLOAD_PROGRESS, EVENT_DOWNLOAD_STATE,
     EVENT_PLAYLIST_SUMMARY, PlaylistSummaryEvent,

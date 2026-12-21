@@ -62,6 +62,9 @@ use crate::adapters::process_runner::{
     CancellationToken, ProcessError, ProcessRequest, ProcessRunner, TokioProcessRunner,
 };
 use crate::domain::youtube_url::{YouTubeUrlError, parse_youtube_url};
+use crate::errors::classify::{
+    StderrContext, classify_engine_failure, classify_stderr, log_classified_failure,
+};
 
 /// Default timeout for single-video metadata extraction (shorter than T-203
 /// playlist metadata).
@@ -204,8 +207,11 @@ impl YoutubeMetadataAdapter {
         let output = self.runner.run(request).await?;
         if !output.status.success {
             let stderr = String::from_utf8_lossy(&output.stderr);
+            let code =
+                classify_engine_failure(&stderr, output.status.code, StderrContext::Metadata);
+            log_classified_failure(StderrContext::Metadata, code, output.status.code);
             return Err(VideoMetadataError::EngineFailed {
-                code: classify_metadata_stderr(&stderr),
+                code,
                 exit_code: output.status.code,
             });
         }
@@ -260,135 +266,10 @@ pub fn parse_video_info(
 
 /// Maps sanitized `yt-dlp` stderr fragments to a stable shared [`ErrorCode`].
 ///
-/// Matching order is specific-to-general so geo-blocked messages (which often
-/// contain "Video unavailable") and the private fixture's "Sign in if allowed"
-/// suffix do not fall into the wrong category. "Requested format is not
-/// available" intentionally falls through to `EngineProcessFailed`.
+/// Delegates to the unified T-405 classifier in metadata context; matching
+/// order and sanitization rules live in [`crate::errors::classify`].
 pub fn classify_metadata_stderr(stderr: &str) -> ErrorCode {
-    let lower = stderr.to_ascii_lowercase();
-
-    if contains_any(
-        &lower,
-        &[
-            "not available in your country",
-            "not available in your region",
-            "not available in your location",
-            "has not made this video available in your country",
-            "has not made this video available in your region",
-            "geo-restricted",
-            "geo restricted",
-            "blocked it in your country",
-            "blocked it in your region",
-        ],
-    ) {
-        return ErrorCode::GeoBlocked;
-    }
-
-    if contains_any(
-        &lower,
-        &["private video", "video is private", "this video is private"],
-    ) {
-        return ErrorCode::VideoPrivate;
-    }
-
-    if contains_any(
-        &lower,
-        &[
-            "has been removed by the uploader",
-            "video has been deleted",
-            "this video has been removed",
-            "video has been removed",
-            "account associated with this video has been terminated",
-        ],
-    ) {
-        return ErrorCode::VideoDeleted;
-    }
-
-    if contains_any(
-        &lower,
-        &[
-            "sign in to confirm",
-            "not a bot",
-            "cookies-from-browser",
-            "cookies for the authentication",
-            "sign in if allowed",
-            "please sign in",
-            "login required",
-            "confirm your age",
-            "age-restricted",
-            "age restricted",
-        ],
-    ) {
-        return ErrorCode::YoutubeSignInRequired;
-    }
-
-    if contains_any(
-        &lower,
-        &[
-            "live event will begin",
-            "this live event",
-            "live stream",
-            "is currently live",
-            "this video is live",
-            "premieres in",
-            "premieres on",
-            "will begin in",
-            "upcoming live",
-            "scheduled to start",
-        ],
-    ) {
-        return ErrorCode::LiveUnsupported;
-    }
-
-    if contains_any(
-        &lower,
-        &[
-            "unable to download webpage",
-            "getaddrinfo",
-            "temporary failure in name resolution",
-            "network is unreachable",
-            "connection refused",
-            "connection reset",
-            "timed out",
-            "http error",
-            "urlopen error",
-            "no route to host",
-            "name or service not known",
-            "failed to resolve",
-            "certificate verify failed",
-            "remote end closed connection",
-        ],
-    ) {
-        return ErrorCode::Network;
-    }
-
-    if contains_any(
-        &lower,
-        &["is not a valid url", "unsupported url", "invalid url"],
-    ) {
-        return ErrorCode::InvalidUrl;
-    }
-
-    if contains_any(
-        &lower,
-        &[
-            "video unavailable",
-            "video is unavailable",
-            "this video is not available",
-            "this video is unavailable",
-            "content isn't available",
-            "content is not available",
-            "no longer available",
-        ],
-    ) {
-        return ErrorCode::VideoUnavailable;
-    }
-
-    ErrorCode::EngineProcessFailed
-}
-
-fn contains_any(haystack: &str, needles: &[&str]) -> bool {
-    needles.iter().any(|needle| haystack.contains(needle))
+    classify_stderr(stderr, StderrContext::Metadata)
 }
 
 fn string_field(value: &Value, key: &str) -> Option<String> {

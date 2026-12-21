@@ -61,9 +61,12 @@ use crate::adapters::process_runner::{
     CancellationToken, ProcessError, ProcessLine, ProcessObserver, ProcessRequest, ProcessStream,
     StreamingProcessRunner, TokioProcessRunner,
 };
-use crate::adapters::youtube_metadata::{DEFAULT_YTDLP_BINARY, classify_metadata_stderr};
+use crate::adapters::youtube_metadata::DEFAULT_YTDLP_BINARY;
 use crate::domain::quality::{format_selector, requires_ffmpeg};
 use crate::domain::youtube_url::{YouTubeUrlError, canonical_video_watch_url};
+use crate::errors::classify::{
+    StderrContext, classify_engine_failure, classify_stderr, log_classified_failure,
+};
 
 /// Default deadline for a download invocation (one hour; callers may override).
 pub const DEFAULT_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
@@ -811,49 +814,12 @@ fn looks_like_absolute_path_line(line: &str) -> bool {
 
 /// Maps sanitized `yt-dlp` download stderr fragments to a stable [`ErrorCode`].
 ///
-/// Download-specific failures (disk space, permissions, missing FFmpeg,
-/// interruption) are checked first, then the shared metadata classification
-/// (geo/private/deleted/sign-in/live/network/invalid-url/unavailable). Raw
-/// stderr is never retained or logged.
+/// Delegates to the unified T-405 classifier in download context: shared
+/// operational rules (canceled, missing engine/FFmpeg, disk, permissions, file
+/// exists, explicit timeout) followed by metadata video rules. Raw stderr is
+/// never retained or logged.
 pub fn classify_download_stderr(stderr: &str) -> ErrorCode {
-    let lower = stderr.to_ascii_lowercase();
-
-    if contains_any(
-        &lower,
-        &[
-            "interrupted by user",
-            "download cancelled",
-            "download canceled",
-        ],
-    ) {
-        return ErrorCode::Canceled;
-    }
-    if contains_any(
-        &lower,
-        &["no space left on device", "not enough space", "disk full"],
-    ) {
-        return ErrorCode::DiskFull;
-    }
-    if contains_any(&lower, &["permission denied", "access is denied"]) {
-        return ErrorCode::PermissionDenied;
-    }
-    if contains_any(
-        &lower,
-        &[
-            "ffmpeg is not installed",
-            "ffmpeg not found",
-            "ffprobe and ffmpeg not found",
-            "ffmpeg is required",
-        ],
-    ) {
-        return ErrorCode::FfmpegNotInstalled;
-    }
-
-    classify_metadata_stderr(stderr)
-}
-
-fn contains_any(haystack: &str, needles: &[&str]) -> bool {
-    needles.iter().any(|needle| haystack.contains(needle))
+    classify_stderr(stderr, StderrContext::Download)
 }
 
 #[derive(Default)]
@@ -990,10 +956,17 @@ impl DownloadEngineAdapter {
 
         if !output.status.success {
             if output.status.code == Some(130) {
+                log_classified_failure(
+                    StderrContext::Download,
+                    ErrorCode::Canceled,
+                    output.status.code,
+                );
                 return Err(DownloadEngineError::Process(ProcessError::Canceled));
             }
             let stderr = String::from_utf8_lossy(&output.stderr);
-            let code = classify_download_stderr(&stderr);
+            let code =
+                classify_engine_failure(&stderr, output.status.code, StderrContext::Download);
+            log_classified_failure(StderrContext::Download, code, output.status.code);
             if code == ErrorCode::Canceled {
                 return Err(DownloadEngineError::Process(ProcessError::Canceled));
             }

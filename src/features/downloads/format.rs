@@ -8,9 +8,12 @@
 
 #![allow(dead_code)]
 
-use fetchly_shared::{DownloadJob, DownloadStage, DownloadStatus, ErrorCode, FormatPreset};
+use fetchly_shared::{
+    DownloadJob, DownloadStage, DownloadStatus, ErrorCode, FormatPreset, Language,
+};
 
 use crate::components::progress_bar::progress_percent;
+use crate::i18n::{error_action, error_message, generic_failure_message};
 
 /// Minimum and maximum bytes for the binary unit thresholds.
 const KIB: u64 = 1024;
@@ -197,90 +200,57 @@ pub fn retry_count_label(retry_count: u32) -> Option<String> {
     (retry_count > 0).then(|| format!("Retries: {retry_count}"))
 }
 
-/// Concise, safe error title for a failed job card or command error banner.
+/// Concise, safe error title for a failed job card or command error banner
+/// (English view of the T-405 i18n catalog).
 ///
 /// Derived only from the shared `ErrorCode`; raw engine stderr never reaches
-/// this mapping.
+/// this mapping. Localized rendering uses `crate::i18n::error_message`.
 pub const fn download_error_title(code: ErrorCode) -> &'static str {
-    match code {
-        ErrorCode::InvalidInput => "The download request wasn't valid.",
-        ErrorCode::InvalidUrl => "That link isn't a supported YouTube video.",
-        ErrorCode::NotFound => "This download job wasn't found.",
-        ErrorCode::VideoUnavailable => "This video is unavailable.",
-        ErrorCode::VideoPrivate => "This video is private.",
-        ErrorCode::VideoDeleted => "This video was deleted.",
-        ErrorCode::GeoBlocked => "This video isn't available in your region.",
-        ErrorCode::LiveUnsupported => "Live streams can't be downloaded in v1.",
-        ErrorCode::PlaylistEmpty => "This playlist has no downloadable entries.",
-        ErrorCode::PlaylistUnavailable => "This playlist isn't available.",
-        ErrorCode::Network => "Couldn't reach YouTube.",
-        ErrorCode::EngineTimeout => "The download took too long.",
-        ErrorCode::Canceled => "The download was canceled.",
-        ErrorCode::EngineNotInstalled => "yt-dlp isn't installed or configured.",
-        ErrorCode::FfmpegNotInstalled => "FFmpeg isn't installed or configured.",
-        ErrorCode::EngineNotExecutable => "The download engine couldn't be run.",
-        ErrorCode::EngineProcessFailed => "The download engine stopped unexpectedly.",
-        ErrorCode::EngineParseError => "The download progress couldn't be read.",
-        ErrorCode::EngineIoError => "The download engine couldn't be started.",
-        ErrorCode::YoutubeSignInRequired => "YouTube requires sign-in for this video.",
-        ErrorCode::DiskFull => "There isn't enough disk space.",
-        ErrorCode::PermissionDenied => "Access to the download folder was denied.",
-        ErrorCode::FileExists => "A file with that name already exists.",
-        ErrorCode::PathOutsideRoot => "The destination path isn't allowed.",
-        ErrorCode::DuplicateDownload => "This video is already downloading or saved.",
-        ErrorCode::InvalidStateTransition => "That action isn't allowed for this job.",
-        ErrorCode::DatabaseError => "The download list couldn't be updated.",
-        ErrorCode::SettingsInvalid => "The download settings aren't valid.",
-        ErrorCode::Internal => "Something went wrong.",
-    }
+    error_message(code, Language::En)
 }
 
-/// Guidance line paired with [`download_error_title`] (placeholder until
-/// T-405/T-602).
+/// Suggested action paired with [`download_error_title`] (English view of the
+/// T-405 i18n catalog; localized rendering uses `crate::i18n::error_action`).
 pub const fn download_error_guidance(code: ErrorCode) -> &'static str {
-    match code {
-        ErrorCode::InvalidInput | ErrorCode::InvalidUrl => {
-            "Start the download again from the video page."
-        }
-        ErrorCode::NotFound => "Refresh the download list and try again.",
-        ErrorCode::VideoUnavailable
-        | ErrorCode::VideoPrivate
-        | ErrorCode::VideoDeleted
-        | ErrorCode::GeoBlocked => "Try another video. Fetchly doesn't bypass restrictions.",
-        ErrorCode::LiveUnsupported => "You can still watch live streams in the player.",
-        ErrorCode::PlaylistEmpty | ErrorCode::PlaylistUnavailable => "Try another playlist.",
-        ErrorCode::Network => "Check your internet connection and try again.",
-        ErrorCode::EngineTimeout
-        | ErrorCode::Canceled
-        | ErrorCode::EngineProcessFailed
-        | ErrorCode::EngineParseError
-        | ErrorCode::EngineIoError => "Try again.",
-        ErrorCode::EngineNotInstalled => "Install yt-dlp or set its path in Settings.",
-        ErrorCode::FfmpegNotInstalled => "Install FFmpeg or set its path in Settings.",
-        ErrorCode::EngineNotExecutable => "Check the engine path in Settings.",
-        ErrorCode::YoutubeSignInRequired => "Signing in or bypassing restrictions isn't supported.",
-        ErrorCode::DiskFull => "Free up disk space and try again.",
-        ErrorCode::PermissionDenied => "Check folder permissions and try again.",
-        ErrorCode::FileExists => "Choose a different destination in Settings.",
-        ErrorCode::PathOutsideRoot => "Choose a destination inside the download folder.",
-        ErrorCode::DuplicateDownload => "Open Downloads to see its progress.",
-        ErrorCode::InvalidStateTransition => "Refresh the download list and try again.",
-        ErrorCode::DatabaseError | ErrorCode::SettingsInvalid | ErrorCode::Internal => "Try again.",
-    }
+    error_action(code, Language::En)
 }
 
-/// Concise error message for a failed job card, or `None` for other statuses.
+/// Whether retrying this failure may be useful (shared T-405 metadata).
+pub const fn download_error_retryable(code: ErrorCode) -> bool {
+    code.is_retryable()
+}
+
+/// Localized error message for a failed job card, or `None` for other
+/// statuses.
 ///
 /// Only the stable error code is mapped; unmatched failures use a generic safe
 /// message. Raw error details/paths/stderr are never rendered.
-pub const fn job_error_message(job: &DownloadJob) -> Option<&'static str> {
+pub fn job_error_message_in(job: &DownloadJob, language: Language) -> Option<&'static str> {
     if !matches!(job.status, DownloadStatus::Failed) {
         return None;
     }
     match job.error_code {
-        Some(code) => Some(download_error_title(code)),
-        None => Some("The download failed."),
+        Some(code) => Some(error_message(code, language)),
+        None => Some(generic_failure_message(language)),
     }
+}
+
+/// Localized suggested action for a failed job card, or `None` for other
+/// statuses.
+pub fn job_error_action_in(job: &DownloadJob, language: Language) -> Option<&'static str> {
+    if !matches!(job.status, DownloadStatus::Failed) {
+        return None;
+    }
+    match job.error_code {
+        Some(code) => Some(error_action(code, language)),
+        None => Some(error_action(ErrorCode::Internal, language)),
+    }
+}
+
+/// Concise English error message for a failed job card, or `None` for other
+/// statuses (compatibility helper for pure tests).
+pub fn job_error_message(job: &DownloadJob) -> Option<&'static str> {
+    job_error_message_in(job, Language::En)
 }
 
 /// Stable snake_case error key for a failed job (for attributes/tests), never
@@ -473,40 +443,18 @@ mod tests {
 
     #[test]
     fn error_copy_covers_every_error_code_safely() {
-        let codes = [
-            ErrorCode::InvalidInput,
-            ErrorCode::InvalidUrl,
-            ErrorCode::NotFound,
-            ErrorCode::VideoUnavailable,
-            ErrorCode::VideoPrivate,
-            ErrorCode::VideoDeleted,
-            ErrorCode::GeoBlocked,
-            ErrorCode::LiveUnsupported,
-            ErrorCode::PlaylistEmpty,
-            ErrorCode::PlaylistUnavailable,
-            ErrorCode::Network,
-            ErrorCode::EngineTimeout,
-            ErrorCode::Canceled,
-            ErrorCode::EngineNotInstalled,
-            ErrorCode::FfmpegNotInstalled,
-            ErrorCode::EngineNotExecutable,
-            ErrorCode::EngineProcessFailed,
-            ErrorCode::EngineParseError,
-            ErrorCode::EngineIoError,
-            ErrorCode::YoutubeSignInRequired,
-            ErrorCode::DiskFull,
-            ErrorCode::PermissionDenied,
-            ErrorCode::FileExists,
-            ErrorCode::PathOutsideRoot,
-            ErrorCode::DuplicateDownload,
-            ErrorCode::InvalidStateTransition,
-            ErrorCode::DatabaseError,
-            ErrorCode::SettingsInvalid,
-            ErrorCode::Internal,
-        ];
-        for code in codes {
+        for code in ErrorCode::ALL {
             assert!(!download_error_title(code).is_empty(), "code: {code:?}");
             assert!(!download_error_guidance(code).is_empty(), "code: {code:?}");
+            assert_eq!(download_error_retryable(code), code.is_retryable());
+            assert_eq!(
+                download_error_title(code),
+                error_message(code, Language::En)
+            );
+            assert_eq!(
+                download_error_guidance(code),
+                error_action(code, Language::En)
+            );
         }
         assert_eq!(
             download_error_title(ErrorCode::FfmpegNotInstalled),
@@ -517,23 +465,42 @@ mod tests {
             "engine errors should point users to Settings"
         );
         assert!(download_error_guidance(ErrorCode::DiskFull).contains("disk space"));
+        assert_eq!(
+            download_error_title(ErrorCode::VideoPrivate),
+            "This video is private."
+        );
+        assert!(
+            download_error_guidance(ErrorCode::VideoPrivate).contains("bypassing restrictions")
+        );
     }
 
     #[test]
     fn failed_jobs_expose_only_safe_error_copy_and_key() {
         let mut job = sample_job(DownloadStatus::Running);
         assert_eq!(job_error_message(&job), None);
+        assert_eq!(job_error_message_in(&job, Language::Ar), None);
+        assert_eq!(job_error_action_in(&job, Language::En), None);
         assert_eq!(job_error_key(&job), None);
 
         job.status = DownloadStatus::Failed;
         job.error_code = Some(ErrorCode::EngineTimeout);
         job.error_message = Some("engine_timeout".into());
         assert_eq!(job_error_message(&job), Some("The download took too long."));
+        assert_eq!(
+            job_error_message_in(&job, Language::Ar),
+            Some("استغرق التنزيل وقتًا طويلًا.")
+        );
+        assert_eq!(job_error_action_in(&job, Language::En), Some("Try again."));
+        assert_eq!(
+            job_error_action_in(&job, Language::Ar),
+            Some("حاول مرة أخرى.")
+        );
         assert_eq!(job_error_key(&job), Some("engine_timeout"));
 
         job.error_code = None;
         job.error_message = None;
         assert_eq!(job_error_message(&job), Some("The download failed."));
+        assert_eq!(job_error_action_in(&job, Language::En), Some("Try again."));
         assert_eq!(job_error_key(&job), None);
 
         job.error_message = Some("engine_process_failed".into());
@@ -544,5 +511,10 @@ mod tests {
         job.file_path = Some("/secret/path/file.mp4".into());
         assert!(!job_error_message(&job).unwrap().contains("/secret"));
         assert!(!job_error_key(&job).unwrap().contains("/secret"));
+        assert!(
+            !job_error_action_in(&job, Language::En)
+                .unwrap()
+                .contains("/secret")
+        );
     }
 }

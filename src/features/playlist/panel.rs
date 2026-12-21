@@ -32,8 +32,10 @@ use crate::components::{
     Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, Skeleton, SkeletonVariant,
 };
 use crate::features::watch::playlist_start_dialog::{PlaylistStartDialog, PlaylistStartTarget};
-use crate::features::watch::video_info::{error_guidance, error_title, format_duration};
+use crate::features::watch::video_info::format_duration;
+use crate::i18n::{error_action, error_message};
 use crate::ipc;
+use crate::state::settings::language_signal;
 
 use super::selection::{
     PlaylistDownloadMode, SelectionAction, build_download_request, display_entry_channel,
@@ -101,6 +103,7 @@ pub fn PlaylistPanel(
     auto_open_first: bool,
 ) -> impl IntoView {
     let machine = RwSignal::new(PlaylistStateMachine::new());
+    let language = language_signal();
     let selection = RwSignal::new(super::selection::PlaylistSelection::new());
     let start_dialog_target = RwSignal::new(Option::<PlaylistStartTarget>::None);
     let start_dialog_open = Signal::derive(move || start_dialog_target.get().is_some());
@@ -198,12 +201,23 @@ pub fn PlaylistPanel(
                         let details = error.details.clone();
                         let retry_mounted = Arc::clone(&render_mounted);
                         view! {
-                            <div class="playlist-error" role="alert" data-error-code=message_key.clone()>
+                            <div
+                                class="playlist-error"
+                                role="alert"
+                                data-error-code=message_key.clone()
+                                data-message-key=code.message_key()
+                                data-action-key=code.suggested_action_key()
+                                data-retryable=code.is_retryable().to_string()
+                            >
                                 <div class="playlist-error-head">
                                     <Icon name=IconName::Alert/>
-                                    <h2 class="playlist-error-title">{error_title(code)}</h2>
+                                    <h2 class="playlist-error-title">
+                                        {move || error_message(code, language.get())}
+                                    </h2>
                                 </div>
-                                <p class="playlist-error-guidance">{error_guidance(code)}</p>
+                                <p class="playlist-error-guidance">
+                                    {move || error_action(code, language.get())}
+                                </p>
                                 {details.map(|details| {
                                     view! { <p class="playlist-error-details">{details}</p> }
                                 })}

@@ -1437,7 +1437,11 @@ async fn run_job_engine(
         return RunOutcome::failure(ErrorCode::InvalidInput);
     };
     if let Err(error) = fs::create_dir_all(&dest_dir) {
-        let code = classify_io_error(&error);
+        let code = match crate::errors::classify::classify_io_error(&error) {
+            ErrorCode::DiskFull => ErrorCode::DiskFull,
+            ErrorCode::PermissionDenied => ErrorCode::PermissionDenied,
+            _ => ErrorCode::Internal,
+        };
         tracing::warn!(
             job_id = %job.id,
             message_key = code.message_key(),
@@ -1931,13 +1935,6 @@ async fn cleanup_job_artifacts_managed(
 
 fn planner_error_code(error: &OutputPlannerError) -> ErrorCode {
     error.code()
-}
-
-fn classify_io_error(error: &std::io::Error) -> ErrorCode {
-    match error.kind() {
-        std::io::ErrorKind::PermissionDenied => ErrorCode::PermissionDenied,
-        _ => ErrorCode::Internal,
-    }
 }
 
 /// Aggregated progress snapshot persisted in the job row and emitted in events.

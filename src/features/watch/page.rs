@@ -36,14 +36,16 @@ use crate::components::{
 };
 use crate::features::player::{PlayerStateStore, YouTubePlayer};
 use crate::features::playlist::PlaylistPanel;
+use crate::i18n::{error_action, error_message};
 use crate::ipc;
+use crate::state::settings::language_signal;
 
 use super::download_dialog::DownloadDialog;
 use super::video_info::{
     UrlDestination, WatchLoadState, WatchRequest, WatchStateMachine, audio_only_label,
     destination_from_parsed, display_channel, display_title, download_disabled_reason,
-    error_guidance, error_title, format_available_heights, format_duration, muxing_note,
-    normalize_url_input, sanitized_thumbnail_url, status_css_class, status_label, status_notice,
+    format_available_heights, format_duration, muxing_note, normalize_url_input,
+    sanitized_thumbnail_url, status_css_class, status_label, status_notice,
 };
 
 fn spawn_video_info_request(
@@ -70,6 +72,7 @@ pub fn WatchPage() -> impl IntoView {
     let current_route =
         use_context::<CurrentRoute>().expect("CurrentRoute context is provided by App");
     let location = current_route.location_signal();
+    let language = language_signal();
 
     let machine = RwSignal::new(WatchStateMachine::new());
     let player_state = PlayerStateStore::new();
@@ -156,6 +159,7 @@ pub fn WatchPage() -> impl IntoView {
         url_submitting.set(true);
         url_error.set(None);
         let mounted = Arc::clone(&url_mounted);
+        let current_language = language.get_untracked();
         spawn_local(async move {
             let result = ipc::parse_youtube_url(&normalized).await;
             if !mounted.load(Ordering::Relaxed) {
@@ -187,14 +191,14 @@ pub fn WatchPage() -> impl IntoView {
                     }
                     Err(code) => url_error.set(Some(format!(
                         "{} {}",
-                        error_title(code),
-                        error_guidance(code)
+                        error_message(code, current_language),
+                        error_action(code, current_language)
                     ))),
                 },
                 Err(error) => url_error.set(Some(format!(
                     "{} {}",
-                    error_title(error.code),
-                    error_guidance(error.code)
+                    error_message(error.code, current_language),
+                    error_action(error.code, current_language)
                 ))),
             }
         });
@@ -297,12 +301,23 @@ pub fn WatchPage() -> impl IntoView {
                 let details = error.details.clone();
                 let retry_mounted = Arc::clone(&render_info_mounted);
                 view! {
-                    <div class="watch-error" role="alert" data-error-code=message_key.clone()>
+                    <div
+                        class="watch-error"
+                        role="alert"
+                        data-error-code=message_key.clone()
+                        data-message-key=code.message_key()
+                        data-action-key=code.suggested_action_key()
+                        data-retryable=code.is_retryable().to_string()
+                    >
                         <div class="watch-error-head">
                             <Icon name=IconName::Alert/>
-                            <h2 class="watch-error-title">{error_title(code)}</h2>
+                            <h2 class="watch-error-title">
+                                {move || error_message(code, language.get())}
+                            </h2>
                         </div>
-                        <p class="watch-error-guidance">{error_guidance(code)}</p>
+                        <p class="watch-error-guidance">
+                            {move || error_action(code, language.get())}
+                        </p>
                         {details.map(|details| {
                             view! { <p class="watch-error-details">{details}</p> }
                         })}
@@ -395,7 +410,7 @@ pub fn WatchPage() -> impl IntoView {
                     view! {
                         <ErrorBanner
                             title="Couldn't open YouTube"
-                            message=format!("{} {}", error_title(error.code), error_guidance(error.code))
+                            code=error.code
                             details=error.message_key.clone()
                             on_dismiss=move || open_error.set(None)
                         />

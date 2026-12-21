@@ -23,10 +23,10 @@ use crate::app::router::{Route, navigate_to_playlist, navigate_to_watch};
 use crate::components::{
     Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, Skeleton, SkeletonVariant,
 };
-use crate::features::watch::video_info::{
-    UrlDestination, destination_from_parsed, error_guidance, error_title,
-};
+use crate::features::watch::video_info::{UrlDestination, destination_from_parsed};
+use crate::i18n::{error_action, error_message};
 use crate::ipc;
+use crate::state::settings::language_signal;
 
 use super::search_results::SearchResultsList;
 use super::state::{
@@ -54,6 +54,7 @@ fn spawn_search_request(
 #[component]
 pub fn HomePage() -> impl IntoView {
     let machine = RwSignal::new(SearchStateMachine::new());
+    let language = language_signal();
     let input = RwSignal::new(String::new());
     let input_error = RwSignal::new(Option::<String>::None);
     let url_checking = RwSignal::new(false);
@@ -110,6 +111,7 @@ pub fn HomePage() -> impl IntoView {
                 let generation = url_generation.get_untracked();
                 url_checking.set(true);
                 let mounted = Arc::clone(&submit_mounted);
+                let current_language = language.get_untracked();
                 spawn_local(async move {
                     let result = ipc::parse_youtube_url(&url).await;
                     if !mounted.load(Ordering::Relaxed)
@@ -147,8 +149,8 @@ pub fn HomePage() -> impl IntoView {
                             } else {
                                 input_error.set(Some(format!(
                                     "{} {}",
-                                    error_title(error.code),
-                                    error_guidance(error.code)
+                                    error_message(error.code, current_language),
+                                    error_action(error.code, current_language)
                                 )));
                             }
                         }

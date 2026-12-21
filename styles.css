@@ -2624,6 +2624,13 @@ summary:focus-visible,
   color: var(--warning-text);
 }
 
+.download-card-error-action,
+.playlist-group-entry-error-action {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
 .download-card-actions {
   display: flex;
   flex-wrap: wrap;

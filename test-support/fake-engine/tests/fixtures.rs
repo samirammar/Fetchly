@@ -192,6 +192,13 @@ fn error_stderr_samples_are_sanitized_and_complete() {
         "playlist-private.stderr.txt",
         "playlist-not-found.stderr.txt",
         "playlist-empty.stderr.txt",
+        "engine-missing.stderr.txt",
+        "ffmpeg-missing.stderr.txt",
+        "disk-full.stderr.txt",
+        "permission-denied.stderr.txt",
+        "file-exists.stderr.txt",
+        "canceled.stderr.txt",
+        "timeout.stderr.txt",
     ];
 
     let mut actual: Vec<String> = fs::read_dir(&errors_dir)

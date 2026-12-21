@@ -29,7 +29,7 @@ copyrighted media, live stream URLs, signatures, cookies, or personal data.
 | `fixtures/search-results-mixed.json` | 1,121 B | 6-entry sanitized search output mixing 2 valid entries with an invalid short ID, missing ID, numeric ID, and `null` entry for T-204 invalid-entry filtering tests. |
 | `fixtures/progress-lines.txt` | 3,277 B | 42 real numeric progress lines from T-004 (two download phases, `NA` handling, final `filepath=` line). |
 | `fixtures/progress-lines-edge-cases.txt` | 378 B | 6 numeric progress lines covering `downloaded=0`, `total=NA`, `total_est=NA`, `speed=NA`, `eta=NA`, and completion. |
-| `fixtures/errors/*.stderr.txt` | 48–131 B each | 13 single-line sanitized `yt-dlp` stderr samples (see below). |
+| `fixtures/errors/*.stderr.txt` | 27–131 B each | 20 single-line sanitized `yt-dlp` stderr samples (13 original + 7 T-405 classification samples; see below). |
 
 Total `test-assets/` size: ~398 KiB (well under the 2 MB budget; enforced by
 `test-support/fake-engine/tests/fixtures.rs`).
@@ -51,6 +51,13 @@ Total `test-assets/` size: ~398 KiB (well under the 2 MB budget; enforced by
 | `playlist-private.stderr.txt` | — (T-203 fixture) | T-203 adapter: `ErrorCode::PlaylistUnavailable` |
 | `playlist-not-found.stderr.txt` | — (T-203 fixture) | T-203 adapter: `ErrorCode::PlaylistUnavailable` |
 | `playlist-empty.stderr.txt` | — (T-203 fixture) | T-203 adapter: `ErrorCode::PlaylistEmpty` |
+| `engine-missing.stderr.txt` | — (T-405 fixture) | Unified classifier: `ErrorCode::EngineNotInstalled` |
+| `ffmpeg-missing.stderr.txt` | — (T-405 fixture) | Unified classifier: `ErrorCode::FfmpegNotInstalled` |
+| `disk-full.stderr.txt` | — (T-405 fixture) | Unified classifier: `ErrorCode::DiskFull` |
+| `permission-denied.stderr.txt` | — (T-405 fixture) | Unified classifier: `ErrorCode::PermissionDenied` |
+| `file-exists.stderr.txt` | — (T-405 fixture) | Unified classifier: `ErrorCode::FileExists` |
+| `canceled.stderr.txt` | — (T-405 fixture) | Unified classifier: `ErrorCode::Canceled` |
+| `timeout.stderr.txt` | — (T-405 fixture) | Unified classifier: `ErrorCode::EngineTimeout` |
 
 All samples are one line, end with `\n`, and contain no URLs, filesystem paths, cookies,
 tokens, or signatures. `src-tauri/tests/offline_fixtures.rs` verifies that
@@ -61,7 +68,9 @@ maps all ten video samples (including the T-202 geo-blocked and live-event sampl
 the playlist samples and reusable network/sign-in/unavailable samples to the expected
 shared `ErrorCode`; `src-tauri/tests/search.rs` verifies that `classify_search_stderr`
 maps the reusable network/sign-in/invalid-url/generic samples to the expected shared
-`ErrorCode`.
+`ErrorCode`; `src-tauri/src/errors/classify.rs` and
+`src-tauri/tests/error_taxonomy.rs` verify all 20 samples across metadata, playlist,
+search, and download contexts through the unified T-405 classifier.
 
 ### Fixture sanitization rules
 

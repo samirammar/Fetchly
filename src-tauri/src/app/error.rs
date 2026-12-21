@@ -19,6 +19,7 @@ use crate::app::state::AppInitError;
 use crate::database::DatabaseError;
 use crate::domain::download_state::DownloadStateError;
 use crate::domain::youtube_url::YouTubeUrlError;
+use crate::errors::classify::classify_process_error;
 use crate::services::{
     DownloadManagerError, DuplicateReason, EngineError, OutputPlannerError, PlaylistDownloadError,
     PlaylistPlanError, SettingsError,
@@ -373,35 +374,52 @@ impl From<PlaylistPlanError> for ApiError {
 
 impl From<ProcessError> for ApiError {
     fn from(error: ProcessError) -> Self {
-        match error {
+        let code = classify_process_error(&error);
+        match &error {
             ProcessError::NotInstalled => {
-                tracing::warn!(reason = "not_installed", "external engine was not found");
-                ApiError::new(ErrorCode::EngineNotInstalled)
+                tracing::warn!(
+                    message_key = code.message_key(),
+                    reason = "not_installed",
+                    "external engine was not found"
+                );
             }
             ProcessError::NotExecutable => {
                 tracing::warn!(
+                    message_key = code.message_key(),
                     reason = "not_executable",
                     "external engine is not executable"
                 );
-                ApiError::new(ErrorCode::EngineNotExecutable)
             }
             ProcessError::Timeout => {
-                tracing::warn!(reason = "timeout", "external engine timed out");
-                ApiError::new(ErrorCode::EngineTimeout)
+                tracing::warn!(
+                    message_key = code.message_key(),
+                    reason = "timeout",
+                    "external engine timed out"
+                );
             }
             ProcessError::Canceled => {
-                tracing::info!(reason = "canceled", "external engine operation canceled");
-                ApiError::new(ErrorCode::Canceled)
+                tracing::info!(
+                    message_key = code.message_key(),
+                    reason = "canceled",
+                    "external engine operation canceled"
+                );
             }
             ProcessError::OutputLimitExceeded { stream } => {
-                tracing::warn!(stream = ?stream, "external engine output exceeded limit");
-                ApiError::new(ErrorCode::EngineParseError)
+                tracing::warn!(
+                    message_key = code.message_key(),
+                    stream = ?stream,
+                    "external engine output exceeded limit"
+                );
             }
             ProcessError::Io { stage } => {
-                tracing::warn!(stage, "external engine process I/O failed");
-                ApiError::new(ErrorCode::EngineIoError)
+                tracing::warn!(
+                    message_key = code.message_key(),
+                    stage,
+                    "external engine process I/O failed"
+                );
             }
         }
+        ApiError::new(code)
     }
 }
 
@@ -452,17 +470,14 @@ impl From<EngineError> for ApiError {
                 process,
                 ..
             } => {
-                let code = match process {
+                let code = match &process {
                     ProcessError::NotInstalled => kind.not_installed_code(),
-                    ProcessError::NotExecutable => ErrorCode::EngineNotExecutable,
-                    ProcessError::Timeout => ErrorCode::EngineTimeout,
-                    ProcessError::Canceled => ErrorCode::Canceled,
-                    ProcessError::OutputLimitExceeded { .. } => ErrorCode::EngineParseError,
-                    ProcessError::Io { .. } => ErrorCode::EngineIoError,
+                    other => classify_process_error(other),
                 };
                 tracing::warn!(
                     engine = engine,
                     reason = "version_probe_failed",
+                    message_key = code.message_key(),
                     "external engine version probe failed"
                 );
                 ApiError::new(code)
