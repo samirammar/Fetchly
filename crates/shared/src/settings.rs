@@ -1,6 +1,6 @@
 //! Application settings and engine status DTOs.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::media::FormatPreset;
 
@@ -81,6 +81,64 @@ impl Default for AppSettings {
             ffmpeg_path: None,
         }
     }
+}
+
+/// Partial settings update used by the core's settings service and IPC.
+///
+/// Every field is optional: omitted fields stay unchanged. Nullable settings
+/// (`downloadDir`, `ytDlpPath`, `ffmpegPath`) use a double option so a JSON
+/// `null` explicitly resets the value to its default (platform download folder
+/// or `PATH` discovery), while an omitted field leaves it unchanged. Values
+/// are validated by the core (T-104) before anything is persisted.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SettingsPatch {
+    /// New absolute download directory; `null` resets to platform default.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub download_dir: Option<Option<String>>,
+    /// New default quality preset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_quality: Option<FormatPreset>,
+    /// New concurrency value (`1..=3`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub concurrency: Option<u8>,
+    /// New UI language.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<Language>,
+    /// New UI theme.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub theme: Option<Theme>,
+    /// New notifications toggle.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notifications_enabled: Option<bool>,
+    /// New absolute `yt-dlp` path; `null` resets to `PATH` discovery.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub yt_dlp_path: Option<Option<String>>,
+    /// New absolute `FFmpeg` path; `null` resets to `PATH` discovery.
+    #[serde(
+        default,
+        deserialize_with = "deserialize_nullable",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub ffmpeg_path: Option<Option<String>>,
+}
+
+/// Distinguishes an omitted field (`None` before deserializing) from a field
+/// explicitly set to JSON `null` (`Some(None)`).
+fn deserialize_nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 /// Availability state of an external engine binary.
@@ -218,6 +276,70 @@ mod tests {
         }
         assert!(serde_json::from_value::<Language>(json!("fr")).is_err());
         assert!(serde_json::from_value::<Theme>(json!("sepia")).is_err());
+    }
+
+    #[test]
+    fn settings_patch_distinguishes_omitted_fields_from_explicit_null() {
+        let omitted: SettingsPatch = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(omitted, SettingsPatch::default());
+        assert_eq!(omitted.concurrency, None);
+        assert_eq!(omitted.download_dir, None);
+
+        let cleared: SettingsPatch = serde_json::from_value(json!({
+            "downloadDir": null,
+            "ytDlpPath": null,
+            "ffmpegPath": null
+        }))
+        .unwrap();
+        assert_eq!(cleared.download_dir, Some(None));
+        assert_eq!(cleared.yt_dlp_path, Some(None));
+        assert_eq!(cleared.ffmpeg_path, Some(None));
+        assert_eq!(cleared.concurrency, None);
+
+        let partial: SettingsPatch = serde_json::from_value(json!({
+            "downloadDir": "/home/user/Downloads/Fetchly",
+            "defaultQuality": "720p",
+            "concurrency": 3,
+            "language": "en",
+            "theme": "dark",
+            "notificationsEnabled": false,
+            "ytDlpPath": "/usr/local/bin/yt-dlp",
+            "ignoredField": true
+        }))
+        .unwrap();
+        assert_eq!(
+            partial.download_dir,
+            Some(Some("/home/user/Downloads/Fetchly".into()))
+        );
+        assert_eq!(partial.default_quality, Some(FormatPreset::P720));
+        assert_eq!(partial.concurrency, Some(3));
+        assert_eq!(partial.language, Some(Language::En));
+        assert_eq!(partial.theme, Some(Theme::Dark));
+        assert_eq!(partial.notifications_enabled, Some(false));
+        assert_eq!(
+            partial.yt_dlp_path,
+            Some(Some("/usr/local/bin/yt-dlp".into()))
+        );
+        assert_eq!(partial.ffmpeg_path, None);
+
+        let serialized = serde_json::to_value(SettingsPatch {
+            download_dir: Some(None),
+            theme: Some(Theme::Dark),
+            ..SettingsPatch::default()
+        })
+        .unwrap();
+        assert_eq!(serialized, json!({"downloadDir": null, "theme": "dark"}));
+        let empty = serde_json::to_value(SettingsPatch::default()).unwrap();
+        assert_eq!(empty, json!({}));
+    }
+
+    #[test]
+    fn settings_patch_rejects_unknown_closed_values() {
+        assert!(serde_json::from_value::<SettingsPatch>(json!({"language": "fr"})).is_err());
+        assert!(serde_json::from_value::<SettingsPatch>(json!({"theme": "sepia"})).is_err());
+        assert!(serde_json::from_value::<SettingsPatch>(json!({"defaultQuality": "4k"})).is_err());
+        assert!(serde_json::from_value::<SettingsPatch>(json!({"concurrency": -1})).is_err());
+        assert!(serde_json::from_value::<SettingsPatch>(json!({"concurrency": 300})).is_err());
     }
 
     #[test]

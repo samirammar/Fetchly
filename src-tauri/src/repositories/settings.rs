@@ -28,6 +28,16 @@ pub trait SettingsRepository: Send + Sync {
         values: &BTreeMap<String, String>,
     ) -> impl Future<Output = RepositoryResult<()>> + Send;
 
+    /// Atomically upserts `upserts` and deletes `deletes` in one transaction.
+    ///
+    /// Used by the settings service (T-104) so clearing optional paths and
+    /// updating other keys cannot leave partially applied settings behind.
+    fn apply_changes(
+        &self,
+        upserts: &BTreeMap<String, String>,
+        deletes: &[String],
+    ) -> impl Future<Output = RepositoryResult<()>> + Send;
+
     /// Deletes one setting; returns `true` when a row was removed.
     fn delete(&self, key: &str) -> impl Future<Output = RepositoryResult<bool>> + Send;
 }
@@ -82,8 +92,22 @@ impl SettingsRepository for SqliteSettingsRepository {
     }
 
     async fn set_many(&self, values: &BTreeMap<String, String>) -> RepositoryResult<()> {
+        self.apply_changes(values, &[]).await
+    }
+
+    async fn apply_changes(
+        &self,
+        upserts: &BTreeMap<String, String>,
+        deletes: &[String],
+    ) -> RepositoryResult<()> {
         let mut transaction = self.pool.begin().await?;
-        for (key, value) in values {
+        for key in deletes {
+            sqlx::query("DELETE FROM settings WHERE key = ?")
+                .bind(key)
+                .execute(&mut *transaction)
+                .await?;
+        }
+        for (key, value) in upserts {
             sqlx::query(
                 "INSERT INTO settings (key, value, updated_at) \
                  VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) \
@@ -146,5 +170,20 @@ mod tests {
         assert!(repository.delete("theme").await.unwrap());
         assert!(!repository.delete("theme").await.unwrap());
         assert_eq!(repository.get("theme").await.unwrap(), None);
+
+        // `apply_changes` upserts and deletes atomically.
+        let mut upserts = BTreeMap::new();
+        upserts.insert("language".to_owned(), "ar".to_owned());
+        upserts.insert("theme".to_owned(), "light".to_owned());
+        let deletes = vec!["notifications_enabled".to_owned()];
+        repository
+            .set("notifications_enabled", "false")
+            .await
+            .unwrap();
+        repository.apply_changes(&upserts, &deletes).await.unwrap();
+        let all = repository.get_all().await.unwrap();
+        assert_eq!(all.get("language").map(String::as_str), Some("ar"));
+        assert_eq!(all.get("theme").map(String::as_str), Some("light"));
+        assert!(!all.contains_key("notifications_enabled"));
     }
 }
