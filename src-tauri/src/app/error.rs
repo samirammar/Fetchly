@@ -8,6 +8,7 @@
 
 use fetchly_shared::{ApiError, ErrorCode};
 
+use crate::adapters::download_engine::DownloadEngineError;
 use crate::adapters::playlist_metadata::PlaylistMetadataError;
 use crate::adapters::process_runner::ProcessError;
 use crate::adapters::search::SearchError;
@@ -130,6 +131,50 @@ impl From<SearchError> for ApiError {
             SearchError::Parse => {
                 tracing::warn!(reason = "parse", "search output could not be parsed");
                 ApiError::new(ErrorCode::EngineParseError)
+            }
+        }
+    }
+}
+
+impl From<DownloadEngineError> for ApiError {
+    fn from(error: DownloadEngineError) -> Self {
+        match error {
+            DownloadEngineError::InvalidVideoId(url_error) => url_error.into(),
+            DownloadEngineError::FfmpegRequired => {
+                tracing::warn!(reason = "ffmpeg_required", "video download requires FFmpeg");
+                ApiError::new(ErrorCode::FfmpegNotInstalled)
+            }
+            DownloadEngineError::InvalidRequest(request_error) => {
+                tracing::warn!(field = request_error.field(), "download request rejected");
+                ApiError::new(ErrorCode::InvalidInput)
+                    .with_details(format!("{}: {request_error}", request_error.field()))
+            }
+            DownloadEngineError::Process(process_error) => process_error.into(),
+            DownloadEngineError::EngineFailed { code, exit_code } => {
+                tracing::warn!(
+                    message_key = code.message_key(),
+                    exit_code = ?exit_code,
+                    "download engine reported an error"
+                );
+                ApiError::new(code)
+            }
+            DownloadEngineError::MissingFinalPath => {
+                tracing::warn!(
+                    reason = "missing_final_path",
+                    "download engine did not report a final path"
+                );
+                ApiError::new(ErrorCode::EngineParseError)
+            }
+            DownloadEngineError::PathOutsideRoot => {
+                tracing::warn!(reason = "path_outside_root", "download final path rejected");
+                ApiError::new(ErrorCode::PathOutsideRoot)
+            }
+            DownloadEngineError::FinalFileInvalid => {
+                tracing::warn!(
+                    reason = "final_file_invalid",
+                    "download final file is missing or invalid"
+                );
+                ApiError::new(ErrorCode::EngineProcessFailed)
             }
         }
     }
@@ -664,6 +709,91 @@ mod tests {
             assert_eq!(error.code, expected);
             assert_eq!(error.details, None);
         }
+    }
+
+    #[test]
+    fn download_engine_errors_map_to_safe_api_errors_without_paths_or_stderr() {
+        use crate::adapters::download_engine::{DownloadEngineError, DownloadRequestError};
+
+        let error: ApiError =
+            DownloadEngineError::InvalidVideoId(YouTubeUrlError::InvalidVideoId).into();
+        assert_eq!(error.code, ErrorCode::InvalidUrl);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("url: YouTube video ID must be 11 characters using A-Z, a-z, 0-9, _ or -")
+        );
+
+        let error: ApiError = DownloadEngineError::FfmpegRequired.into();
+        assert_eq!(error.code, ErrorCode::FfmpegNotInstalled);
+        assert_eq!(error.details, None);
+
+        let error: ApiError =
+            DownloadEngineError::InvalidRequest(DownloadRequestError::DestDirNotAbsolute).into();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("dest_dir: destination directory must be an absolute path")
+        );
+
+        let error: ApiError = DownloadEngineError::InvalidRequest(
+            DownloadRequestError::OutputTemplateInvalidPlaceholder,
+        )
+        .into();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some(
+                "output_template: output template contains an unsupported placeholder or stray percent sign"
+            )
+        );
+
+        for (classified, expected) in [
+            (ErrorCode::Network, ErrorCode::Network),
+            (ErrorCode::VideoUnavailable, ErrorCode::VideoUnavailable),
+            (
+                ErrorCode::EngineProcessFailed,
+                ErrorCode::EngineProcessFailed,
+            ),
+            (
+                ErrorCode::YoutubeSignInRequired,
+                ErrorCode::YoutubeSignInRequired,
+            ),
+            (ErrorCode::Canceled, ErrorCode::Canceled),
+            (ErrorCode::DiskFull, ErrorCode::DiskFull),
+            (ErrorCode::PermissionDenied, ErrorCode::PermissionDenied),
+            (ErrorCode::FfmpegNotInstalled, ErrorCode::FfmpegNotInstalled),
+        ] {
+            let error: ApiError = DownloadEngineError::EngineFailed {
+                code: classified,
+                exit_code: Some(1),
+            }
+            .into();
+            assert_eq!(error.code, expected);
+            assert_eq!(error.details, None);
+            assert_eq!(error.message_key, expected.message_key());
+        }
+
+        for (process_error, expected) in [
+            (ProcessError::Timeout, ErrorCode::EngineTimeout),
+            (ProcessError::Canceled, ErrorCode::Canceled),
+            (ProcessError::NotInstalled, ErrorCode::EngineNotInstalled),
+        ] {
+            let error: ApiError = DownloadEngineError::Process(process_error).into();
+            assert_eq!(error.code, expected);
+            assert_eq!(error.details, None);
+        }
+
+        let error: ApiError = DownloadEngineError::MissingFinalPath.into();
+        assert_eq!(error.code, ErrorCode::EngineParseError);
+        assert_eq!(error.details, None);
+
+        let error: ApiError = DownloadEngineError::PathOutsideRoot.into();
+        assert_eq!(error.code, ErrorCode::PathOutsideRoot);
+        assert_eq!(error.details, None);
+
+        let error: ApiError = DownloadEngineError::FinalFileInvalid.into();
+        assert_eq!(error.code, ErrorCode::EngineProcessFailed);
+        assert_eq!(error.details, None);
     }
 
     #[test]

@@ -353,7 +353,7 @@ T-301 → T-302 → T-303 → T-304 → T-305 → T-306 → T-307 → T-308 → 
 | 5 | Are MP3/subtitles part of v1.0? | No (Backlog T-804/T-805) | T-706 | 🔴 Open |
 | 6 | Production webview origin for the embedded YouTube player (`tauri://localhost` on Linux returns YouTube error 153) | T-205 ships `OriginPolicy` (HTTP(S) origin param only; Linux custom scheme omitted) and surfaces error 153 without spoofing. Remaining strategy: serve the embedded UI over loopback HTTP (e.g. Tauri localhost plugin or internal server bound to `127.0.0.1`) and pass that HTTP origin; verify Windows `http://tauri.localhost`; no origin spoofing/bypass | Before packaging / follow-up (T-703/T-704) | 🔴 Open |
 | 7 | yt-dlp JavaScript runtime requirement (yt-dlp 2026.12.12 warns no supported JS runtime found) | Do not bundle; keep external engines (D-004); detect/document the runtime requirement and recommend Deno where needed; re-evaluate at packaging/user-docs stage | T-301 / T-705 | 🔴 Open |
-| 8 | Preferred output codec for video quality presets when AV1 and H.264 are both offered | Prefer H.264/AVC video + AAC audio in MP4 for broad playback compatibility, with fallback to best available; finalize format selector and verify on Windows/Linux | T-302 / T-304 | 🔴 Open |
+| 8 | Preferred output codec for video quality presets when AV1 and H.264 are both offered | Resolved in D-030: fixed selectors prefer H.264/AVC (`avc1`) MP4 video + AAC (`mp4a`) M4A audio, then fall back to best video+audio under the height cap, pre-muxed MP4, and unknown-height `best`; audio-only uses M4A selector. Real-engine playback verification on Windows/Linux remains with T-703/T-704/T-306 | T-302 / T-304 | ✅ Resolved 2026-12-21 (D-030) |
 
 ## 11. Plan Management Rules
 

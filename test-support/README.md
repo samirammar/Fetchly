@@ -254,5 +254,8 @@ FETCHLY_FAKE_ENGINE_SCENARIO=failure \
   metadata integration tests, `src-tauri/tests/search.rs` for the T-204 search
   integration tests (success/limit/failure/timeout/cancel; failure uses
   `FETCHLY_FAKE_ENGINE_ERROR=network`), `src-tauri/tests/engine_manager.rs` for the
-  T-301 engine discovery/version-probe and process-tree termination tests, and
-  `src-tauri/tests/offline_fixtures.rs` for classifier fixture tests.
+  T-301 engine discovery/version-probe and process-tree termination tests,
+  `src-tauri/tests/download_engine.rs` for the T-302 download adapter tests
+  (success/failure/cancel/timeout/slow-progress plus numeric progress fixture
+  and final-path verification), and `src-tauri/tests/offline_fixtures.rs` for
+  classifier fixture tests.
