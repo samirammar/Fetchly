@@ -19,7 +19,14 @@ use crate::app::state::AppInitError;
 use crate::database::DatabaseError;
 use crate::domain::download_state::DownloadStateError;
 use crate::domain::youtube_url::YouTubeUrlError;
-use crate::services::{DownloadManagerError, EngineError, SettingsError};
+use crate::services::{
+    DownloadManagerError, DuplicateReason, EngineError, OutputPlannerError, SettingsError,
+};
+
+fn duplicate_download_api_error(reason: DuplicateReason) -> ApiError {
+    tracing::warn!(reason = reason.as_str(), "duplicate download rejected");
+    ApiError::new(ErrorCode::DuplicateDownload).with_details(format!("video: {}", reason.detail()))
+}
 
 impl From<VideoMetadataError> for ApiError {
     fn from(error: VideoMetadataError) -> Self {
@@ -228,6 +235,69 @@ impl From<DownloadManagerError> for ApiError {
             }
             DownloadManagerError::Database(error) => error.into(),
             DownloadManagerError::Settings(error) => error.into(),
+            DownloadManagerError::DuplicateDownload(reason) => duplicate_download_api_error(reason),
+        }
+    }
+}
+
+impl From<OutputPlannerError> for ApiError {
+    fn from(error: OutputPlannerError) -> Self {
+        let code = error.code();
+        match error {
+            OutputPlannerError::InvalidVideoId => {
+                tracing::warn!(
+                    reason = "invalid_video_id",
+                    "output planner rejected video ID"
+                );
+                ApiError::new(code).with_details(
+                    "url: YouTube video ID must be 11 characters using A-Z, a-z, 0-9, _ or -",
+                )
+            }
+            OutputPlannerError::InvalidPlaylistId => {
+                tracing::warn!(
+                    reason = "invalid_playlist_id",
+                    "output planner rejected playlist ID"
+                );
+                ApiError::new(code).with_details("playlist_id: YouTube playlist ID is invalid")
+            }
+            OutputPlannerError::InvalidPlaylistIndex => {
+                tracing::warn!(
+                    reason = "invalid_playlist_index",
+                    "output planner rejected playlist index"
+                );
+                ApiError::new(code).with_details("index: playlist index must be at least 1")
+            }
+            OutputPlannerError::InvalidInput { field, reason } => {
+                tracing::warn!(field, reason, "output planner rejected input");
+                ApiError::new(code).with_details(format!("{field}: {reason}"))
+            }
+            OutputPlannerError::PathOutsideRoot => {
+                tracing::warn!(
+                    reason = "path_outside_root",
+                    "output planner rejected a path outside the download root"
+                );
+                ApiError::new(code).with_details("path: generated path escapes the download root")
+            }
+            OutputPlannerError::TooManyConflicts => {
+                tracing::warn!(
+                    reason = "too_many_conflicts",
+                    "output planner exhausted conflict alternates"
+                );
+                ApiError::new(code)
+                    .with_details("file: too many conflicting files with the same name")
+            }
+            OutputPlannerError::DuplicateDownload(reason) => duplicate_download_api_error(reason),
+            OutputPlannerError::Io { permission_denied } => {
+                tracing::warn!(
+                    reason = if permission_denied {
+                        "permission_denied"
+                    } else {
+                        "io_error"
+                    },
+                    "output planner filesystem access failed"
+                );
+                ApiError::new(code)
+            }
         }
     }
 }
@@ -901,6 +971,78 @@ mod tests {
         let error: ApiError =
             DownloadManagerError::Database(DatabaseError::NumberOutOfRange { column: "x" }).into();
         assert_eq!(error.code, ErrorCode::DatabaseError);
+        assert_eq!(error.details, None);
+
+        let error: ApiError =
+            DownloadManagerError::DuplicateDownload(DuplicateReason::ActiveDownload).into();
+        assert_eq!(error.code, ErrorCode::DuplicateDownload);
+        assert_eq!(error.message_key, "download_duplicate");
+        assert_eq!(error.suggested_action_key, "action_open_downloads");
+        assert_eq!(
+            error.details.as_deref(),
+            Some("video: already has an active download")
+        );
+    }
+
+    #[test]
+    fn output_planner_errors_map_to_safe_api_errors_without_paths() {
+        let cases = [
+            (
+                OutputPlannerError::InvalidVideoId,
+                ErrorCode::InvalidUrl,
+                "url: YouTube video ID must be 11 characters using A-Z, a-z, 0-9, _ or -",
+            ),
+            (
+                OutputPlannerError::InvalidPlaylistId,
+                ErrorCode::InvalidInput,
+                "playlist_id: YouTube playlist ID is invalid",
+            ),
+            (
+                OutputPlannerError::InvalidPlaylistIndex,
+                ErrorCode::InvalidInput,
+                "index: playlist index must be at least 1",
+            ),
+            (
+                OutputPlannerError::InvalidInput {
+                    field: "path",
+                    reason: "path component must not start with a dash",
+                },
+                ErrorCode::InvalidInput,
+                "path: path component must not start with a dash",
+            ),
+            (
+                OutputPlannerError::PathOutsideRoot,
+                ErrorCode::PathOutsideRoot,
+                "path: generated path escapes the download root",
+            ),
+            (
+                OutputPlannerError::TooManyConflicts,
+                ErrorCode::FileExists,
+                "file: too many conflicting files with the same name",
+            ),
+            (
+                OutputPlannerError::DuplicateDownload(DuplicateReason::LibraryItem),
+                ErrorCode::DuplicateDownload,
+                "video: already in library",
+            ),
+        ];
+        for (planner_error, expected_code, expected_details) in cases {
+            let error: ApiError = planner_error.into();
+            assert_eq!(error.code, expected_code);
+            assert_eq!(error.details.as_deref(), Some(expected_details));
+        }
+
+        let error: ApiError = OutputPlannerError::Io {
+            permission_denied: true,
+        }
+        .into();
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        assert_eq!(error.details, None);
+        let error: ApiError = OutputPlannerError::Io {
+            permission_denied: false,
+        }
+        .into();
+        assert_eq!(error.code, ErrorCode::Internal);
         assert_eq!(error.details, None);
     }
 

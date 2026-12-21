@@ -3,6 +3,7 @@
 
 pub mod download_manager;
 pub mod engine_manager;
+pub mod output_planner;
 pub mod settings_service;
 
 pub use download_manager::{
@@ -12,5 +13,9 @@ pub use download_manager::{
 pub use engine_manager::{
     DEFAULT_PROBE_TIMEOUT, EngineError, EngineKind, EngineManager, FFMPEG_BINARY_NAME,
     InvalidPathReason, YT_DLP_BINARY_NAME,
+};
+pub use output_planner::{
+    BASE_OUTPUT_TEMPLATE, DuplicateCheck, DuplicateReason, OutputPlannerError, PlannedOutput,
+    PlannedTemplate, check_duplicate_in_repositories, plan_output_template,
 };
 pub use settings_service::{SettingsError, SettingsService, validate_settings};

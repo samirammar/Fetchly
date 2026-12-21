@@ -268,5 +268,9 @@ FETCHLY_FAKE_ENGINE_SCENARIO=failure \
   and final-path verification), `src-tauri/tests/download_manager.rs` for the
   T-303 queue tests (FIFO/concurrency, pause/resume, cancel cleanup and PID
   termination via `FETCHLY_FAKE_ENGINE_PID_FILE`, bounded retry, failures,
-  throttled progress/events, shutdown, and no-auto-start restart checks), and
-  `src-tauri/tests/offline_fixtures.rs` for classifier fixture tests.
+  throttled progress/events, shutdown, and no-auto-start restart checks),
+  `src-tauri/tests/output_planner.rs` for the T-304 planner tests
+  (safe/conflict-free naming and planned playlist folders with the fake
+  engine, repository-backed duplicate checks, manager duplicate blocking and
+  overwrite avoidance), and `src-tauri/tests/offline_fixtures.rs` for
+  classifier fixture tests.

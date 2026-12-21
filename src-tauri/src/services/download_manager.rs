@@ -76,9 +76,11 @@ use crate::domain::download_state::{
 use crate::domain::quality::requires_ffmpeg;
 use crate::domain::youtube_url::{YouTubeUrlError, canonical_video_watch_url};
 use crate::repositories::{
-    DownloadsRepository, SqliteDownloadsRepository, SqliteSettingsRepository,
+    DownloadsRepository, SqliteDownloadsRepository, SqliteLibraryRepository,
+    SqliteSettingsRepository,
 };
 use crate::services::engine_manager::{EngineError, EngineKind, resolve_engine_path};
+use crate::services::output_planner::{self, DuplicateCheck, DuplicateReason, OutputPlannerError};
 use crate::services::settings_service::{SettingsError, SettingsService};
 
 /// Default throttling interval for per-job progress persistence and events
@@ -181,6 +183,10 @@ pub enum DownloadManagerError {
     /// Settings could not be loaded.
     #[error(transparent)]
     Settings(#[from] SettingsError),
+    /// The video is already active, completed with an existing file, or
+    /// available in the library.
+    #[error("duplicate download: {0}")]
+    DuplicateDownload(DuplicateReason),
 }
 
 #[derive(Clone)]
@@ -255,6 +261,7 @@ struct ControlState {
 
 struct Inner {
     repo: SqliteDownloadsRepository,
+    library: SqliteLibraryRepository,
     settings: SettingsService<SqliteSettingsRepository>,
     paths: AppPaths,
     events: Arc<dyn EventEmitter>,
@@ -310,7 +317,8 @@ impl DownloadManager {
         events: Arc<dyn EventEmitter>,
     ) -> Self {
         let inner = Inner {
-            repo: SqliteDownloadsRepository::new(pool),
+            repo: SqliteDownloadsRepository::new(pool.clone()),
+            library: SqliteLibraryRepository::new(pool),
             settings,
             paths,
             events,
@@ -417,32 +425,53 @@ impl DownloadManager {
         };
         let dest_dir = validate_dest_dir(&raw_dest_dir)?;
 
-        let job = DownloadJob {
-            id: Uuid::new_v4().to_string(),
-            video_id: input.video_id,
-            playlist_id: None,
-            playlist_index: None,
-            title: input.title,
-            channel: input.channel,
-            duration_seconds: input.duration_seconds,
-            preset: input.preset,
-            status: DownloadStatus::Queued,
-            progress: None,
-            downloaded_bytes: None,
-            total_bytes: None,
-            speed_bps: None,
-            eta_seconds: None,
-            dest_dir: Some(dest_dir.to_string_lossy().into_owned()),
-            file_path: None,
-            error_code: None,
-            error_message: None,
-            retry_count: 0,
-            created_at: utc_now(),
-            started_at: None,
-            finished_at: None,
+        let job = {
+            let _guard = self.inner.transition_lock.lock().await;
+            if self.inner.is_shutting_down() {
+                return Err(DownloadManagerError::ShuttingDown);
+            }
+            let duplicate = output_planner::check_duplicate_in_repositories(
+                &self.inner.repo,
+                &self.inner.library,
+                &input.video_id,
+            )
+            .await?;
+            if let DuplicateCheck::Blocked(reason) = duplicate {
+                tracing::warn!(
+                    reason = reason.as_str(),
+                    "download job rejected as duplicate"
+                );
+                return Err(DownloadManagerError::DuplicateDownload(reason));
+            }
+
+            let job = DownloadJob {
+                id: Uuid::new_v4().to_string(),
+                video_id: input.video_id,
+                playlist_id: None,
+                playlist_index: None,
+                title: input.title,
+                channel: input.channel,
+                duration_seconds: input.duration_seconds,
+                preset: input.preset,
+                status: DownloadStatus::Queued,
+                progress: None,
+                downloaded_bytes: None,
+                total_bytes: None,
+                speed_bps: None,
+                eta_seconds: None,
+                dest_dir: Some(dest_dir.to_string_lossy().into_owned()),
+                file_path: None,
+                error_code: None,
+                error_message: None,
+                retry_count: 0,
+                created_at: utc_now(),
+                started_at: None,
+                finished_at: None,
+            };
+            self.inner.repo.insert(&job).await?;
+            emit_state(&self.inner, &job, None);
+            job
         };
-        self.inner.repo.insert(&job).await?;
-        emit_state(&self.inner, &job, None);
         self.enqueue_job(job.id.clone());
         Ok(job)
     }
@@ -1138,7 +1167,24 @@ async fn run_job_engine(
         return RunOutcome::failure(ErrorCode::Canceled);
     }
 
-    let mut request = DownloadRequest::new(job.video_id.clone(), job.preset, dest_dir);
+    // Plan a conflict-free template immediately before the engine runs. The
+    // planner ignores `*.part` files, so paused jobs resume with the same
+    // template/path.
+    let planned = match output_planner::plan_output_template(&dest_dir, &job.title, &job.video_id) {
+        Ok(planned) => planned,
+        Err(error) => {
+            let code = planner_error_code(&error);
+            tracing::warn!(
+                job_id = %job.id,
+                message_key = code.message_key(),
+                "failed to plan a safe output template"
+            );
+            return RunOutcome::failure(code);
+        }
+    };
+
+    let mut request = DownloadRequest::new(job.video_id.clone(), job.preset, dest_dir.clone())
+        .with_output_template(planned.output_template);
     if let Some(ffmpeg) = ffmpeg {
         request = request.with_ffmpeg_path(ffmpeg);
     }
@@ -1165,10 +1211,30 @@ async fn run_job_engine(
     let progress = tracker.snapshot();
 
     match result {
-        Ok(result) => RunOutcome {
-            result: Ok(result.final_path),
-            progress,
-        },
+        Ok(result) => {
+            // Final path verification after mux/completion: T-302 already
+            // verifies the path inside the request dest dir; re-check with the
+            // planner guard so `..`, invalid components, and symlink escapes
+            // are rejected with a safe code before the job is marked completed.
+            match output_planner::verify_within_root(&dest_dir, &result.final_path) {
+                Ok(_) => RunOutcome {
+                    result: Ok(result.final_path),
+                    progress,
+                },
+                Err(error) => {
+                    let code = planner_error_code(&error);
+                    tracing::warn!(
+                        job_id = %job.id,
+                        message_key = code.message_key(),
+                        "verified download path failed the output path guard"
+                    );
+                    RunOutcome {
+                        result: Err(code),
+                        progress,
+                    }
+                }
+            }
+        }
         Err(error) => {
             let code = ApiError::from(error).code;
             RunOutcome {
@@ -1181,6 +1247,10 @@ async fn run_job_engine(
 
 fn engine_error_code(error: EngineError) -> ErrorCode {
     ApiError::from(error).code
+}
+
+fn planner_error_code(error: &OutputPlannerError) -> ErrorCode {
+    error.code()
 }
 
 fn classify_io_error(error: &std::io::Error) -> ErrorCode {
