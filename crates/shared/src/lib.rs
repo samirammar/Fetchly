@@ -1,7 +1,34 @@
 //! Shared Fetchly domain types and DTOs.
 //!
-//! This crate is intentionally lightweight: it depends on `serde` only and
-//! must never depend on Tauri, Leptos, Tokio, or raw `yt-dlp`/FFmpeg types.
-//! Domain types are added in T-102; see `docs/implementation_plan.md` D-006.
+//! This crate is intentionally lightweight: its only runtime dependency is
+//! `serde`, and it must never depend on Tauri, Leptos, Tokio, or raw
+//! `yt-dlp`/FFmpeg types (see `docs/implementation_plan.md` D-006).
+//!
+//! Conventions:
+//! - All fields use `camelCase` JSON names for Tauri `invoke`/event payloads.
+//! - Optional fields document their exact meaning and default to `None` (or an
+//!   explicit documented default) so missing JSON fields are tolerated.
+//! - Timestamps are UTC ISO-8601 strings; the core owns them.
+//! - Paths in DTOs are core-managed. The UI must never send paths or raw engine
+//!   options to the core, and must not display raw system paths by default.
 
 #![forbid(unsafe_code)]
+
+pub mod download;
+pub mod error;
+pub mod events;
+pub mod library;
+pub mod media;
+pub mod settings;
+
+pub use download::{DownloadJob, DownloadStage, DownloadStatus, PlaylistSummary};
+pub use error::{ApiError, ErrorCode};
+pub use events::{
+    DownloadProgressEvent, DownloadStateEvent, EVENT_DOWNLOAD_PROGRESS, EVENT_DOWNLOAD_STATE,
+    EVENT_PLAYLIST_SUMMARY, PlaylistSummaryEvent,
+};
+pub use library::{LibraryItem, LibraryItemStatus};
+pub use media::{
+    FormatPreset, PlaylistEntry, PlaylistInfo, QualityPreset, SearchResult, VideoInfo, VideoStatus,
+};
+pub use settings::{AppSettings, EngineInfo, EngineState, EngineStatus, Language, Theme};

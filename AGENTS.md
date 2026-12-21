@@ -17,7 +17,7 @@ This is the standard entry point for any AI coding agent working in this reposit
 
 **Target platforms for v1.0 (D-010):** Windows 10/11 and Linux (Ubuntu 22.04+). macOS and auto-update are Backlog.
 
-Current project status: Phase 0 PoC is complete (T-001..T-004) and Gate G0 is open with a **Go** decision (D-013, 2026-12-21). The repository contains the Tauri 2 + Leptos 0.8 + Trunk starter plus Phase 0 PoC code (`src/features/player/`, `src-tauri/src/adapters/yt_dlp.rs`); production feature code starts with Phase 1 (T-101 workspace and module skeleton complete).
+Current project status: Phase 0 PoC is complete (T-001..T-004) and Gate G0 is open with a **Go** decision (D-013, 2026-12-21). The repository contains the Tauri 2 + Leptos 0.8 + Trunk starter plus Phase 0 PoC code (`src/features/player/`, `src-tauri/src/adapters/yt_dlp.rs`); production feature code starts with Phase 1 (T-101 workspace and T-102 shared DTOs complete).
 
 ## 2. Documentation Map & Reading Order
 
@@ -34,8 +34,8 @@ All documentation and code are written in **English**. The application UI is bil
 ## 3. Current State & Next Task
 
 - **Phase:** 1 — Foundation & Architecture
-- **Next task:** `docs/tasks/phase-1-foundation/T-102-shared-domain-types.md` (Shared Domain Model & DTOs)
-- **Gate G0:** ✅ Open — **Go** decision recorded 2026-12-21 (D-013) after T-001..T-004 completion and `docs/poc_report.md`; T-101 is complete and T-102 is next. G0 follow-ups (production player origin error 153, Windows WebView2/playback verification, yt-dlp JS runtime warning, output codec preference, Windows Job Object cancellation) remain tracked in `docs/poc_report.md` §4 and `docs/PROGRESS.md` Open Decisions #6–#8.
+- **Next task:** `docs/tasks/phase-1-foundation/T-103-database-migrations.md` (SQLite Layer, Migrations & Repositories)
+- **Gate G0:** ✅ Open — **Go** decision recorded 2026-12-21 (D-013) after T-001..T-004 completion and `docs/poc_report.md`; T-101 and T-102 are complete and T-103 is next. G0 follow-ups (production player origin error 153, Windows WebView2/playback verification, yt-dlp JS runtime warning, output codec preference, Windows Job Object cancellation) remain tracked in `docs/poc_report.md` §4 and `docs/PROGRESS.md` Open Decisions #6–#8.
 - **Backlog (Phase 8):** postponed; start only after T-706 and an explicit product decision.
 
 ## 4. Mandatory Workflow for Every Task
