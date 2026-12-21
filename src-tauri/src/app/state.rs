@@ -11,7 +11,7 @@ use crate::app::paths::{AppPaths, PathError};
 use crate::database::{DatabaseError, initialize_app_database};
 use crate::repositories::SqliteSettingsRepository;
 use crate::services::{
-    DEFAULT_SUMMARY_INTERVAL, DownloadManager, EngineManager, JobEventObserver,
+    DEFAULT_SUMMARY_INTERVAL, DownloadManager, EngineManager, JobEventObserver, LibraryService,
     PlaylistDownloadService, PlaylistSummaryTracker, SettingsError, SettingsService,
 };
 
@@ -197,6 +197,14 @@ impl AppState {
     /// Managed download queue service (T-303).
     pub fn downloads(&self) -> &DownloadManager {
         &self.downloads
+    }
+
+    /// Local library service (T-501) backed by the shared SQLite pool.
+    ///
+    /// Constructing the service does not scan the filesystem or mutate state;
+    /// file verification only runs on explicit list/verify calls.
+    pub fn library(&self) -> LibraryService {
+        LibraryService::new(self.pool.clone())
     }
 
     /// Playlist download service (T-402) wired with the shared summary

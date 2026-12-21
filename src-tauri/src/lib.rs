@@ -10,6 +10,7 @@ pub mod app;
 pub mod database;
 pub mod domain;
 pub mod errors;
+pub mod media_protocol;
 pub mod repositories;
 pub mod services;
 
@@ -17,14 +18,29 @@ use tauri::Manager;
 
 use crate::app::AppState;
 use crate::app::commands::downloads as downloads_commands;
+use crate::app::commands::library as library_commands;
 use crate::app::commands::system as system_commands;
 use crate::app::commands::youtube as youtube_commands;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init());
+    let app = media_protocol::register_media_protocol(builder)
         .setup(|app| {
+            // T-606: initialize local rolling logs as early as possible. Failures
+            // (unresolvable path, unwritable logs directory, existing global
+            // subscriber) are non-fatal; logging falls back to stderr or a no-op.
+            match crate::app::paths::logs_dir(app.handle().path()) {
+                Ok(logs_dir) => {
+                    let _ = crate::app::logging::init(&logs_dir);
+                }
+                Err(_) => {
+                    let _ = crate::app::logging::init_stderr_fallback();
+                }
+            }
             let state = match tauri::async_runtime::block_on(AppState::initialize(app.handle())) {
                 Ok(state) => state,
                 Err(error) => {
@@ -58,6 +74,11 @@ pub fn run() {
             downloads_commands::playlist_cancel,
             downloads_commands::playlist_retry_failed,
             downloads_commands::playlist_summary,
+            library_commands::library_list,
+            library_commands::library_verify,
+            library_commands::library_remove_record,
+            library_commands::library_reveal,
+            library_commands::library_delete,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

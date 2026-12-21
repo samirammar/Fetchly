@@ -1,0 +1,1236 @@
+//! Library page: initial load, completed-download live refresh, instant local
+//! search/playlist filtering, item cards, Play handoff, Open folder, and
+//! confirmed Delete (T-503).
+//!
+//! ## Data flow
+//! - On mount the page subscribes to download events (`subscribe_download_events`)
+//!   and then loads the verified library snapshot through `library_list`. Events
+//!   arriving while a fetch is in flight are coalesced into one follow-up reload
+//!   by the pure [`RefreshState`] generation guard (a `download://state` event
+//!   for a `completed` job triggers a reload). Subscription failure is
+//!   non-fatal: the library still loads and explicit Refresh keeps working.
+//! - Quick search (title/channel) and playlist filtering are applied locally
+//!   with pure [`filter_items`] logic over the loaded list; typing never calls
+//!   IPC and filters survive Refresh.
+//! - Explicit Refresh calls `library_verify` (probing every file and updating
+//!   missing/available status); completing downloads reload through
+//!   `library_list`. Both preserve the loaded list on failure and show a safe
+//!   dismissible `ErrorBanner`.
+//!
+//! ## Actions and safety
+//! - Open folder calls `library_reveal(itemId)` for Available items only;
+//!   Missing items explain why Play/Open folder are disabled.
+//! - Delete always opens the shared accessible `Modal` first. Available items
+//!   warn that the file is permanently deleted from disk and removed from the
+//!   library (cannot be undone); Missing items explain that only the library
+//!   record is removed. Cancel/Escape/backdrop never call IPC. While pending,
+//!   both buttons are disabled and close attempts are ignored.
+//! - `library_delete(itemId, deleteFile)` receives only the record ID and boolean;
+//!   errors render safe localized `ErrorCode` copy, never raw paths/details, and
+//!   `file_path` is never placed in the DOM.
+//!
+//! ## Local playback (T-504)
+//! Play buttons select an Available item ID into `selected_play_id`. The
+//! dedicated `section.library-player-region` with `data-library-player-region`
+//! and `data-item-id` renders `<LocalPlayer library_item_id=item_id
+//! on_close=close_player/>`; `close_player` clears the selection and returns to
+//! the library grid. Missing items stay unplayable, selecting another item
+//! switches the player to the new ID, and the player itself streams through the
+//! `fetchly-media://` protocol by record ID only (no paths or `asset:`).
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use fetchly_shared::{ApiError, DownloadStatus, LibraryItem, LibraryItemStatus};
+use leptos::prelude::*;
+use leptos::reactive::owner::LocalStorage;
+use leptos::task::spawn_local;
+
+use crate::app::router::Route;
+use crate::components::{
+    Button, ButtonSize, ButtonVariant, EmptyState, ErrorBanner, Icon, IconName, Modal, Skeleton,
+    SkeletonVariant,
+};
+use crate::features::downloads::store::EventSubscriptionSlot;
+use crate::i18n::{error_action, error_message};
+use crate::ipc::{self, DownloadEvent, DownloadEventSubscription};
+use crate::state::settings::language_signal;
+
+use super::filter::{
+    PendingActions, RefreshFinish, RefreshStart, RefreshState, count_label, delete_dialog_copy,
+    display_channel, display_file_size, display_title, download_date_label, filter_items,
+    format_label, format_video_duration, has_active_filters, is_missing, playlist_badge_label,
+    playlist_options, quality_label, status_wire,
+};
+use super::player::LocalPlayer;
+
+/// Heading of the delete/remove confirmation dialog.
+pub const DELETE_MODAL_TITLE: &str = "Remove from library?";
+/// Title of the dismissible error banner for a failed reveal/delete action.
+pub const LIBRARY_ACTION_ERROR_TITLE: &str = "Library action failed";
+/// Title of the dismissible error banner for a failed refresh/reload.
+pub const LIBRARY_REFRESH_ERROR_TITLE: &str = "Library refresh failed";
+
+type SubscriptionSlot = StoredValue<EventSubscriptionSlot<DownloadEventSubscription>, LocalStorage>;
+
+/// Initial snapshot / error state of the Library page.
+#[derive(Debug, Clone, PartialEq)]
+enum LibraryLoadState {
+    /// First load (or Retry) is in flight.
+    Loading,
+    /// The list is loaded; filters and actions are available.
+    Ready,
+    /// Initial load failed; Retry starts over.
+    Error(ApiError),
+}
+
+/// Dismissible banner error with a safe static title.
+#[derive(Debug, Clone, PartialEq)]
+struct LibraryBannerError {
+    title: &'static str,
+    error: ApiError,
+}
+
+/// Which IPC shape a reload uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LibraryFetchKind {
+    /// `library_list(None, None)` (initial load and completion refresh).
+    List,
+    /// `library_verify()` (explicit Refresh probes every file).
+    Verify,
+}
+
+/// Copyable signals shared by the async load/action helpers.
+#[derive(Clone, Copy)]
+struct LibraryContext {
+    items: RwSignal<Vec<LibraryItem>>,
+    load_state: RwSignal<LibraryLoadState>,
+    refreshing: RwSignal<bool>,
+    subscription_unavailable: RwSignal<bool>,
+    refresh_state: RwSignal<RefreshState>,
+    pending: RwSignal<PendingActions>,
+    delete_target: RwSignal<Option<LibraryItem>>,
+    banner_error: RwSignal<Option<LibraryBannerError>>,
+    action_notice: RwSignal<Option<String>>,
+    selected_play_id: RwSignal<Option<String>>,
+}
+
+/// Attempts to install the download-event subscription. Failures are
+/// non-fatal and only set the non-blocking live-update note.
+async fn try_subscribe(ctx: LibraryContext, slot: SubscriptionSlot, mounted: Arc<AtomicBool>) {
+    if slot.with_value(|slot| slot.is_active()) {
+        return;
+    }
+    let handler_mounted = Arc::clone(&mounted);
+    let handler = move |event: DownloadEvent| {
+        if !handler_mounted.load(Ordering::Relaxed) {
+            return;
+        }
+        handle_download_event(ctx, event, Arc::clone(&handler_mounted));
+    };
+    match ipc::subscribe_download_events(handler).await {
+        Ok(subscription) => {
+            if !mounted.load(Ordering::Relaxed) {
+                drop(subscription);
+                return;
+            }
+            slot.update_value(|slot| {
+                let _ = slot.install(subscription);
+            });
+            ctx.subscription_unavailable.set(false);
+        }
+        Err(_) => {
+            if mounted.load(Ordering::Relaxed) {
+                ctx.subscription_unavailable.set(true);
+            }
+        }
+    }
+}
+
+/// Reloads the library when a download completes (single or playlist item).
+fn handle_download_event(ctx: LibraryContext, event: DownloadEvent, mounted: Arc<AtomicBool>) {
+    let DownloadEvent::State(state) = event else {
+        return;
+    };
+    if state.job.status != DownloadStatus::Completed {
+        return;
+    }
+    let mut started = None;
+    ctx.refresh_state.update(|state| {
+        if let RefreshStart::Started(generation) = state.request_completion_reload() {
+            started = Some(generation);
+        }
+    });
+    if let Some(generation) = started {
+        ctx.refreshing.set(true);
+        spawn_fetch(ctx, generation, LibraryFetchKind::List, mounted);
+    }
+}
+
+/// Spawns one library fetch for a generation and finishes it when mounted.
+fn spawn_fetch(
+    ctx: LibraryContext,
+    generation: u64,
+    kind: LibraryFetchKind,
+    mounted: Arc<AtomicBool>,
+) {
+    spawn_local(async move {
+        let result = match kind {
+            LibraryFetchKind::List => ipc::library_list(None, None).await,
+            LibraryFetchKind::Verify => ipc::library_verify().await,
+        };
+        if !mounted.load(Ordering::Relaxed) {
+            return;
+        }
+        finish_fetch(ctx, generation, result, mounted);
+    });
+}
+
+/// Applies a current fetch result. Errors while a list is already visible
+/// keep the list and show a dismissible banner; initial-load errors show the
+/// error card with Retry.
+fn apply_fetch_result(ctx: LibraryContext, result: Result<Vec<LibraryItem>, ApiError>) {
+    match result {
+        Ok(items) => {
+            ctx.items.set(items);
+            ctx.load_state.set(LibraryLoadState::Ready);
+        }
+        Err(error) => {
+            let keep_list = matches!(ctx.load_state.get_untracked(), LibraryLoadState::Ready);
+            if keep_list {
+                ctx.banner_error.set(Some(LibraryBannerError {
+                    title: LIBRARY_REFRESH_ERROR_TITLE,
+                    error,
+                }));
+            } else {
+                ctx.load_state.set(LibraryLoadState::Error(error));
+            }
+        }
+    }
+}
+
+/// Finishes a fetch generation, ignoring stale responses and starting a
+/// coalesced follow-up reload when a completion arrived mid-fetch.
+fn finish_fetch(
+    ctx: LibraryContext,
+    generation: u64,
+    result: Result<Vec<LibraryItem>, ApiError>,
+    mounted: Arc<AtomicBool>,
+) {
+    let mut finish = RefreshFinish::Stale;
+    ctx.refresh_state.update(|state| {
+        finish = state.finish(generation);
+    });
+    match finish {
+        RefreshFinish::Stale => {}
+        RefreshFinish::Applied => {
+            ctx.refreshing.set(false);
+            apply_fetch_result(ctx, result);
+        }
+        RefreshFinish::AppliedAndReload(next_generation) => {
+            apply_fetch_result(ctx, result);
+            ctx.refreshing.set(true);
+            spawn_fetch(ctx, next_generation, LibraryFetchKind::List, mounted);
+        }
+    }
+}
+
+/// Starts the initial load: subscribe (non-fatal) then fetch `library_list`
+/// with the current generation. Retry uses the same path.
+fn start_initial_load(ctx: LibraryContext, slot: SubscriptionSlot, mounted: Arc<AtomicBool>) {
+    let mut generation = 0;
+    ctx.refresh_state.update(|state| {
+        generation = state.start();
+    });
+    ctx.load_state.set(LibraryLoadState::Loading);
+    ctx.refreshing.set(false);
+    spawn_local(async move {
+        try_subscribe(ctx, slot, Arc::clone(&mounted)).await;
+        if !mounted.load(Ordering::Relaxed) {
+            return;
+        }
+        let result = ipc::library_list(None, None).await;
+        if !mounted.load(Ordering::Relaxed) {
+            return;
+        }
+        finish_fetch(ctx, generation, result, Arc::clone(&mounted));
+    });
+}
+
+/// Starts an explicit Refresh (`library_verify`), preserving filters and the
+/// visible list; retries a failed event subscription in the background.
+fn start_refresh(ctx: LibraryContext, slot: SubscriptionSlot, mounted: Arc<AtomicBool>) {
+    if !matches!(ctx.load_state.get_untracked(), LibraryLoadState::Ready) {
+        return;
+    }
+    let mut generation = 0;
+    ctx.refresh_state.update(|state| {
+        generation = state.start();
+    });
+    ctx.refreshing.set(true);
+    if !slot.with_value(|slot| slot.is_active()) {
+        let sub_mounted = Arc::clone(&mounted);
+        spawn_local(async move {
+            try_subscribe(ctx, slot, sub_mounted).await;
+        });
+    }
+    spawn_fetch(ctx, generation, LibraryFetchKind::Verify, mounted);
+}
+
+/// One library item card. Fields are read from the shared `items` signal by ID
+/// (keyed rendering keeps DOM/focus stable across refreshes) and pending action
+/// state is tracked per item.
+#[component]
+fn LibraryItemCard(
+    item_id: String,
+    items: RwSignal<Vec<LibraryItem>>,
+    pending: RwSignal<PendingActions>,
+    selected_play_id: RwSignal<Option<String>>,
+    on_play: UnsyncCallback<String>,
+    on_reveal: UnsyncCallback<String>,
+    on_request_delete: UnsyncCallback<String>,
+) -> impl IntoView {
+    let current_item = {
+        let item_id = item_id.clone();
+        Signal::derive(move || {
+            items.with(|items| items.iter().find(|item| item.id == item_id).cloned())
+        })
+    };
+
+    let title = Memo::new(move |_| {
+        current_item
+            .get()
+            .map(|item| display_title(&item).to_string())
+            .unwrap_or_default()
+    });
+    let channel = Memo::new(move |_| {
+        current_item
+            .get()
+            .and_then(|item| display_channel(&item).map(str::to_string))
+    });
+    let duration = Memo::new(move |_| {
+        current_item
+            .get()
+            .and_then(|item| format_video_duration(item.duration_seconds))
+    });
+    let quality = Memo::new(move |_| {
+        current_item
+            .get()
+            .and_then(|item| quality_label(item.quality.as_deref()))
+    });
+    let format = Memo::new(move |_| {
+        current_item
+            .get()
+            .and_then(|item| format_label(item.format.as_deref()))
+    });
+    let size = Memo::new(move |_| current_item.get().and_then(|item| display_file_size(&item)));
+    let date = Memo::new(move |_| {
+        current_item
+            .get()
+            .and_then(|item| download_date_label(&item.downloaded_at))
+    });
+    let playlist = Memo::new(move |_| {
+        current_item
+            .get()
+            .and_then(|item| playlist_badge_label(&item))
+    });
+    let missing = Memo::new(move |_| current_item.get().is_some_and(|item| is_missing(&item)));
+    let status = Memo::new(move |_| {
+        current_item
+            .get()
+            .map(|item| item.status)
+            .unwrap_or(LibraryItemStatus::Available)
+    });
+    let has_facts = Memo::new(move |_| size.get().is_some() || date.get().is_some());
+    let playing = {
+        let item_id = item_id.clone();
+        Memo::new(move |_| {
+            selected_play_id.with(|selected| selected.as_deref() == Some(item_id.as_str()))
+                && !missing.get()
+        })
+    };
+
+    let play_click = {
+        let item_id = item_id.clone();
+        UnsyncCallback::<()>::new(move |()| on_play.run(item_id.clone()))
+    };
+    let reveal_click = {
+        let item_id = item_id.clone();
+        UnsyncCallback::<()>::new(move |()| on_reveal.run(item_id.clone()))
+    };
+    let delete_click = {
+        let item_id = item_id.clone();
+        UnsyncCallback::<()>::new(move |()| on_request_delete.run(item_id.clone()))
+    };
+
+    view! {
+        <article
+            class="card library-card"
+            role="listitem"
+            data-item-id=item_id
+            data-status=move || status_wire(status.get())
+            data-playing=move || playing.get().to_string()
+        >
+            <div class="library-card-head">
+                <div class="library-card-heading">
+                    <h2 class="library-title">{move || title.get()}</h2>
+                    <div class="library-card-meta">
+                        {move || {
+                            channel
+                                .get()
+                                .map(|channel| {
+                                    view! { <span class="library-channel">{channel}</span> }
+                                })
+                        }}
+                        {move || {
+                            duration
+                                .get()
+                                .map(|duration| {
+                                    view! { <span class="library-duration">{duration}</span> }
+                                })
+                        }}
+                    </div>
+                </div>
+                <div class="library-card-badges">
+                    {move || {
+                        missing
+                            .get()
+                            .then(|| {
+                                view! {
+                                    <span class="library-badge library-missing-badge">"Missing"</span>
+                                }
+                            })
+                    }}
+                    {move || {
+                        quality
+                            .get()
+                            .map(|quality| {
+                                view! {
+                                    <span class="library-badge library-quality-badge">{quality}</span>
+                                }
+                            })
+                    }}
+                    {move || {
+                        format
+                            .get()
+                            .map(|format| {
+                                view! {
+                                    <span class="library-badge library-format-badge">{format}</span>
+                                }
+                            })
+                    }}
+                    {move || {
+                        playlist
+                            .get()
+                            .map(|playlist| {
+                                view! {
+                                    <span class="library-badge library-playlist-badge">{playlist}</span>
+                                }
+                            })
+                    }}
+                </div>
+            </div>
+
+            {move || {
+                has_facts
+                    .get()
+                    .then(|| {
+                        view! {
+                            <dl class="library-facts">
+                                {move || {
+                                    size
+                                        .get()
+                                        .map(|size| {
+                                            view! {
+                                                <div class="library-fact">
+                                                    <dt>"Size"</dt>
+                                                    <dd>{size}</dd>
+                                                </div>
+                                            }
+                                        })
+                                }}
+                                {move || {
+                                    date
+                                        .get()
+                                        .map(|date| {
+                                            view! {
+                                                <div class="library-fact">
+                                                    <dt>"Downloaded"</dt>
+                                                    <dd>{date}</dd>
+                                                </div>
+                                            }
+                                        })
+                                }}
+                            </dl>
+                        }
+                    })
+            }}
+
+            {move || {
+                missing
+                    .get()
+                    .then(|| {
+                        view! {
+                            <p class="library-missing-note" role="status">
+                                "The file for this item is missing on disk. Play and Open folder are disabled; you can still remove the library record."
+                            </p>
+                        }
+                    })
+            }}
+
+            {move || {
+                let current = current_item.get()?;
+                let current_id = current.id.clone();
+                let pending_state = pending.get();
+                let busy = pending_state.is_any_pending(&current_id);
+                let revealing = pending_state.is_reveal_pending(&current_id);
+                let deleting = pending_state.is_delete_pending(&current_id);
+                let missing_now = is_missing(&current);
+                let title_now = display_title(&current).to_string();
+                let play_label = if missing_now {
+                    format!("Play {title_now} (file missing)")
+                } else {
+                    format!("Play {title_now}")
+                };
+                let reveal_label = if missing_now {
+                    format!("Open folder for {title_now} (file missing)")
+                } else {
+                    format!("Open folder for {title_now}")
+                };
+                let delete_label = if missing_now {
+                    format!("Remove {title_now} from library")
+                } else {
+                    format!("Delete {title_now}")
+                };
+                let delete_text = if missing_now { "Remove" } else { "Delete" };
+                Some(
+                    view! {
+                        <div
+                            class="library-card-actions"
+                            role="group"
+                            aria-label=format!("Actions for {title_now}")
+                        >
+                            <Button
+                                variant=ButtonVariant::Primary
+                                size=ButtonSize::Small
+                                disabled=missing_now || busy
+                                aria_label=play_label
+                                on_click=play_click
+                            >
+                                "Play"
+                            </Button>
+                            <Button
+                                variant=ButtonVariant::Secondary
+                                size=ButtonSize::Small
+                                disabled=missing_now || busy
+                                loading=revealing
+                                aria_label=reveal_label
+                                on_click=reveal_click
+                            >
+                                "Open folder"
+                            </Button>
+                            <Button
+                                variant=ButtonVariant::Danger
+                                size=ButtonSize::Small
+                                disabled=busy
+                                loading=deleting
+                                aria_label=delete_label
+                                on_click=delete_click
+                            >
+                                {delete_text}
+                            </Button>
+                        </div>
+                    },
+                )
+            }}
+        </article>
+    }
+}
+
+/// Library page (`#/library`).
+#[component]
+pub fn LibraryPage() -> impl IntoView {
+    let items = RwSignal::new(Vec::<LibraryItem>::new());
+    let load_state = RwSignal::new(LibraryLoadState::Loading);
+    let refreshing = RwSignal::new(false);
+    let subscription_unavailable = RwSignal::new(false);
+    let refresh_state = RwSignal::new(RefreshState::new());
+    let pending = RwSignal::new(PendingActions::new());
+    let delete_target = RwSignal::new(Option::<LibraryItem>::None);
+    let banner_error = RwSignal::new(Option::<LibraryBannerError>::None);
+    let action_notice = RwSignal::new(Option::<String>::None);
+    let selected_play_id = RwSignal::new(Option::<String>::None);
+    let query = RwSignal::new(String::new());
+    let selected_playlist = RwSignal::new(Option::<String>::None);
+    let language = language_signal();
+
+    let ctx = LibraryContext {
+        items,
+        load_state,
+        refreshing,
+        subscription_unavailable,
+        refresh_state,
+        pending,
+        delete_target,
+        banner_error,
+        action_notice,
+        selected_play_id,
+    };
+
+    let subscription_slot: SubscriptionSlot =
+        StoredValue::new_local(EventSubscriptionSlot::<DownloadEventSubscription>::new());
+    let mounted = Arc::new(AtomicBool::new(true));
+
+    on_cleanup({
+        let mounted = Arc::clone(&mounted);
+        move || {
+            mounted.store(false, Ordering::Relaxed);
+            subscription_slot.update_value(|slot| {
+                let _ = slot.clear();
+            });
+        }
+    });
+
+    // If the selected playlist filter no longer exists (for example after
+    // deleting its last item or refreshing), fall back to "All playlists".
+    Effect::new(move |_| {
+        let options = playlist_options(&items.get());
+        if let Some(selected) = selected_playlist.get()
+            && !options.iter().any(|option| option == &selected)
+        {
+            selected_playlist.set(None);
+        }
+    });
+
+    let initial_mounted = Arc::clone(&mounted);
+    start_initial_load(ctx, subscription_slot, initial_mounted);
+
+    let retry_mounted = Arc::clone(&mounted);
+    let retry_initial = UnsyncCallback::<()>::new(move |()| {
+        ctx.banner_error.set(None);
+        start_initial_load(ctx, subscription_slot, Arc::clone(&retry_mounted));
+    });
+
+    let refresh_mounted = Arc::clone(&mounted);
+    let refresh_library = UnsyncCallback::<()>::new(move |()| {
+        start_refresh(ctx, subscription_slot, Arc::clone(&refresh_mounted));
+    });
+
+    let on_play = UnsyncCallback::<String>::new(move |item_id: String| {
+        let available = ctx
+            .items
+            .get_untracked()
+            .iter()
+            .any(|item| item.id == item_id && item.status == LibraryItemStatus::Available);
+        if available {
+            ctx.selected_play_id.set(Some(item_id));
+            ctx.banner_error.set(None);
+            ctx.action_notice.set(None);
+        }
+    });
+
+    let reveal_mounted = Arc::clone(&mounted);
+    let on_reveal = UnsyncCallback::<String>::new(move |item_id: String| {
+        let mut begun = false;
+        ctx.pending.update(|pending| {
+            begun = pending.begin_reveal(&item_id);
+        });
+        if !begun {
+            return;
+        }
+        let title = ctx
+            .items
+            .get_untracked()
+            .into_iter()
+            .find(|item| item.id == item_id)
+            .map(|item| display_title(&item).to_string());
+        let mounted = Arc::clone(&reveal_mounted);
+        spawn_local(async move {
+            let result = ipc::library_reveal(&item_id).await;
+            if !mounted.load(Ordering::Relaxed) {
+                return;
+            }
+            ctx.pending.update(|pending| {
+                pending.finish_reveal(&item_id);
+            });
+            match result {
+                Ok(()) => {
+                    ctx.banner_error.set(None);
+                    let message = match title {
+                        Some(title) => format!("Opened folder for \"{title}\"."),
+                        None => "Opened folder.".to_string(),
+                    };
+                    ctx.action_notice.set(Some(message));
+                }
+                Err(error) => {
+                    ctx.action_notice.set(None);
+                    ctx.banner_error.set(Some(LibraryBannerError {
+                        title: LIBRARY_ACTION_ERROR_TITLE,
+                        error,
+                    }));
+                }
+            }
+        });
+    });
+
+    let on_request_delete = UnsyncCallback::<String>::new(move |item_id: String| {
+        if ctx.delete_target.get_untracked().is_some() {
+            return;
+        }
+        let Some(target) = ctx
+            .items
+            .get_untracked()
+            .into_iter()
+            .find(|item| item.id == item_id)
+        else {
+            return;
+        };
+        if ctx.pending.get_untracked().is_any_pending(&item_id) {
+            return;
+        }
+        ctx.banner_error.set(None);
+        ctx.action_notice.set(None);
+        ctx.delete_target.set(Some(target));
+    });
+
+    let close_delete_modal = UnsyncCallback::<()>::new(move |()| {
+        let Some(target) = ctx.delete_target.get_untracked() else {
+            return;
+        };
+        if ctx.pending.get_untracked().is_delete_pending(&target.id) {
+            return;
+        }
+        ctx.delete_target.set(None);
+    });
+
+    let confirm_mounted = Arc::clone(&mounted);
+    let confirm_delete = UnsyncCallback::<()>::new(move |()| {
+        let Some(target) = ctx.delete_target.get_untracked() else {
+            return;
+        };
+        let target_id = target.id.clone();
+        let mut begun = false;
+        ctx.pending.update(|pending| {
+            begun = pending.begin_delete(&target_id);
+        });
+        if !begun {
+            return;
+        }
+        let was_missing = target.status == LibraryItemStatus::Missing;
+        let target_title = display_title(&target).to_string();
+        let mounted = Arc::clone(&confirm_mounted);
+        spawn_local(async move {
+            let result = ipc::library_delete(&target_id, true).await;
+            if !mounted.load(Ordering::Relaxed) {
+                return;
+            }
+            ctx.pending.update(|pending| {
+                pending.finish_delete(&target_id);
+            });
+            ctx.delete_target.set(None);
+            match result {
+                Ok(()) => {
+                    ctx.items
+                        .update(|items| items.retain(|item| item.id != target_id));
+                    if ctx.selected_play_id.get_untracked().as_deref() == Some(target_id.as_str()) {
+                        ctx.selected_play_id.set(None);
+                    }
+                    ctx.banner_error.set(None);
+                    let message = if was_missing {
+                        format!("Removed \"{target_title}\" from your library.")
+                    } else {
+                        format!("Deleted \"{target_title}\" from your library.")
+                    };
+                    ctx.action_notice.set(Some(message));
+                }
+                Err(error) => {
+                    ctx.action_notice.set(None);
+                    ctx.banner_error.set(Some(LibraryBannerError {
+                        title: LIBRARY_ACTION_ERROR_TITLE,
+                        error,
+                    }));
+                }
+            }
+        });
+    });
+
+    let clear_filters = UnsyncCallback::<()>::new(move |()| {
+        query.set(String::new());
+        selected_playlist.set(None);
+    });
+    let clear_query = UnsyncCallback::<()>::new(move |()| query.set(String::new()));
+    let dismiss_banner = UnsyncCallback::<()>::new(move |()| ctx.banner_error.set(None));
+    let dismiss_notice = UnsyncCallback::<()>::new(move |()| ctx.action_notice.set(None));
+    let close_player = UnsyncCallback::<()>::new(move |()| ctx.selected_play_id.set(None));
+
+    let options = Memo::new(move |_| playlist_options(&items.get()));
+    let filtered_ids = Memo::new(move |_| {
+        filter_items(
+            &items.get(),
+            &query.get(),
+            selected_playlist.get().as_deref(),
+        )
+        .into_iter()
+        .map(|item| item.id)
+        .collect::<Vec<_>>()
+    });
+    let total_count = Memo::new(move |_| items.get().len());
+    let filtered_count = Memo::new(move |_| filtered_ids.get().len());
+    let active_filters =
+        Memo::new(move |_| has_active_filters(&query.get(), selected_playlist.get().as_deref()));
+    let selected_playable_id = Memo::new(move |_| {
+        let selected = selected_play_id.get()?;
+        items.with(|items| {
+            items
+                .iter()
+                .any(|item| item.id == selected && item.status == LibraryItemStatus::Available)
+                .then_some(selected)
+        })
+    });
+    let player_open = Memo::new(move |_| selected_playable_id.get().is_some());
+    view! {
+        <div class="page library-page">
+            <header class="page-header">
+                <p class="eyebrow">"Library"</p>
+                <h1 class="page-title">"Your library"</h1>
+                <p class="page-description">
+                    "Browse completed downloads, play them locally, open their folder, or delete downloaded files safely."
+                </p>
+            </header>
+
+            {move || {
+                banner_error
+                    .get()
+                    .map(|banner| {
+                        view! {
+                            <ErrorBanner
+                                title=banner.title
+                                code=banner.error.code
+                                on_dismiss=dismiss_banner
+                            />
+                        }
+                    })
+            }}
+
+            {move || {
+                action_notice
+                    .get()
+                    .map(|message| {
+                        view! {
+                            <div class="library-notice" role="status">
+                                <p class="library-notice-text">{message}</p>
+                                <Button
+                                    variant=ButtonVariant::Ghost
+                                    size=ButtonSize::Small
+                                    aria_label="Dismiss notice"
+                                    on_click=dismiss_notice
+                                >
+                                    "Dismiss"
+                                </Button>
+                            </div>
+                        }
+                    })
+            }}
+
+            {move || {
+                let current_language = language.get();
+                match load_state.get() {
+                    LibraryLoadState::Loading => {
+                        view! {
+                            <section
+                                class="library-skeleton"
+                                aria-busy="true"
+                                aria-label="Loading library"
+                            >
+                                <p class="sr-only" role="status">"Loading library"</p>
+                                {(0..4)
+                                    .map(|_| {
+                                        view! {
+                                            <div
+                                                class="card library-card library-skeleton-card"
+                                                aria-hidden="true"
+                                            >
+                                                <Skeleton
+                                                    variant=SkeletonVariant::Text
+                                                    class="skeleton-line-lg"
+                                                />
+                                                <Skeleton
+                                                    variant=SkeletonVariant::Text
+                                                    class="skeleton-line-md"
+                                                />
+                                                <Skeleton
+                                                    variant=SkeletonVariant::Rect
+                                                    class="library-skeleton-facts"
+                                                />
+                                                <Skeleton
+                                                    variant=SkeletonVariant::Rect
+                                                    class="library-skeleton-actions"
+                                                />
+                                            </div>
+                                        }
+                                    })
+                                    .collect_view()}
+                            </section>
+                        }
+                            .into_any()
+                    }
+                    LibraryLoadState::Error(error) => {
+                        let code = error.code;
+                        let message_key = error.message_key.clone();
+                        view! {
+                            <section
+                                class="card library-error-card"
+                                role="alert"
+                                data-error-code=message_key.clone()
+                                data-message-key=code.message_key()
+                                data-action-key=code.suggested_action_key()
+                                data-retryable=code.is_retryable().to_string()
+                            >
+                                <div class="library-error-head">
+                                    <Icon name=IconName::Alert/>
+                                    <h2 class="library-error-title">
+                                        {error_message(code, current_language)}
+                                    </h2>
+                                </div>
+                                <p class="library-error-guidance">
+                                    {error_action(code, current_language)}
+                                </p>
+                                <p class="library-error-key">{message_key.clone()}</p>
+                                <div class="library-error-actions">
+                                    <Button
+                                        variant=ButtonVariant::Primary
+                                        on_click=retry_initial
+                                    >
+                                        "Retry"
+                                    </Button>
+                                </div>
+                            </section>
+                        }
+                            .into_any()
+                    }
+                    LibraryLoadState::Ready => {
+                        view! {
+                            <section
+                                class="card library-controls"
+                                aria-label="Library search and filters"
+                            >
+                                <div class="library-toolbar">
+                                    <div
+                                        class="library-filters"
+                                        role="search"
+                                        aria-label="Search and filter library"
+                                    >
+                                        <div class="library-field library-search-field">
+                                            <label
+                                                class="library-filter-label"
+                                                for="library-search-input"
+                                            >
+                                                "Search"
+                                            </label>
+                                            <div class="library-search-row">
+                                                <input
+                                                    id="library-search-input"
+                                                    class="library-search-input"
+                                                    type="search"
+                                                    name="library-search"
+                                                    autocomplete="off"
+                                                    spellcheck="false"
+                                                    placeholder="Search by title or channel"
+                                                    prop:value=move || query.get()
+                                                    on:input=move |event| {
+                                                        query.set(event_target_value(&event))
+                                                    }
+                                                />
+                                                {move || {
+                                                    (!query.get().is_empty())
+                                                        .then(|| {
+                                                            view! {
+                                                                <Button
+                                                                    variant=ButtonVariant::Ghost
+                                                                    size=ButtonSize::Small
+                                                                    class="library-clear-search"
+                                                                    aria_label="Clear search"
+                                                                    on_click=clear_query
+                                                                >
+                                                                    <Icon name=IconName::Close/>
+                                                                </Button>
+                                                            }
+                                                        })
+                                                }}
+                                            </div>
+                                        </div>
+                                        <div class="library-field">
+                                            <label
+                                                class="library-filter-label"
+                                                for="library-playlist-filter"
+                                            >
+                                                "Playlist"
+                                            </label>
+                                            <select
+                                                id="library-playlist-filter"
+                                                class="library-select"
+                                                prop:value=move || {
+                                                    selected_playlist.get().unwrap_or_default()
+                                                }
+                                                on:change=move |event| {
+                                                    let value = event_target_value(&event);
+                                                    selected_playlist
+                                                        .set(
+                                                            (!value.is_empty()).then_some(value),
+                                                        );
+                                                }
+                                            >
+                                                <option
+                                                    value=""
+                                                    selected=move || {
+                                                        selected_playlist.get().is_none()
+                                                    }
+                                                >
+                                                    "All playlists"
+                                                </option>
+                                                {move || {
+                                                    options
+                                                        .get()
+                                                        .into_iter()
+                                                        .map(|playlist_id| {
+                                                            let value = playlist_id.clone();
+                                                            let selected_value = playlist_id.clone();
+                                                            view! {
+                                                                <option
+                                                                    value=value
+                                                                    selected=move || {
+                                                                        selected_playlist
+                                                                            .get()
+                                                                            .as_deref()
+                                                                            == Some(selected_value.as_str())
+                                                                    }
+                                                                >
+                                                                    {playlist_id}
+                                                                </option>
+                                                            }
+                                                        })
+                                                        .collect_view()
+                                                }}
+                                            </select>
+                                        </div>
+                                        {move || {
+                                            active_filters
+                                                .get()
+                                                .then(|| {
+                                                    view! {
+                                                        <Button
+                                                            variant=ButtonVariant::Secondary
+                                                            size=ButtonSize::Small
+                                                            on_click=clear_filters
+                                                        >
+                                                            "Clear filters"
+                                                        </Button>
+                                                    }
+                                                })
+                                        }}
+                                    </div>
+                                    {move || {
+                                        let is_refreshing = refreshing.get();
+                                        view! {
+                                            <div class="library-toolbar-actions">
+                                                <Button
+                                                    variant=ButtonVariant::Secondary
+                                                    size=ButtonSize::Small
+                                                    loading=is_refreshing
+                                                    aria_label="Refresh library"
+                                                    on_click=refresh_library
+                                                >
+                                                    "Refresh"
+                                                </Button>
+                                                {is_refreshing
+                                                    .then(|| {
+                                                        view! {
+                                                            <span
+                                                                class="library-refreshing"
+                                                                role="status"
+                                                            >
+                                                                "Refreshing library…"
+                                                            </span>
+                                                        }
+                                                    })}
+                                            </div>
+                                        }
+                                    }}
+                                </div>
+                                <div class="library-toolbar-meta">
+                                    <p class="library-status" role="status">
+                                        {move || {
+                                            count_label(
+                                                total_count.get(),
+                                                filtered_count.get(),
+                                                active_filters.get(),
+                                            )
+                                        }}
+                                    </p>
+                                    {move || {
+                                        subscription_unavailable
+                                            .get()
+                                            .then(|| {
+                                                view! {
+                                                    <p class="library-live-note" role="status">
+                                                        "Live updates are unavailable. Use Refresh to update the library after a download completes."
+                                                    </p>
+                                                }
+                                            })
+                                    }}
+                                </div>
+                            </section>
+
+                            {move || {
+                                player_open
+                                    .get()
+                                    .then(|| {
+                                        let player_item_id = Signal::derive(move || {
+                                            selected_playable_id.get().unwrap_or_default()
+                                        });
+                                        view! {
+                                            <section
+                                                class="card library-player-region"
+                                                data-library-player-region="true"
+                                                data-item-id=move || {
+                                                    selected_playable_id.get().unwrap_or_default()
+                                                }
+                                                aria-label="Local player"
+                                            >
+                                                <LocalPlayer
+                                                    library_item_id=player_item_id
+                                                    on_close=close_player
+                                                />
+                                            </section>
+                                        }
+                                    })
+                            }}
+
+                            {move || {
+                                if total_count.get() == 0 {
+                                    view! {
+                                        <div class="card library-empty-card">
+                                            <EmptyState
+                                                icon=IconName::Library
+                                                title="Your library is empty"
+                                                description="Completed downloads appear here automatically. Start a download from a video on the Watch page."
+                                            >
+                                                <a
+                                                    class="btn btn-secondary"
+                                                    href=Route::Watch.hash()
+                                                >
+                                                    "Open Watch"
+                                                </a>
+                                            </EmptyState>
+                                        </div>
+                                    }
+                                        .into_any()
+                                } else if filtered_ids.get().is_empty() {
+                                    view! {
+                                        <div class="card library-empty-card">
+                                            <EmptyState
+                                                icon=IconName::Library
+                                                title="No matching items"
+                                                description="No library items match your search or playlist filter."
+                                            >
+                                                <Button
+                                                    variant=ButtonVariant::Secondary
+                                                    on_click=clear_filters
+                                                >
+                                                    "Clear filters"
+                                                </Button>
+                                            </EmptyState>
+                                        </div>
+                                    }
+                                        .into_any()
+                                } else {
+                                    view! {
+                                        <div
+                                            class="library-grid"
+                                            role="list"
+                                            aria-label="Library items"
+                                        >
+                                            <For
+                                                each=move || filtered_ids.get()
+                                                key=|item_id| item_id.clone()
+                                                children=move |item_id| {
+                                                    view! {
+                                                        <LibraryItemCard
+                                                            item_id=item_id
+                                                            items=items
+                                                            pending=pending
+                                                            selected_play_id=selected_play_id
+                                                            on_play=on_play
+                                                            on_reveal=on_reveal
+                                                            on_request_delete=on_request_delete
+                                                        />
+                                                    }
+                                                }
+                                            />
+                                        </div>
+                                    }
+                                        .into_any()
+                                }
+                            }}
+                        }
+                            .into_any()
+                    }
+                }
+            }}
+
+            <Modal
+                open=Signal::derive(move || delete_target.get().is_some())
+                title=DELETE_MODAL_TITLE.to_string()
+                on_close=close_delete_modal
+            >
+                {move || {
+                    delete_target
+                        .get()
+                        .map(|target| {
+                            let copy = delete_dialog_copy(&target);
+                            let target_id = target.id.clone();
+                            let pending_now = pending
+                                .with(|pending| pending.is_delete_pending(&target_id));
+                            let warning_class = if copy.is_missing {
+                                "library-delete-warning library-delete-warning-missing"
+                            } else {
+                                "library-delete-warning"
+                            };
+                            let item_title = copy.item_title.clone();
+                            view! {
+                                <div class="library-delete-dialog">
+                                    <p class="library-delete-target">
+                                        <span class="library-delete-target-label">"Item"</span>
+                                        <strong class="library-delete-target-title">
+                                            {item_title}
+                                        </strong>
+                                    </p>
+                                    <p class=warning_class>{copy.description}</p>
+                                    <p class="library-delete-pending-note" role="status">
+                                        {pending_now.then_some("Working…")}
+                                    </p>
+                                    <div class="library-delete-actions">
+                                        <Button
+                                            variant=ButtonVariant::Secondary
+                                            disabled=pending_now
+                                            on_click=close_delete_modal
+                                        >
+                                            {copy.cancel_label}
+                                        </Button>
+                                        <Button
+                                            variant=ButtonVariant::Danger
+                                            disabled=pending_now
+                                            loading=pending_now
+                                            on_click=confirm_delete
+                                        >
+                                            {copy.confirm_label}
+                                        </Button>
+                                    </div>
+                                </div>
+                            }
+                        })
+                }}
+            </Modal>
+        </div>
+    }
+}

@@ -786,7 +786,7 @@ async fn pause_resume_cancel_retry_and_invalid_transitions_work_through_helpers(
     assert_eq!(duplicate.code, ErrorCode::DuplicateDownload);
     assert_eq!(
         duplicate.details.as_deref(),
-        Some("video: already downloaded")
+        Some("video: already in library")
     );
     assert!(final_a.is_file());
 

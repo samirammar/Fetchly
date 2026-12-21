@@ -99,6 +99,7 @@ use crate::repositories::{
 };
 use crate::services::download_artifacts;
 use crate::services::engine_manager::{EngineError, EngineKind, resolve_engine_path};
+use crate::services::library_service;
 use crate::services::output_planner::{self, DuplicateCheck, DuplicateReason, OutputPlannerError};
 use crate::services::playlist_planner;
 use crate::services::settings_service::{SettingsError, SettingsService};
@@ -1406,7 +1407,24 @@ async fn execute_job(inner: &Arc<Inner>, job_id: &str, active: &Arc<ActiveJob>) 
     }
 
     match inner.repo.update(&job).await {
-        Ok(true) => emit_state(inner, &job, reason),
+        Ok(true) => {
+            // T-501: index a verified completion in the local library after the
+            // completed job row is persisted and before the completed state
+            // event/observer notifications go out, so observers can rely on
+            // the library row being present. A library failure is logged with
+            // a static category only and never blocks completion emission.
+            if action == DownloadAction::Complete
+                && let Err(error) =
+                    library_service::index_completed_job_with(&inner.library, &job).await
+            {
+                tracing::error!(
+                    job_id = %job.id,
+                    error_kind = error.kind(),
+                    "failed to index completed download in library"
+                );
+            }
+            emit_state(inner, &job, reason);
+        }
         Ok(false) => tracing::warn!(
             job_id = %job.id,
             reason = "missing_final_row",

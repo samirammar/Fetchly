@@ -22,8 +22,11 @@ use fetchly_shared::{
 };
 
 pub mod downloads;
+pub mod library;
 #[allow(unused_imports)]
 pub use downloads::*;
+#[allow(unused_imports)]
+pub use library::*;
 
 /// Tauri command name for `app_info`.
 pub const COMMAND_APP_INFO: &str = "app_info";
@@ -45,6 +48,8 @@ pub const COMMAND_YOUTUBE_PLAYLIST_INFO: &str = "youtube_playlist_info";
 pub const COMMAND_YOUTUBE_SEARCH: &str = "youtube_search";
 /// Tauri plugin command name for the scoped opener plugin (`open_url`).
 pub const COMMAND_OPENER_OPEN_URL: &str = "plugin:opener|open_url";
+/// Tauri plugin command name for the dialog plugin `open` command (T-601).
+pub const COMMAND_DIALOG_OPEN: &str = "plugin:dialog|open";
 /// Canonical YouTube watch URL prefix used for opener requests.
 pub const YOUTUBE_WATCH_URL_PREFIX: &str = "https://www.youtube.com/watch?v=";
 /// Canonical YouTube playlist URL prefix used for playlist metadata requests.
@@ -109,6 +114,38 @@ pub fn youtube_playlist_url(playlist_id: &str) -> Option<String> {
 /// Builds the argument object for the scoped opener plugin `open_url` command.
 pub fn opener_open_url_args(url: &str) -> serde_json::Value {
     serde_json::json!({ "url": url })
+}
+
+/// Builds the minimal argument object for the dialog plugin `open` command
+/// (T-601 folder/file pickers).
+///
+/// Only single-item selection and the directory flag are sent; no filters,
+/// default paths, or arbitrary options are accepted from the UI.
+pub fn dialog_open_args(directory: bool) -> serde_json::Value {
+    serde_json::json!({
+        "options": {
+            "directory": directory,
+            "multiple": false
+        }
+    })
+}
+
+/// Decodes the dialog plugin `open` response into at most one path string.
+///
+/// Single picks return a path string or `null`; an array (multiple selection
+/// or a tolerant future response) yields the first non-empty string entry.
+/// Non-string shapes and empty strings are ignored so arbitrary JS values
+/// never reach the settings draft.
+pub fn decode_dialog_open_path(value: serde_json::Value) -> Option<String> {
+    match value {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(path) => (!path.is_empty()).then_some(path),
+        serde_json::Value::Array(items) => items.into_iter().find_map(|item| match item {
+            serde_json::Value::String(path) if !path.is_empty() => Some(path),
+            _ => None,
+        }),
+        _ => None,
+    }
 }
 
 /// Decodes an `ApiError` JSON value, rebuilding the message/action keys from
@@ -210,6 +247,19 @@ mod wasm_invoke {
         let _ = invoke_raw(command, args).await?;
         Ok(())
     }
+
+    pub(super) fn decode_dialog_open_value(value: JsValue) -> Result<Option<String>, ApiError> {
+        if value.is_null() || value.is_undefined() {
+            return Ok(None);
+        }
+        let raw = js_sys::JSON::stringify(&value)
+            .map_err(|_| internal_error())?
+            .as_string()
+            .ok_or_else(internal_error)?;
+        let parsed: serde_json::Value =
+            serde_json::from_str(&raw).map_err(|_| internal_error())?;
+        Ok(super::decode_dialog_open_path(parsed))
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -236,6 +286,38 @@ async fn invoke_json<T: DeserializeOwned>(
 #[cfg(not(target_arch = "wasm32"))]
 async fn invoke_unit(_command: &str, _args: Option<serde_json::Value>) -> Result<(), ApiError> {
     Err(ApiError::new(ErrorCode::Internal))
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn invoke_dialog_open(directory: bool) -> Result<Option<String>, ApiError> {
+    let value = wasm_invoke::invoke_raw(
+        COMMAND_DIALOG_OPEN,
+        Some(dialog_open_args(directory)),
+    )
+    .await?;
+    wasm_invoke::decode_dialog_open_value(value)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn invoke_dialog_open(_directory: bool) -> Result<Option<String>, ApiError> {
+    Err(ApiError::new(ErrorCode::Internal))
+}
+
+/// Opens a native single-folder picker through the least-privilege dialog
+/// plugin (`plugin:dialog|open` with `directory: true`, `multiple: false`).
+///
+/// Returns `Ok(None)` when the user cancels. The selected path is only placed
+/// into the settings draft; validation and persistence stay in the core.
+pub async fn pick_folder() -> Result<Option<String>, ApiError> {
+    invoke_dialog_open(true).await
+}
+
+/// Opens a native single-file picker through the least-privilege dialog plugin
+/// (`plugin:dialog|open` with `directory: false`, `multiple: false`).
+///
+/// Returns `Ok(None)` when the user cancels.
+pub async fn pick_file() -> Result<Option<String>, ApiError> {
+    invoke_dialog_open(false).await
 }
 
 /// Invokes `app_info` and returns basic application metadata.
@@ -346,6 +428,64 @@ mod tests {
             youtube_video_info_args("https://www.youtube.com/watch?v=jNQXAC9IVRw"),
             serde_json::json!({ "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw" })
         );
+    }
+
+    #[test]
+    fn dialog_open_args_are_minimal_and_typed_by_directory_flag() {
+        assert_eq!(COMMAND_DIALOG_OPEN, "plugin:dialog|open");
+        let folder = dialog_open_args(true);
+        assert_eq!(
+            folder,
+            serde_json::json!({
+                "options": {
+                    "directory": true,
+                    "multiple": false
+                }
+            })
+        );
+        let file = dialog_open_args(false);
+        assert_eq!(
+            file,
+            serde_json::json!({
+                "options": {
+                    "directory": false,
+                    "multiple": false
+                }
+            })
+        );
+        for args in [folder, file] {
+            let options = args["options"].as_object().expect("options object");
+            assert_eq!(options.len(), 2, "only directory and multiple may be sent");
+            assert!(options.contains_key("directory"));
+            assert!(options.contains_key("multiple"));
+            assert_eq!(options["multiple"], serde_json::Value::Bool(false));
+        }
+    }
+
+    #[test]
+    fn dialog_open_path_decoding_is_tolerant_and_none_on_cancel() {
+        assert_eq!(decode_dialog_open_path(serde_json::Value::Null), None);
+        assert_eq!(
+            decode_dialog_open_path(serde_json::json!("")),
+            None
+        );
+        assert_eq!(
+            decode_dialog_open_path(serde_json::json!("/home/user/Videos/Fetchly")),
+            Some("/home/user/Videos/Fetchly".to_owned())
+        );
+        assert_eq!(
+            decode_dialog_open_path(serde_json::json!([
+                "C:\\Tools\\yt-dlp.exe",
+                "/other/tool"
+            ])),
+            Some("C:\\Tools\\yt-dlp.exe".to_owned())
+        );
+        assert_eq!(decode_dialog_open_path(serde_json::json!([])), None);
+        assert_eq!(
+            decode_dialog_open_path(serde_json::json!({ "path": "/tmp/x" })),
+            None
+        );
+        assert_eq!(decode_dialog_open_path(serde_json::json!(42)), None);
     }
 
     #[test]

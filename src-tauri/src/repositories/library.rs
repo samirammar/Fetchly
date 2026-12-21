@@ -30,6 +30,18 @@ pub trait LibraryRepository: Send + Sync {
     /// Returns all library items newest first.
     fn list(&self) -> impl Future<Output = RepositoryResult<Vec<LibraryItem>>> + Send;
 
+    /// Searches and/or filters library items newest first.
+    ///
+    /// `query` matches a case-insensitive substring of the title or channel
+    /// (SQLite ASCII `LIKE` semantics; `%`, `_`, and `\` are matched literally
+    /// via escaping). `playlist_id` restricts results to one playlist when
+    /// present. Both filters are evaluated by SQLite, not in memory.
+    fn list_filtered(
+        &self,
+        query: Option<&str>,
+        playlist_id: Option<&str>,
+    ) -> impl Future<Output = RepositoryResult<Vec<LibraryItem>>> + Send;
+
     /// Returns the library items of one playlist ordered by original playlist
     /// index (entries without an index come first, then by download time).
     fn list_by_playlist(
@@ -91,6 +103,21 @@ fn validate_item(item: &LibraryItem) -> RepositoryResult<()> {
         });
     }
     Ok(())
+}
+
+/// Escapes SQL `LIKE` wildcard characters and wraps the term in `%...%` so a
+/// search term is matched literally (used with `ESCAPE '\'`).
+fn escape_like_pattern(term: &str) -> String {
+    let mut pattern = String::with_capacity(term.len() + 2);
+    pattern.push('%');
+    for ch in term.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            pattern.push('\\');
+        }
+        pattern.push(ch);
+    }
+    pattern.push('%');
+    pattern
 }
 
 fn row_to_item(row: &SqliteRow) -> RepositoryResult<LibraryItem> {
@@ -178,6 +205,37 @@ impl LibraryRepository for SqliteLibraryRepository {
         rows.iter().map(row_to_item).collect()
     }
 
+    async fn list_filtered(
+        &self,
+        query: Option<&str>,
+        playlist_id: Option<&str>,
+    ) -> RepositoryResult<Vec<LibraryItem>> {
+        let pattern = query.map(escape_like_pattern);
+        let mut sql = format!("SELECT {LIBRARY_COLUMNS} FROM library_items");
+        let mut clauses: Vec<&str> = Vec::new();
+        if pattern.is_some() {
+            clauses.push("(title LIKE ? ESCAPE '\\' OR COALESCE(channel, '') LIKE ? ESCAPE '\\')");
+        }
+        if playlist_id.is_some() {
+            clauses.push("playlist_id = ?");
+        }
+        if !clauses.is_empty() {
+            sql.push_str(" WHERE ");
+            sql.push_str(&clauses.join(" AND "));
+        }
+        sql.push_str(" ORDER BY downloaded_at DESC, rowid DESC");
+
+        let mut statement = sqlx::query(&sql);
+        if let Some(pattern) = &pattern {
+            statement = statement.bind(pattern).bind(pattern);
+        }
+        if let Some(playlist_id) = playlist_id {
+            statement = statement.bind(playlist_id);
+        }
+        let rows = statement.fetch_all(&self.pool).await?;
+        rows.iter().map(row_to_item).collect()
+    }
+
     async fn list_by_playlist(&self, playlist_id: &str) -> RepositoryResult<Vec<LibraryItem>> {
         let query = format!(
             "SELECT {LIBRARY_COLUMNS} FROM library_items WHERE playlist_id = ? \
@@ -262,6 +320,16 @@ mod tests {
             format: Some("mp4".to_owned()),
             downloaded_at: "2026-12-21T00:00:00Z".to_owned(),
         }
+    }
+
+    #[test]
+    fn like_pattern_escapes_wildcards_and_backslashes() {
+        assert_eq!(escape_like_pattern("plain"), "%plain%");
+        assert_eq!(escape_like_pattern("100%"), "%100\\%%");
+        assert_eq!(escape_like_pattern("a_b"), "%a\\_b%");
+        assert_eq!(escape_like_pattern("c\\d"), "%c\\\\d%");
+        assert_eq!(escape_like_pattern("%_\\"), "%\\%\\_\\\\%");
+        assert_eq!(escape_like_pattern("فيديو"), "%فيديو%");
     }
 
     #[test]

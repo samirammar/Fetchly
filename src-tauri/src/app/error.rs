@@ -21,8 +21,8 @@ use crate::domain::download_state::DownloadStateError;
 use crate::domain::youtube_url::YouTubeUrlError;
 use crate::errors::classify::classify_process_error;
 use crate::services::{
-    DownloadManagerError, DuplicateReason, EngineError, OutputPlannerError, PlaylistDownloadError,
-    PlaylistPlanError, SettingsError,
+    DownloadManagerError, DuplicateReason, EngineError, LibraryFilesError, LibraryServiceError,
+    OutputPlannerError, PlaylistDownloadError, PlaylistPlanError, RevealError, SettingsError,
 };
 
 fn duplicate_download_api_error(reason: DuplicateReason) -> ApiError {
@@ -368,6 +368,81 @@ impl From<PlaylistPlanError> for ApiError {
                 ApiError::new(ErrorCode::Internal)
             }
             PlaylistPlanError::OutputPlanner(planner_error) => planner_error.into(),
+        }
+    }
+}
+
+impl From<LibraryServiceError> for ApiError {
+    fn from(error: LibraryServiceError) -> Self {
+        match error {
+            LibraryServiceError::NotFound => {
+                tracing::warn!(reason = "not_found", "library item not found");
+                ApiError::new(ErrorCode::NotFound)
+            }
+            LibraryServiceError::InvalidInput { field, reason } => {
+                tracing::warn!(field, reason, "library input rejected");
+                ApiError::new(ErrorCode::InvalidInput).with_details(format!("{field}: {reason}"))
+            }
+            LibraryServiceError::JobNotCompleted => {
+                tracing::warn!(
+                    reason = "job_not_completed",
+                    "library indexing rejected job"
+                );
+                ApiError::new(ErrorCode::InvalidInput)
+                    .with_details("job: download job is not completed")
+            }
+            LibraryServiceError::MissingFilePath => {
+                tracing::warn!(
+                    reason = "missing_file_path",
+                    "library indexing rejected job"
+                );
+                ApiError::new(ErrorCode::InvalidInput)
+                    .with_details("file_path: download job has no final file path")
+            }
+            LibraryServiceError::Database(error) => error.into(),
+        }
+    }
+}
+
+impl From<LibraryFilesError> for ApiError {
+    fn from(error: LibraryFilesError) -> Self {
+        match error {
+            LibraryFilesError::NotFound => {
+                tracing::warn!(reason = "not_found", "library file operation rejected");
+                ApiError::new(ErrorCode::NotFound)
+            }
+            LibraryFilesError::InvalidInput { field, reason } => {
+                tracing::warn!(field, reason, "library file input rejected");
+                ApiError::new(ErrorCode::InvalidInput).with_details(format!("{field}: {reason}"))
+            }
+            LibraryFilesError::PathOutsideRoot => {
+                tracing::warn!(reason = "path_outside_root", "library file path rejected");
+                ApiError::new(ErrorCode::PathOutsideRoot)
+            }
+            LibraryFilesError::PermissionDenied => {
+                tracing::warn!(
+                    reason = "permission_denied",
+                    "library file operation permission denied"
+                );
+                ApiError::new(ErrorCode::PermissionDenied)
+            }
+            LibraryFilesError::RevealFailed(reveal_error) => {
+                let (reason, code) = match reveal_error {
+                    RevealError::PermissionDenied => {
+                        ("permission_denied", ErrorCode::PermissionDenied)
+                    }
+                    RevealError::NotFound => ("not_found", ErrorCode::NotFound),
+                    RevealError::Unsupported => ("unsupported", ErrorCode::Internal),
+                    RevealError::Failed => ("failed", ErrorCode::Internal),
+                };
+                tracing::warn!(reason, "library file reveal failed");
+                ApiError::new(code)
+            }
+            LibraryFilesError::FileIo => {
+                tracing::warn!(reason = "file_io", "library file operation failed");
+                ApiError::new(ErrorCode::Internal)
+            }
+            LibraryFilesError::Database(error) => error.into(),
         }
     }
 }
@@ -1328,5 +1403,108 @@ mod tests {
                 .unwrap()
                 .contains("/secret/custom/ffmpeg")
         );
+    }
+
+    #[test]
+    fn library_service_errors_map_to_safe_api_errors_without_paths_or_input() {
+        let error: ApiError = LibraryServiceError::NotFound.into();
+        assert_eq!(error.code, ErrorCode::NotFound);
+        assert_eq!(error.message_key, "not_found");
+        assert_eq!(error.details, None);
+
+        let error: ApiError = LibraryServiceError::InvalidInput {
+            field: "query",
+            reason: "search query must be at most 200 characters",
+        }
+        .into();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(error.message_key, "invalid_input");
+        assert_eq!(
+            error.details.as_deref(),
+            Some("query: search query must be at most 200 characters")
+        );
+
+        let error: ApiError = LibraryServiceError::JobNotCompleted.into();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("job: download job is not completed")
+        );
+
+        let error: ApiError = LibraryServiceError::MissingFilePath.into();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("file_path: download job has no final file path")
+        );
+
+        let error: ApiError = LibraryServiceError::Database(DatabaseError::InvalidStoredValue {
+            column: "status",
+            value: "/secret/path/value".into(),
+        })
+        .into();
+        assert_eq!(error.code, ErrorCode::DatabaseError);
+        assert_eq!(error.details, None);
+        let serialized = serde_json::to_string(&error).unwrap();
+        assert!(!serialized.contains("/secret/path/value"));
+        assert!(!serialized.contains("sqlite"));
+    }
+
+    #[test]
+    fn library_files_errors_map_to_safe_api_errors_without_paths() {
+        let error: ApiError = LibraryFilesError::NotFound.into();
+        assert_eq!(error.code, ErrorCode::NotFound);
+        assert_eq!(error.message_key, "not_found");
+        assert_eq!(error.details, None);
+
+        let error: ApiError = LibraryFilesError::InvalidInput {
+            field: "item_id",
+            reason: "invalid library item ID",
+        }
+        .into();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("item_id: invalid library item ID")
+        );
+
+        let error: ApiError = LibraryFilesError::PathOutsideRoot.into();
+        assert_eq!(error.code, ErrorCode::PathOutsideRoot);
+        assert_eq!(error.message_key, "path_outside_root");
+        assert_eq!(error.details, None);
+
+        let error: ApiError = LibraryFilesError::PermissionDenied.into();
+        assert_eq!(error.code, ErrorCode::PermissionDenied);
+        assert_eq!(error.message_key, "permission_denied");
+        assert_eq!(error.details, None);
+
+        let error: ApiError = LibraryFilesError::FileIo.into();
+        assert_eq!(error.code, ErrorCode::Internal);
+        assert_eq!(error.details, None);
+
+        for (reveal_error, expected_code) in [
+            (RevealError::PermissionDenied, ErrorCode::PermissionDenied),
+            (RevealError::NotFound, ErrorCode::NotFound),
+            (RevealError::Unsupported, ErrorCode::Internal),
+            (RevealError::Failed, ErrorCode::Internal),
+        ] {
+            let error: ApiError = LibraryFilesError::RevealFailed(reveal_error).into();
+            assert_eq!(error.code, expected_code);
+            assert_eq!(error.details, None);
+            let serialized = serde_json::to_string(&error).unwrap();
+            assert!(!serialized.contains("/secret"));
+            assert!(!serialized.contains("sqlite"));
+        }
+
+        let error: ApiError = LibraryFilesError::Database(DatabaseError::InvalidStoredValue {
+            column: "status",
+            value: "/secret/library/file.mp4".into(),
+        })
+        .into();
+        assert_eq!(error.code, ErrorCode::DatabaseError);
+        assert_eq!(error.details, None);
+        let serialized = serde_json::to_string(&error).unwrap();
+        assert!(!serialized.contains("/secret/library/file.mp4"));
+        assert!(!serialized.contains("sqlite"));
     }
 }

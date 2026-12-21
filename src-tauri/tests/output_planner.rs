@@ -495,14 +495,14 @@ async fn download_manager_blocks_duplicates_and_allows_redownload_when_file_is_m
         .expect_err("completed download with existing file must be blocked");
     assert!(matches!(
         duplicate,
-        DownloadManagerError::DuplicateDownload(DuplicateReason::CompletedDownload)
+        DownloadManagerError::DuplicateDownload(DuplicateReason::LibraryItem)
     ));
     let api_error: ApiError = duplicate.into();
     assert_eq!(api_error.code, ErrorCode::DuplicateDownload);
     assert_eq!(api_error.message_key, "download_duplicate");
     assert_eq!(
         api_error.details.as_deref(),
-        Some("video: already downloaded")
+        Some("video: already in library")
     );
     assert_eq!(h.manager.list_jobs().await.unwrap().len(), 1);
 

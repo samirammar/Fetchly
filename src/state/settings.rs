@@ -128,6 +128,21 @@ impl SettingsStore {
         self.persist(language_patch(language));
     }
 
+    /// Applies a saved settings snapshot returned by `settings_update` (for
+    /// example from the Settings page, T-601) so theme, language, and every
+    /// other preference update immediately without a restart.
+    ///
+    /// Bumps the request sequence so an older background persist or startup
+    /// load response cannot overwrite the freshly saved snapshot, and clears
+    /// any stale load/save error banners.
+    pub fn apply_saved(self, settings: AppSettings) {
+        self.request_seq.update(|seq| *seq = seq.saturating_add(1));
+        self.settings.set(settings);
+        self.loading.set(false);
+        self.load_error.set(None);
+        self.save_error.set(None);
+    }
+
     fn persist(self, patch: SettingsPatch) {
         let seq = self.request_seq.get_untracked() + 1;
         self.request_seq.set(seq);

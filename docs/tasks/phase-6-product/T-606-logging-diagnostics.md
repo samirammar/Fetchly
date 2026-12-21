@@ -3,11 +3,11 @@
 | Field | Value |
 |---|---|
 | Phase | 6 — Product & Polish |
-| Status | ⬜ Not started |
+| Status | 🔄 In progress |
 | Estimate | 2–3 hours |
 | Dependencies | T-105 |
 | Priority | Important |
-| Owner | — |
+| Owner | logging subagent (orchestrated by main agent) |
 
 ## Goal
 Set up structured local rolling logs via tracing with appropriate levels and secret/path sanitization to help users and developers diagnose issues without telemetry.
@@ -59,6 +59,6 @@ Set up structured local rolling logs via tracing with appropriate levels and sec
 - Keep log files small (e.g., 3 files × 1 MB).
 
 ## Execution Log
-- **Started:** —
+- **Started:** 2026-12-22 (logging subagent; wave 6.1 parallel with T-601)
 - **Completed:** —
 - **Notes/Deviations:** —

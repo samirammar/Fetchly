@@ -4,6 +4,8 @@
 pub(crate) mod download_artifacts;
 pub mod download_manager;
 pub mod engine_manager;
+pub mod library_files;
+pub mod library_service;
 pub mod output_planner;
 pub mod playlist_download;
 pub mod playlist_planner;
@@ -17,6 +19,13 @@ pub use download_manager::{
 pub use engine_manager::{
     DEFAULT_PROBE_TIMEOUT, EngineError, EngineKind, EngineManager, FFMPEG_BINARY_NAME,
     InvalidPathReason, YT_DLP_BINARY_NAME,
+};
+pub use library_files::{
+    FileRevealer, LibraryFiles, LibraryFilesError, OpenerRevealer, RevealError,
+};
+pub use library_service::{
+    LibraryService, LibraryServiceError, MAX_LIBRARY_ID_BYTES, MAX_LIBRARY_QUERY_CHARS,
+    index_completed_job_with,
 };
 pub use output_planner::{
     BASE_OUTPUT_TEMPLATE, DuplicateCheck, DuplicateReason, OutputPlannerError, PlannedOutput,

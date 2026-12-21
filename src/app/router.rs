@@ -121,7 +121,7 @@ impl Route {
                 "Follow active downloads, pause or resume jobs, cancel transfers, and retry failures."
             }
             Self::Library => {
-                "Indexed downloads, local playback, and safe file actions arrive in T-503 and T-504."
+                "Browse completed downloads, search and filter by playlist, and use safe file actions."
             }
             Self::Settings => {
                 "Download, engine, language, and theme preferences arrive in T-601. Theme and language switches are available in the top bar now."

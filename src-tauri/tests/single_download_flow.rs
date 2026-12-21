@@ -788,7 +788,7 @@ async fn url_to_final_file_emits_live_events_and_persists_completion() {
     assert_eq!(duplicate.code, ErrorCode::DuplicateDownload);
     assert_eq!(
         duplicate.details.as_deref(),
-        Some("video: already downloaded")
+        Some("video: already in library")
     );
     assert_eq!(list_downloads(&h.manager).await.unwrap().len(), 1);
     assert!(final_path.is_file());
@@ -1194,7 +1194,7 @@ async fn duplicate_prevention_blocks_active_and_completed_but_allows_missing_fil
     assert_eq!(completed_duplicate.code, ErrorCode::DuplicateDownload);
     assert_eq!(
         completed_duplicate.details.as_deref(),
-        Some("video: already downloaded")
+        Some("video: already in library")
     );
     assert_eq!(list_downloads(&h.manager).await.unwrap().len(), 1);
     assert!(final_path.is_file());
@@ -1448,7 +1448,7 @@ async fn completed_flow_persists_across_restart_without_auto_start() {
     assert_eq!(duplicate.code, ErrorCode::DuplicateDownload);
     assert_eq!(
         duplicate.details.as_deref(),
-        Some("video: already downloaded")
+        Some("video: already in library")
     );
     assert!(
         emitter2.events().is_empty(),

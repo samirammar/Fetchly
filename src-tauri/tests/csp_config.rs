@@ -54,6 +54,18 @@ fn assert_thumbnail_images(directives: &BTreeMap<String, Vec<String>>) {
     );
 }
 
+fn assert_local_media_sources(directives: &BTreeMap<String, Vec<String>>) {
+    assert_eq!(
+        directives.get("media-src"),
+        Some(&vec![
+            "'self'".to_string(),
+            "fetchly-media:".to_string(),
+            "http://fetchly-media.localhost".to_string()
+        ]),
+        "media-src must allow only self and the local fetchly-media protocol origins"
+    );
+}
+
 fn assert_no_broad_sources(directives: &BTreeMap<String, Vec<String>>) {
     for (name, sources) in directives {
         for source in sources {
@@ -85,6 +97,7 @@ fn production_csp_is_strict_and_allows_the_official_embed() {
 
     assert_youtube_only_frames(&parsed);
     assert_thumbnail_images(&parsed);
+    assert_local_media_sources(&parsed);
     assert_no_broad_sources(&parsed);
 
     assert_eq!(parsed.get("default-src"), Some(&vec!["'self'".to_string()]));
@@ -127,6 +140,7 @@ fn dev_csp_keeps_youtube_frames_and_allows_trunk_localhost() {
 
     assert_youtube_only_frames(&parsed);
     assert_thumbnail_images(&parsed);
+    assert_local_media_sources(&parsed);
     assert_no_broad_sources(&parsed);
 
     let script_src = parsed.get("script-src").expect("script-src present");

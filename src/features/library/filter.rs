@@ -1,0 +1,973 @@
+//! Pure search, filter, display, and action-state helpers for the Library
+//! page (T-503).
+//!
+//! Every helper here is free of DOM/async dependencies so filtering, playlist
+//! options, formatting, delete-confirmation copy, pending action tracking, and
+//! refresh coalescing can be unit-tested on the host toolchain. The helpers
+//! only read UI-safe fields of [`LibraryItem`] (title, channel, duration,
+//! playlist ID/index, size, quality, format, downloaded time, and status);
+//! `file_path` is never formatted, searched, or returned.
+
+#![allow(dead_code)]
+
+use std::collections::BTreeSet;
+
+use fetchly_shared::{LibraryItem, LibraryItemStatus};
+
+/// Maximum search query length in characters (matches the core library query
+/// limit so local filtering behaves like the SQLite filter).
+pub const MAX_QUERY_CHARS: usize = 200;
+/// Maximum displayed characters of an unknown quality token.
+pub const MAX_QUALITY_CHARS: usize = 32;
+/// Maximum displayed characters of a format/extension token.
+pub const MAX_FORMAT_CHARS: usize = 16;
+/// Maximum displayed characters of a playlist ID token.
+pub const MAX_PLAYLIST_TOKEN_CHARS: usize = 80;
+
+const KIB: u64 = 1024;
+const MIB: u64 = 1024 * 1024;
+const GIB: u64 = 1024 * 1024 * 1024;
+
+const MONTH_NAMES: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// Trims and bounds a search query while preserving Unicode/Arabic text.
+pub fn normalize_query(query: &str) -> String {
+    query.trim().chars().take(MAX_QUERY_CHARS).collect()
+}
+
+/// ASCII lowercase helper that leaves Arabic and other Unicode characters
+/// untouched (matching SQLite `LIKE` ASCII case-insensitivity).
+fn ascii_fold(value: &str) -> String {
+    value.to_ascii_lowercase()
+}
+
+/// Returns `true` when the item matches the already-normalized search needle
+/// in its title or channel. Paths and IDs are never searched.
+pub fn matches_normalized_query(item: &LibraryItem, normalized_query: &str) -> bool {
+    if normalized_query.is_empty() {
+        return true;
+    }
+    let needle = ascii_fold(normalized_query);
+    if ascii_fold(&item.title).contains(&needle) {
+        return true;
+    }
+    item.channel
+        .as_deref()
+        .is_some_and(|channel| ascii_fold(channel).contains(&needle))
+}
+
+/// Filters library items by title/channel query and exact playlist ID while
+/// preserving the input (newest-first) order.
+pub fn filter_items(
+    items: &[LibraryItem],
+    query: &str,
+    playlist_id: Option<&str>,
+) -> Vec<LibraryItem> {
+    let normalized = normalize_query(query);
+    let playlist_filter = playlist_id.map(str::trim).filter(|id| !id.is_empty());
+    items
+        .iter()
+        .filter(|item| {
+            playlist_filter
+                .is_none_or(|playlist_id| item.playlist_id.as_deref() == Some(playlist_id))
+                && matches_normalized_query(item, &normalized)
+        })
+        .cloned()
+        .collect()
+}
+
+/// Unique, deterministically sorted playlist IDs present in the items.
+pub fn playlist_options(items: &[LibraryItem]) -> Vec<String> {
+    let mut ids = BTreeSet::new();
+    for item in items {
+        if let Some(playlist_id) = item.playlist_id.as_deref() {
+            let trimmed = playlist_id.trim();
+            if !trimmed.is_empty() {
+                ids.insert(trimmed.to_owned());
+            }
+        }
+    }
+    ids.into_iter().collect()
+}
+
+/// Returns `true` when a search query or playlist filter is active.
+pub fn has_active_filters(query: &str, playlist_id: Option<&str>) -> bool {
+    !normalize_query(query).is_empty() || playlist_id.is_some_and(|id| !id.trim().is_empty())
+}
+
+/// Accessible result-count text for the filtered grid.
+pub fn count_label(total: usize, visible: usize, filtered: bool) -> String {
+    let noun = |count: usize| if count == 1 { "item" } else { "items" };
+    if filtered {
+        format!("Showing {visible} of {total} {}", noun(total))
+    } else {
+        format!("{total} {}", noun(total))
+    }
+}
+
+/// Safe title fallback: trimmed title, then trimmed video ID, then
+/// `"Untitled video"`.
+pub fn display_title(item: &LibraryItem) -> &str {
+    let title = item.title.trim();
+    if !title.is_empty() {
+        return title;
+    }
+    let video_id = item.video_id.trim();
+    if !video_id.is_empty() {
+        return video_id;
+    }
+    "Untitled video"
+}
+
+/// Trimmed channel name, hidden when absent or blank.
+pub fn display_channel(item: &LibraryItem) -> Option<&str> {
+    item.channel
+        .as_deref()
+        .map(str::trim)
+        .filter(|channel| !channel.is_empty())
+}
+
+/// Formats a byte count using binary units (`B`, `KB`, `MB`, `GB`) with
+/// locale-neutral digits and one decimal place for KB and above.
+pub fn format_bytes(bytes: u64) -> String {
+    if bytes < KIB {
+        format!("{bytes} B")
+    } else if bytes < MIB {
+        format!("{:.1} KB", bytes as f64 / KIB as f64)
+    } else if bytes < GIB {
+        format!("{:.1} MB", bytes as f64 / MIB as f64)
+    } else {
+        format!("{:.1} GB", bytes as f64 / GIB as f64)
+    }
+}
+
+/// File size label, hidden when the core recorded zero (unknown or missing).
+pub fn display_file_size(item: &LibraryItem) -> Option<String> {
+    (item.file_size_bytes > 0).then(|| format_bytes(item.file_size_bytes))
+}
+
+/// Formats a video duration in whole seconds as `m:ss` or `h:mm:ss`.
+pub fn format_video_duration(duration_seconds: Option<u32>) -> Option<String> {
+    let total = duration_seconds?;
+    let hours = total / 3600;
+    let minutes = (total % 3600) / 60;
+    let seconds = total % 60;
+    if hours > 0 {
+        Some(format!("{hours}:{minutes:02}:{seconds:02}"))
+    } else {
+        Some(format!("{minutes}:{seconds:02}"))
+    }
+}
+
+fn is_bidi_control(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// Trims, strips control/bidi characters, rejects path-like tokens, and bounds
+/// an untrusted display token.
+fn safe_token(raw: &str, max_chars: usize) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains(['/', '\\']) {
+        return None;
+    }
+    let sanitized: String = trimmed
+        .chars()
+        .filter(|ch| !ch.is_control() && !is_bidi_control(*ch))
+        .take(max_chars)
+        .collect();
+    let sanitized = sanitized.trim();
+    (!sanitized.is_empty()).then(|| sanitized.to_owned())
+}
+
+/// Human-readable quality label for the library quality wire value.
+///
+/// Known preset labels map to display text (`best` → `Best available`,
+/// `audioM4a` → `Audio only (M4A)`); unknown legacy values are displayed as
+/// safe bounded tokens with control characters stripped.
+pub fn quality_label(quality: Option<&str>) -> Option<String> {
+    let raw = quality?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let known = match raw {
+        "best" => Some("Best available"),
+        "1080p" => Some("1080p"),
+        "720p" => Some("720p"),
+        "480p" => Some("480p"),
+        "360p" => Some("360p"),
+        "audioM4a" => Some("Audio only (M4A)"),
+        _ => None,
+    };
+    match known {
+        Some(label) => Some(label.to_owned()),
+        None => safe_token(raw, MAX_QUALITY_CHARS),
+    }
+}
+
+/// Uppercase container/format label (`mp4` → `MP4`, `m4a` → `M4A`).
+pub fn format_label(format: Option<&str>) -> Option<String> {
+    let raw = format?.trim().trim_start_matches('.');
+    let token = safe_token(raw, MAX_FORMAT_CHARS)?;
+    let upper = token.to_ascii_uppercase();
+    (!upper.is_empty()).then_some(upper)
+}
+
+/// 1-based playlist index label (`#1`).
+pub fn playlist_index_label(index: Option<u32>) -> Option<String> {
+    index.map(|index| format!("#{index}"))
+}
+
+/// Playlist/index badge label when the item came from a playlist.
+pub fn playlist_badge_label(item: &LibraryItem) -> Option<String> {
+    let playlist_id = item
+        .playlist_id
+        .as_deref()
+        .and_then(|id| safe_token(id, MAX_PLAYLIST_TOKEN_CHARS));
+    match (playlist_id, item.playlist_index) {
+        (Some(id), Some(index)) => Some(format!("Playlist {id} · #{index}")),
+        (Some(id), None) => Some(format!("Playlist {id}")),
+        (None, Some(index)) => Some(format!("#{index}")),
+        (None, None) => None,
+    }
+}
+
+fn parse_two_digit(text: &str) -> Option<u32> {
+    if text.len() != 2 || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+fn format_utc_time(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().trim_end_matches(['Z', 'z']);
+    let trimmed = trimmed.strip_suffix("+00:00").unwrap_or(trimmed);
+    let core = trimmed.split('.').next().unwrap_or(trimmed);
+    let mut parts = core.split(':');
+    let hour = parse_two_digit(parts.next()?)?;
+    let minute = parse_two_digit(parts.next()?)?;
+    if let Some(seconds) = parts.next() {
+        let _ = parse_two_digit(seconds)?;
+    }
+    if parts.next().is_some() || hour > 23 || minute > 59 {
+        return None;
+    }
+    Some(format!("{hour:02}:{minute:02}"))
+}
+
+/// Formats a UTC ISO-8601 download timestamp for display (for example
+/// `"Dec 21, 2026 · 14:05 UTC"`), or `None` when missing/invalid.
+///
+/// Deterministic on the host toolchain: dates are formatted in UTC without
+/// relying on JavaScript `Intl` or the local timezone. A valid date with an
+/// unparseable time falls back to the date only.
+pub fn download_date_label(downloaded_at: &str) -> Option<String> {
+    let raw = downloaded_at.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let (date_part, time_part) = match raw.split_once('T').or_else(|| raw.split_once(' ')) {
+        Some((date, time)) => (date, Some(time)),
+        None => (raw, None),
+    };
+    let mut date_parts = date_part.split('-');
+    let year_text = date_parts.next()?;
+    let month_text = date_parts.next()?;
+    let day_text = date_parts.next()?;
+    if date_parts.next().is_some() {
+        return None;
+    }
+    if year_text.len() != 4 || month_text.len() != 2 || day_text.len() != 2 {
+        return None;
+    }
+    let year: u32 = year_text.parse().ok()?;
+    let month: u32 = month_text.parse().ok()?;
+    let day: u32 = day_text.parse().ok()?;
+    if !(1970..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let date_label = format!("{} {day}, {year}", MONTH_NAMES[(month - 1) as usize]);
+    let Some(time_part) = time_part else {
+        return Some(date_label);
+    };
+    if time_part.trim().is_empty() {
+        return None;
+    }
+    match format_utc_time(time_part) {
+        Some(time) => Some(format!("{date_label} · {time} UTC")),
+        None => Some(date_label),
+    }
+}
+
+/// Human-readable label for an item availability status.
+pub const fn status_label(status: LibraryItemStatus) -> &'static str {
+    match status {
+        LibraryItemStatus::Available => "Available",
+        LibraryItemStatus::Missing => "Missing",
+    }
+}
+
+/// Stable wire string for data attributes.
+pub const fn status_wire(status: LibraryItemStatus) -> &'static str {
+    match status {
+        LibraryItemStatus::Available => "available",
+        LibraryItemStatus::Missing => "missing",
+    }
+}
+
+/// Whether the library item's file is missing on disk.
+pub fn is_missing(item: &LibraryItem) -> bool {
+    item.status == LibraryItemStatus::Missing
+}
+
+/// Copy shown in the delete/remove confirmation dialog for an item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeleteDialogCopy {
+    /// Safe display title of the targeted item.
+    pub item_title: String,
+    /// Whether the item's file was already missing.
+    pub is_missing: bool,
+    /// Modal heading.
+    pub title: &'static str,
+    /// Explicit warning/explanation text.
+    pub description: &'static str,
+    /// Label of the destructive confirm button.
+    pub confirm_label: &'static str,
+    /// Label of the cancel/keep button.
+    pub cancel_label: &'static str,
+    /// `deleteFile` value sent to `library_delete` (always `true`; the core
+    /// removes only the record when the file is already missing).
+    pub delete_file: bool,
+}
+
+/// Builds the confirmation copy and delete mode for a library item.
+///
+/// Available items warn that the file is permanently deleted from disk and
+/// removed from the library (cannot be undone). Missing items explain that the
+/// file is already missing and only the library record is removed.
+pub fn delete_dialog_copy(item: &LibraryItem) -> DeleteDialogCopy {
+    let missing = is_missing(item);
+    DeleteDialogCopy {
+        item_title: display_title(item).to_owned(),
+        is_missing: missing,
+        title: if missing {
+            "Remove missing item?"
+        } else {
+            "Delete downloaded file?"
+        },
+        description: if missing {
+            "The file for this item is already missing from disk. This only removes the library record; nothing else on disk is touched."
+        } else {
+            "This permanently deletes the file from disk and removes it from your library. This can't be undone."
+        },
+        confirm_label: if missing {
+            "Remove record"
+        } else {
+            "Delete permanently"
+        },
+        cancel_label: "Cancel",
+        delete_file: true,
+    }
+}
+
+/// Per-item pending action tracking for reveal and delete operations (pure so
+/// transitions and duplicate-click rejection can be unit-tested).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PendingActions {
+    reveal: BTreeSet<String>,
+    delete: BTreeSet<String>,
+}
+
+impl PendingActions {
+    /// Creates empty pending sets.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Marks reveal pending for an item. Rejects empty IDs and any action
+    /// already in flight for that item.
+    pub fn begin_reveal(&mut self, item_id: &str) -> bool {
+        if item_id.is_empty() || self.is_any_pending(item_id) {
+            return false;
+        }
+        self.reveal.insert(item_id.to_owned());
+        true
+    }
+
+    /// Clears reveal pending for an item.
+    pub fn finish_reveal(&mut self, item_id: &str) -> bool {
+        self.reveal.remove(item_id)
+    }
+
+    /// Marks delete pending for an item. Rejects empty IDs and any action
+    /// already in flight for that item.
+    pub fn begin_delete(&mut self, item_id: &str) -> bool {
+        if item_id.is_empty() || self.is_any_pending(item_id) {
+            return false;
+        }
+        self.delete.insert(item_id.to_owned());
+        true
+    }
+
+    /// Clears delete pending for an item.
+    pub fn finish_delete(&mut self, item_id: &str) -> bool {
+        self.delete.remove(item_id)
+    }
+
+    /// Whether reveal is pending for the item.
+    pub fn is_reveal_pending(&self, item_id: &str) -> bool {
+        self.reveal.contains(item_id)
+    }
+
+    /// Whether delete is pending for the item.
+    pub fn is_delete_pending(&self, item_id: &str) -> bool {
+        self.delete.contains(item_id)
+    }
+
+    /// Whether any action is pending for the item.
+    pub fn is_any_pending(&self, item_id: &str) -> bool {
+        self.is_reveal_pending(item_id) || self.is_delete_pending(item_id)
+    }
+
+    /// Whether any reveal/delete action is pending for any item.
+    pub fn has_any(&self) -> bool {
+        !self.reveal.is_empty() || !self.delete.is_empty()
+    }
+}
+
+/// Outcome of requesting a completion-triggered refresh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshStart {
+    /// A new fetch generation was started.
+    Started(u64),
+    /// A fetch was already in flight; a single follow-up reload was queued.
+    Coalesced,
+}
+
+/// Outcome of finishing a library fetch generation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefreshFinish {
+    /// Response belongs to a superseded generation and must be ignored.
+    Stale,
+    /// Response is current and may be applied; no follow-up needed.
+    Applied,
+    /// Response is current; apply it and start the follow-up generation.
+    AppliedAndReload(u64),
+}
+
+/// Pure generation guard/coalescer for library reloads.
+///
+/// Completed-download events arriving while a fetch is in flight are coalesced
+/// into one follow-up reload. Stale responses from superseded generations
+/// (for example after an explicit Refresh) are ignored. A manual start clears
+/// any queued follow-up because the new request already sees current data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RefreshState {
+    next_generation: u64,
+    in_flight: Option<u64>,
+    queued_reload: bool,
+}
+
+impl RefreshState {
+    /// Creates an idle tracker.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Starts a new generation, superseding any in-flight request and
+    /// clearing a queued follow-up reload.
+    pub fn start(&mut self) -> u64 {
+        self.next_generation = self.next_generation.saturating_add(1);
+        self.in_flight = Some(self.next_generation);
+        self.queued_reload = false;
+        self.next_generation
+    }
+
+    /// Whether the generation is the currently active request.
+    pub fn is_current(&self, generation: u64) -> bool {
+        self.in_flight == Some(generation)
+    }
+
+    /// Returns whether a fetch is currently in flight.
+    pub fn is_in_flight(&self) -> bool {
+        self.in_flight.is_some()
+    }
+
+    /// Requests a reload after a download completed event.
+    pub fn request_completion_reload(&mut self) -> RefreshStart {
+        if self.in_flight.is_some() {
+            self.queued_reload = true;
+            RefreshStart::Coalesced
+        } else {
+            RefreshStart::Started(self.start())
+        }
+    }
+
+    /// Completes a generation, ignoring stale responses and starting a queued
+    /// follow-up reload when needed.
+    pub fn finish(&mut self, generation: u64) -> RefreshFinish {
+        if self.in_flight != Some(generation) {
+            return RefreshFinish::Stale;
+        }
+        self.in_flight = None;
+        if self.queued_reload {
+            self.queued_reload = false;
+            RefreshFinish::AppliedAndReload(self.start())
+        } else {
+            RefreshFinish::Applied
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fetchly_shared::{LibraryItem, LibraryItemStatus};
+
+    use super::*;
+
+    fn item(id: &str, title: &str, channel: Option<&str>) -> LibraryItem {
+        LibraryItem {
+            id: id.into(),
+            download_id: None,
+            video_id: format!("vid{id}"),
+            playlist_id: None,
+            playlist_index: None,
+            title: title.into(),
+            channel: channel.map(str::to_string),
+            duration_seconds: Some(213),
+            file_path: format!("/secret/downloads/{id}.mp4"),
+            file_size_bytes: 21_082_324,
+            status: LibraryItemStatus::Available,
+            quality: Some("720p".into()),
+            format: Some("mp4".into()),
+            downloaded_at: "2026-12-21T00:00:00Z".into(),
+        }
+    }
+
+    fn sample_items() -> Vec<LibraryItem> {
+        let mut first = item("1", "Example video", Some("Example channel"));
+        first.playlist_id = Some("PLfetchlyTestSmall01".into());
+        first.playlist_index = Some(1);
+        let mut second = item("2", "Another clip", Some("Second channel"));
+        second.playlist_id = Some("PLfetchlyTestSmall01".into());
+        second.playlist_index = Some(2);
+        let third = item("3", "Single download", None);
+        let mut fourth = item("4", "فيديو تجريبي", Some("قناة تجريبية"));
+        fourth.playlist_id = Some("PLfetchlyTestSecond2".into());
+        fourth.playlist_index = Some(3);
+        vec![fourth, third, second, first]
+    }
+
+    #[test]
+    fn normalize_query_trims_bounds_and_preserves_unicode() {
+        assert_eq!(normalize_query("  cats  "), "cats");
+        assert_eq!(normalize_query("\t\n "), "");
+        assert_eq!(normalize_query("فيديو تجريبي"), "فيديو تجريبي");
+        let long = "a".repeat(MAX_QUERY_CHARS + 50);
+        assert_eq!(normalize_query(&long).chars().count(), MAX_QUERY_CHARS);
+        let arabic_long = "ب".repeat(MAX_QUERY_CHARS + 10);
+        assert_eq!(
+            normalize_query(&arabic_long).chars().count(),
+            MAX_QUERY_CHARS
+        );
+    }
+
+    #[test]
+    fn search_matches_title_and_channel_case_insensitively() {
+        let items = sample_items();
+        let ids =
+            |results: Vec<LibraryItem>| results.into_iter().map(|item| item.id).collect::<Vec<_>>();
+
+        assert_eq!(ids(filter_items(&items, "EXAMPLE", None)), vec!["1"]);
+        assert_eq!(ids(filter_items(&items, "  example  ", None)), vec!["1"]);
+        assert_eq!(ids(filter_items(&items, "channel", None)), vec!["2", "1"]);
+        assert_eq!(ids(filter_items(&items, "second channel", None)), vec!["2"]);
+        assert_eq!(
+            ids(filter_items(&items, "noghost", None)),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            ids(filter_items(&items, "", None)),
+            vec!["4", "3", "2", "1"]
+        );
+    }
+
+    #[test]
+    fn search_matches_arabic_text_in_title_and_channel() {
+        let items = sample_items();
+        let by_title: Vec<String> = filter_items(&items, "تجريبي", None)
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(by_title, vec!["4"]);
+        let by_channel: Vec<String> = filter_items(&items, "قناة", None)
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(by_channel, vec!["4"]);
+        assert!(filter_items(&items, "غير موجود", None).is_empty());
+    }
+
+    #[test]
+    fn search_never_matches_file_paths_or_ids() {
+        let items = sample_items();
+        assert!(filter_items(&items, "secret/downloads", None).is_empty());
+        assert!(filter_items(&items, "/secret", None).is_empty());
+        // A single item's channel/title don't contain its ID.
+        assert!(filter_items(&items, "vid1", None).is_empty());
+    }
+
+    #[test]
+    fn playlist_filter_combines_with_query_and_preserves_order() {
+        let items = sample_items();
+        let ids =
+            |results: Vec<LibraryItem>| results.into_iter().map(|item| item.id).collect::<Vec<_>>();
+
+        assert_eq!(
+            ids(filter_items(&items, "", Some("PLfetchlyTestSmall01"))),
+            vec!["2", "1"]
+        );
+        assert_eq!(
+            ids(filter_items(
+                &items,
+                "example",
+                Some("PLfetchlyTestSmall01")
+            )),
+            vec!["1"]
+        );
+        assert_eq!(
+            ids(filter_items(&items, "تجريبي", Some("PLfetchlyTestSecond2"))),
+            vec!["4"]
+        );
+        assert!(filter_items(&items, "", Some("PLmissing")).is_empty());
+        assert!(filter_items(&items, "single", Some("PLfetchlyTestSmall01")).is_empty());
+        // Empty/blank playlist values behave like no playlist filter.
+        assert_eq!(filter_items(&items, "", Some("  ")).len(), 4);
+    }
+
+    #[test]
+    fn playlist_options_are_unique_sorted_and_ignore_non_playlist_items() {
+        let mut items = sample_items();
+        let mut blank = item("5", "Blank playlist id", None);
+        blank.playlist_id = Some("   ".into());
+        items.push(blank);
+        let mut duplicate = item("6", "Duplicate playlist", None);
+        duplicate.playlist_id = Some("PLfetchlyTestSmall01".into());
+        items.push(duplicate);
+
+        assert_eq!(
+            playlist_options(&items),
+            vec!["PLfetchlyTestSecond2", "PLfetchlyTestSmall01"]
+        );
+        assert!(playlist_options(&[item("7", "No playlist", None)]).is_empty());
+        assert!(playlist_options(&[]).is_empty());
+    }
+
+    #[test]
+    fn active_filters_and_count_labels_are_accessible() {
+        assert!(!has_active_filters("", None));
+        assert!(!has_active_filters("   ", Some("  ")));
+        assert!(has_active_filters("cats", None));
+        assert!(has_active_filters("", Some("PLfetchlyTestSmall01")));
+
+        assert_eq!(count_label(0, 0, false), "0 items");
+        assert_eq!(count_label(1, 1, false), "1 item");
+        assert_eq!(count_label(3, 3, false), "3 items");
+        assert_eq!(count_label(3, 2, true), "Showing 2 of 3 items");
+        assert_eq!(count_label(1, 0, true), "Showing 0 of 1 item");
+    }
+
+    #[test]
+    fn title_and_channel_fallbacks_are_trimmed_and_safe() {
+        let mut value = item("1", "  Example video  ", Some("  Example channel  "));
+        assert_eq!(display_title(&value), "Example video");
+        assert_eq!(display_channel(&value), Some("Example channel"));
+
+        value.title = "   ".into();
+        value.video_id = "  dQw4w9WgXcQ  ".into();
+        assert_eq!(display_title(&value), "dQw4w9WgXcQ");
+
+        value.video_id = " ".into();
+        assert_eq!(display_title(&value), "Untitled video");
+
+        value.channel = Some("   ".into());
+        assert_eq!(display_channel(&value), None);
+        value.channel = None;
+        assert_eq!(display_channel(&value), None);
+
+        let mut arabic = item("2", "  فيديو  ", Some(" قناة "));
+        assert_eq!(display_title(&arabic), "فيديو");
+        assert_eq!(display_channel(&arabic), Some("قناة"));
+        arabic.title = String::new();
+        arabic.video_id = "abcDEF12345".into();
+        assert_eq!(display_title(&arabic), "abcDEF12345");
+    }
+
+    #[test]
+    fn bytes_and_duration_formatting_cover_edge_cases() {
+        assert_eq!(format_bytes(0), "0 B");
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(1023), "1023 B");
+        assert_eq!(format_bytes(1024), "1.0 KB");
+        assert_eq!(format_bytes(1536), "1.5 KB");
+        assert_eq!(format_bytes(1_048_576), "1.0 MB");
+        assert_eq!(format_bytes(1_572_864), "1.5 MB");
+        assert_eq!(format_bytes(1_073_741_824), "1.0 GB");
+        assert!(format_bytes(u64::MAX).ends_with(" GB"));
+
+        let mut value = item("1", "Example", None);
+        assert_eq!(display_file_size(&value).as_deref(), Some("20.1 MB"));
+        value.file_size_bytes = 0;
+        assert_eq!(display_file_size(&value), None);
+
+        assert_eq!(format_video_duration(None), None);
+        assert_eq!(format_video_duration(Some(0)).as_deref(), Some("0:00"));
+        assert_eq!(format_video_duration(Some(19)).as_deref(), Some("0:19"));
+        assert_eq!(format_video_duration(Some(213)).as_deref(), Some("3:33"));
+        assert_eq!(
+            format_video_duration(Some(3661)).as_deref(),
+            Some("1:01:01")
+        );
+    }
+
+    #[test]
+    fn quality_and_format_labels_are_safe_bounded_and_complete() {
+        assert_eq!(
+            quality_label(Some("best")).as_deref(),
+            Some("Best available")
+        );
+        assert_eq!(quality_label(Some("1080p")).as_deref(), Some("1080p"));
+        assert_eq!(quality_label(Some("720p")).as_deref(), Some("720p"));
+        assert_eq!(quality_label(Some("480p")).as_deref(), Some("480p"));
+        assert_eq!(quality_label(Some("360p")).as_deref(), Some("360p"));
+        assert_eq!(
+            quality_label(Some("audioM4a")).as_deref(),
+            Some("Audio only (M4A)")
+        );
+        assert_eq!(quality_label(Some("  ")), None);
+        assert_eq!(quality_label(None), None);
+        assert_eq!(
+            quality_label(Some("custom\tquality")).as_deref(),
+            Some("customquality")
+        );
+        assert_eq!(quality_label(Some("/secret/path")), None);
+        let long_quality = format!("q{}", "x".repeat(100));
+        assert_eq!(
+            quality_label(Some(&long_quality)).unwrap().chars().count(),
+            MAX_QUALITY_CHARS
+        );
+
+        assert_eq!(format_label(Some("mp4")).as_deref(), Some("MP4"));
+        assert_eq!(format_label(Some(".m4a")).as_deref(), Some("M4A"));
+        assert_eq!(format_label(Some("webm")).as_deref(), Some("WEBM"));
+        assert_eq!(format_label(Some("  ")), None);
+        assert_eq!(format_label(None), None);
+        assert_eq!(format_label(Some("mp4/secret")), None);
+    }
+
+    #[test]
+    fn playlist_labels_and_status_helpers_cover_all_cases() {
+        let mut value = item("1", "Example", None);
+        value.playlist_id = Some("PLfetchlyTestSmall01".into());
+        value.playlist_index = Some(4);
+        assert_eq!(playlist_index_label(Some(4)).as_deref(), Some("#4"));
+        assert_eq!(playlist_index_label(None), None);
+        assert_eq!(
+            playlist_badge_label(&value).as_deref(),
+            Some("Playlist PLfetchlyTestSmall01 · #4")
+        );
+        value.playlist_index = None;
+        assert_eq!(
+            playlist_badge_label(&value).as_deref(),
+            Some("Playlist PLfetchlyTestSmall01")
+        );
+        value.playlist_id = Some("/secret/playlist".into());
+        assert_eq!(playlist_badge_label(&value), None);
+        value.playlist_id = None;
+        value.playlist_index = Some(2);
+        assert_eq!(playlist_badge_label(&value).as_deref(), Some("#2"));
+        value.playlist_index = None;
+        assert_eq!(playlist_badge_label(&value), None);
+
+        assert_eq!(status_label(LibraryItemStatus::Available), "Available");
+        assert_eq!(status_label(LibraryItemStatus::Missing), "Missing");
+        assert_eq!(status_wire(LibraryItemStatus::Available), "available");
+        assert_eq!(status_wire(LibraryItemStatus::Missing), "missing");
+        assert!(!is_missing(&value));
+        value.status = LibraryItemStatus::Missing;
+        assert!(is_missing(&value));
+    }
+
+    #[test]
+    fn download_date_label_parses_utc_iso8601_and_never_panics() {
+        assert_eq!(
+            download_date_label("2026-12-21T00:00:00Z").as_deref(),
+            Some("Dec 21, 2026 · 00:00 UTC")
+        );
+        assert_eq!(
+            download_date_label("2026-01-05T14:05:09.123Z").as_deref(),
+            Some("Jan 5, 2026 · 14:05 UTC")
+        );
+        assert_eq!(
+            download_date_label("2026-12-21").as_deref(),
+            Some("Dec 21, 2026")
+        );
+        assert_eq!(
+            download_date_label("2026-12-21T14:05:09+00:00").as_deref(),
+            Some("Dec 21, 2026 · 14:05 UTC")
+        );
+        // Invalid time falls back to date only.
+        assert_eq!(
+            download_date_label("2026-12-21T25:99:00Z").as_deref(),
+            Some("Dec 21, 2026")
+        );
+        for invalid in [
+            "",
+            "   ",
+            "not-a-date",
+            "2026-13-40T00:00:00Z",
+            "2026-12-21T",
+            "21-12-2026",
+        ] {
+            assert_eq!(download_date_label(invalid), None, "input: {invalid:?}");
+        }
+        assert_eq!(download_date_label("\u{0}\u{1}"), None);
+    }
+
+    #[test]
+    fn delete_dialog_copy_distinguishes_available_and_missing_items() {
+        let available = item("1", "  Example video  ", Some("Channel"));
+        let copy = delete_dialog_copy(&available);
+        assert_eq!(copy.item_title, "Example video");
+        assert!(!copy.is_missing);
+        assert_eq!(copy.confirm_label, "Delete permanently");
+        assert_eq!(copy.cancel_label, "Cancel");
+        assert!(copy.delete_file);
+        assert!(copy.description.contains("permanently deletes"));
+        assert!(copy.description.contains("can't be undone"));
+        assert!(copy.description.contains("removes it from your library"));
+        assert!(!copy.description.contains("/secret"));
+        assert!(!copy.title.contains("/secret"));
+
+        let mut missing = available.clone();
+        missing.status = LibraryItemStatus::Missing;
+        let copy = delete_dialog_copy(&missing);
+        assert!(copy.is_missing);
+        assert_eq!(copy.confirm_label, "Remove record");
+        assert!(copy.delete_file);
+        assert!(copy.description.contains("already missing"));
+        assert!(copy.description.contains("only removes the library record"));
+        assert!(!copy.description.contains("permanently deletes"));
+
+        let mut untitled = available;
+        untitled.title = String::new();
+        untitled.video_id = String::new();
+        assert_eq!(delete_dialog_copy(&untitled).item_title, "Untitled video");
+    }
+
+    #[test]
+    fn pending_actions_track_reveal_and_delete_per_item() {
+        let mut pending = PendingActions::new();
+        assert!(!pending.has_any());
+        assert!(!pending.begin_reveal(""));
+        assert!(!pending.begin_delete(""));
+
+        assert!(pending.begin_reveal("a"));
+        assert!(pending.is_reveal_pending("a"));
+        assert!(pending.is_any_pending("a"));
+        assert!(pending.has_any());
+        assert!(!pending.begin_reveal("a"), "duplicate reveal rejected");
+        assert!(
+            !pending.begin_delete("a"),
+            "delete blocked while reveal pending"
+        );
+        assert!(!pending.is_any_pending("b"));
+        assert!(pending.begin_delete("b"));
+        assert!(pending.is_delete_pending("b"));
+        assert!(pending.finish_reveal("a"));
+        assert!(!pending.finish_reveal("a"));
+        assert!(!pending.is_any_pending("a"));
+        assert!(pending.finish_delete("b"));
+        assert!(!pending.has_any());
+        assert!(!pending.finish_delete("b"));
+    }
+
+    #[test]
+    fn refresh_state_coalesces_completion_reloads_and_ignores_stale_responses() {
+        let mut state = RefreshState::new();
+        assert!(!state.is_in_flight());
+        assert_eq!(state.finish(0), RefreshFinish::Stale);
+
+        let first = state.start();
+        assert!(state.is_current(first));
+        assert_eq!(state.finish(first + 99), RefreshFinish::Stale);
+        assert!(state.is_current(first));
+
+        // Completion events during an in-flight fetch coalesce into one reload.
+        assert_eq!(state.request_completion_reload(), RefreshStart::Coalesced);
+        assert_eq!(state.request_completion_reload(), RefreshStart::Coalesced);
+        assert_eq!(
+            state.finish(first),
+            RefreshFinish::AppliedAndReload(first + 1)
+        );
+        assert!(state.is_current(first + 1));
+        assert!(!state.is_current(first));
+        assert_eq!(state.finish(first), RefreshFinish::Stale);
+        // No repeated follow-up reload after the queued one ran.
+        assert_eq!(state.finish(first + 1), RefreshFinish::Applied);
+        assert!(!state.is_in_flight());
+
+        // Idle completion event starts a fresh generation directly.
+        assert_eq!(
+            state.request_completion_reload(),
+            RefreshStart::Started(first + 2)
+        );
+        assert!(state.is_current(first + 2));
+
+        // A manual start supersedes the in-flight request and clears queued
+        // reloads because the new fetch already observes current data.
+        assert_eq!(state.request_completion_reload(), RefreshStart::Coalesced);
+        let manual = state.start();
+        assert_eq!(manual, first + 3);
+        assert!(!state.is_current(first + 2));
+        assert_eq!(state.finish(first + 2), RefreshFinish::Stale);
+        assert_eq!(state.finish(manual), RefreshFinish::Applied);
+        assert!(!state.is_in_flight());
+    }
+
+    #[test]
+    fn display_helpers_never_expose_file_paths() {
+        let mut value = item("1", "Safe title", Some("Safe channel"));
+        value.file_path = "/secret/downloads/Private [dQw4w9WgXcQ].mp4".into();
+        value.playlist_id = Some("PLfetchlyTestSmall01".into());
+        value.playlist_index = Some(1);
+
+        let outputs = vec![
+            display_title(&value).to_owned(),
+            display_channel(&value).unwrap().to_owned(),
+            display_file_size(&value).unwrap(),
+            format_video_duration(value.duration_seconds).unwrap(),
+            quality_label(value.quality.as_deref()).unwrap(),
+            format_label(value.format.as_deref()).unwrap(),
+            playlist_badge_label(&value).unwrap(),
+            playlist_index_label(value.playlist_index).unwrap(),
+            download_date_label(&value.downloaded_at).unwrap(),
+            delete_dialog_copy(&value).description.to_owned(),
+            delete_dialog_copy(&value).item_title,
+        ];
+        for output in outputs {
+            assert!(!output.contains("/secret"), "leaked path in {output:?}");
+            assert!(
+                !output.contains("Private ["),
+                "leaked file path in {output:?}"
+            );
+        }
+        let filtered = filter_items(&[value], "title", None);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].id, "1");
+    }
+}
