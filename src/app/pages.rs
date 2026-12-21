@@ -1,5 +1,6 @@
-//! Route outlet: the functional Home (T-208), Watch (T-206), and Playlist
-//! (T-207) pages plus placeholders for the remaining shell routes (T-106).
+//! Route outlet: the functional Home (T-208), Watch (T-206), Playlist
+//! (T-207), and Downloads (T-306) pages plus placeholders for the remaining
+//! shell routes (T-106).
 //!
 //! Functional page content for the other routes is delivered in Phases 2–6;
 //! each placeholder route renders a descriptive placeholder so navigation,
@@ -9,12 +10,13 @@ use leptos::prelude::*;
 
 use crate::app::router::Route;
 use crate::components::{EmptyState, IconName, Skeleton, SkeletonVariant};
+use crate::features::downloads::DownloadsPage;
 use crate::features::home::HomePage;
 use crate::features::playlist::PlaylistPage;
 use crate::features::watch::WatchPage;
 
-/// Renders the active route: Home, Watch, and Playlist are functional, the
-/// rest are placeholders.
+/// Renders the active route: Home, Watch, Playlist, and Downloads are
+/// functional, the rest are placeholders.
 #[component]
 pub fn RoutePages(#[prop(into)] route: Signal<Route>) -> impl IntoView {
     view! {
@@ -26,6 +28,8 @@ pub fn RoutePages(#[prop(into)] route: Signal<Route>) -> impl IntoView {
                 view! { <WatchPage/> }.into_any()
             } else if current == Route::Playlist {
                 view! { <PlaylistPage/> }.into_any()
+            } else if current == Route::Downloads {
+                view! { <DownloadsPage/> }.into_any()
             } else {
                 view! {
                     <div class="page">

@@ -1,0 +1,868 @@
+//! Downloads page: initial snapshot load, live event updates, filter tabs,
+//! job cards, progress/speed/ETA, and status-dependent job actions (T-306).
+//!
+//! - On mount the page subscribes to `download://progress` / `download://state`
+//!   (`subscribe_download_events`) and loads the initial snapshot once through
+//!   `downloads_list`. Events arriving during the snapshot request are
+//!   buffered by the store and replayed; later updates are incremental by
+//!   `jobId` and never refetch the list.
+//! - Filter tabs (All / Active / Completed / Failed) expose counts and full
+//!   keyboard/ARIA tab semantics. Job cards render title/preset/status,
+//!   determinate or indeterminate progress, stage badges (`Muxing` /
+//!   `Processing`), speed, ETA, transferred bytes, safe error copy, retry
+//!   count, and only the actions valid for the job's state.
+//! - Actions call the T-305 IPC wrappers with only the job ID. Cancel opens an
+//!   explicit confirmation dialog built on the shared `Modal` (focus trap,
+//!   Escape, focus restoration). Command errors appear in a dismissible safe
+//!   `ErrorBanner`.
+//! - The subscription is explicitly unsubscribed on unmount; stale async
+//!   completions are ignored through generation IDs and a mount flag.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use fetchly_shared::{ApiError, DownloadStatus, FormatPreset};
+use leptos::prelude::*;
+use leptos::reactive::owner::LocalStorage;
+use leptos::task::spawn_local;
+use wasm_bindgen::JsCast;
+
+use crate::components::{
+    Button, ButtonSize, ButtonVariant, EmptyState, ErrorBanner, Icon, IconName, Modal, ProgressBar,
+    Skeleton, SkeletonVariant,
+};
+use crate::ipc::{self, DownloadEvent, DownloadEventSubscription};
+
+use super::format::{
+    active_stage_label, display_job_channel, display_job_title, download_error_guidance,
+    download_error_title, format_eta, format_speed, format_transferred, format_video_duration,
+    job_error_key, job_error_message, preset_label, retry_count_label, status_css_class,
+    status_label, status_wire,
+};
+use super::store::{
+    DownloadFilter, DownloadsStore, EventSubscriptionSlot, JobAction, LoadState, actions_for_job,
+    retry_available,
+};
+
+/// Title of the cancel confirmation dialog.
+pub const CANCEL_CONFIRM_TITLE: &str = "Cancel download?";
+/// Description of what canceling does.
+pub const CANCEL_CONFIRM_DESCRIPTION: &str =
+    "This stops the download and removes its partial files. Completed files aren't affected.";
+/// Label of the dialog button that keeps the download running.
+pub const CANCEL_KEEP_LABEL: &str = "Keep downloading";
+/// Label of the dialog button that confirms cancellation.
+pub const CANCEL_CONFIRM_LABEL: &str = "Cancel download";
+
+type SubscriptionSlot = StoredValue<EventSubscriptionSlot<DownloadEventSubscription>, LocalStorage>;
+
+/// Request sent from a job card to the page action handler.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct JobActionRequest {
+    job_id: String,
+    action: JobAction,
+    title: String,
+}
+
+/// The job targeted by the cancel confirmation dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CancelTarget {
+    job_id: String,
+    title: String,
+}
+
+/// High-level visual state of the page, memoized so progress events never
+/// rebuild the tabs/list shell.
+#[derive(Debug, Clone, PartialEq)]
+enum DownloadsViewState {
+    Loading,
+    Error(ApiError),
+    Empty,
+    List,
+}
+
+fn tab_dom_id(filter: DownloadFilter) -> &'static str {
+    match filter {
+        DownloadFilter::All => "downloads-tab-all",
+        DownloadFilter::Active => "downloads-tab-active",
+        DownloadFilter::Completed => "downloads-tab-completed",
+        DownloadFilter::Failed => "downloads-tab-failed",
+    }
+}
+
+fn focus_tab(filter: DownloadFilter) {
+    if let Some(window) = web_sys::window()
+        && let Some(document) = window.document()
+        && let Some(element) = document.get_element_by_id(tab_dom_id(filter))
+        && let Ok(element) = element.dyn_into::<web_sys::HtmlElement>()
+    {
+        let _ = element.focus();
+    }
+}
+
+fn handle_tabs_keydown(event: web_sys::KeyboardEvent, store: DownloadsStore) {
+    let current = store.state().with(|state| state.filter());
+    let next = match event.key().as_str() {
+        "ArrowRight" | "ArrowDown" => Some(current.next()),
+        "ArrowLeft" | "ArrowUp" => Some(current.previous()),
+        "Home" => Some(DownloadFilter::ALL[0]),
+        "End" => Some(DownloadFilter::ALL[DownloadFilter::ALL.len() - 1]),
+        _ => None,
+    };
+    let Some(next) = next else {
+        return;
+    };
+    event.prevent_default();
+    store.set_filter(next);
+    focus_tab(next);
+}
+
+/// Subscribes to download events (once per mounted page, or again after a
+/// failed attempt) and then loads the initial snapshot through
+/// `downloads_list`. Retries use a new generation so stale completions are
+/// ignored, and the mounted flag prevents updates after unmount.
+fn start_initial_load(store: DownloadsStore, slot: SubscriptionSlot, mounted: Arc<AtomicBool>) {
+    let generation = store.begin_load();
+    spawn_local(async move {
+        let has_subscription = slot.with_value(|slot| slot.is_active());
+        if !has_subscription {
+            let handler_store = store;
+            let handler_mounted = Arc::clone(&mounted);
+            let handler = move |event: DownloadEvent| {
+                if handler_mounted.load(Ordering::Relaxed) {
+                    handler_store.apply_event(event);
+                }
+            };
+            match ipc::subscribe_download_events(handler).await {
+                Ok(subscription) => {
+                    if !mounted.load(Ordering::Relaxed) {
+                        drop(subscription);
+                        return;
+                    }
+                    slot.update_value(|current| {
+                        let _ = current.install(subscription);
+                    });
+                }
+                Err(error) => {
+                    if mounted.load(Ordering::Relaxed) {
+                        store.complete_load(generation, Err(error));
+                    }
+                    return;
+                }
+            }
+        }
+        if !mounted.load(Ordering::Relaxed) {
+            return;
+        }
+        let result = ipc::downloads_list().await;
+        if mounted.load(Ordering::Relaxed) {
+            store.complete_load(generation, result);
+        }
+    });
+}
+
+/// Starts a valid job action, invokes the matching T-305 command with only the
+/// job ID, and applies the returned snapshot (or safe error) when mounted.
+fn run_job_action(
+    store: DownloadsStore,
+    job_id: String,
+    action: JobAction,
+    mounted: Arc<AtomicBool>,
+) {
+    if store.begin_action(&job_id, action).is_none() {
+        return;
+    }
+    spawn_local(async move {
+        let result = match action {
+            JobAction::Pause => ipc::download_pause(&job_id).await,
+            JobAction::Resume => ipc::download_resume(&job_id).await,
+            JobAction::Cancel => ipc::download_cancel(&job_id).await,
+            JobAction::Retry => ipc::download_retry(&job_id).await,
+        };
+        if mounted.load(Ordering::Relaxed) {
+            store.complete_action(&job_id, action, result);
+        }
+    });
+}
+
+/// One job card with fine-grained reactive bindings so progress events update
+/// only text/progress nodes and never rebuild action buttons or lose focus.
+#[component]
+fn JobCard(
+    store: DownloadsStore,
+    job_id: String,
+    on_action: UnsyncCallback<JobActionRequest>,
+) -> impl IntoView {
+    let entry_job_id = job_id.clone();
+    let entry = Signal::derive(move || {
+        store
+            .state()
+            .with(|state| state.jobs().get(&entry_job_id).cloned())
+    });
+
+    let title = Memo::new(move |_| {
+        entry
+            .get()
+            .map(|entry| display_job_title(&entry.job).to_string())
+            .unwrap_or_default()
+    });
+    let channel = Memo::new(move |_| {
+        entry
+            .get()
+            .and_then(|entry| display_job_channel(&entry.job).map(str::to_string))
+    });
+    let duration = Memo::new(move |_| {
+        entry
+            .get()
+            .and_then(|entry| format_video_duration(entry.job.duration_seconds))
+    });
+    let retry_count = Memo::new(move |_| {
+        entry
+            .get()
+            .and_then(|entry| retry_count_label(entry.job.retry_count))
+    });
+    let preset = Memo::new(move |_| {
+        entry
+            .get()
+            .map(|entry| entry.job.preset)
+            .unwrap_or(FormatPreset::Best)
+    });
+    let status = Memo::new(move |_| {
+        entry
+            .get()
+            .map(|entry| entry.job.status)
+            .unwrap_or(DownloadStatus::Queued)
+    });
+    let progress = Signal::derive(move || entry.get().and_then(|entry| entry.job.progress));
+    let stage = Memo::new(move |_| {
+        entry
+            .get()
+            .and_then(|entry| active_stage_label(entry.stage))
+    });
+    let show_progress = Memo::new(move |_| match entry.get() {
+        Some(entry) => match entry.job.status {
+            DownloadStatus::Running => true,
+            DownloadStatus::Paused => {
+                entry.job.progress.is_some() || entry.job.downloaded_bytes.is_some()
+            }
+            _ => false,
+        },
+        None => false,
+    });
+    let transferred = Memo::new(move |_| {
+        let entry = entry.get()?;
+        if matches!(
+            entry.job.status,
+            DownloadStatus::Running | DownloadStatus::Paused
+        ) {
+            format_transferred(entry.job.downloaded_bytes, entry.job.total_bytes)
+        } else {
+            None
+        }
+    });
+    let speed = Memo::new(move |_| {
+        let entry = entry.get()?;
+        if entry.job.status == DownloadStatus::Running {
+            format_speed(entry.job.speed_bps)
+        } else {
+            None
+        }
+    });
+    let eta = Memo::new(move |_| {
+        let entry = entry.get()?;
+        if entry.job.status == DownloadStatus::Running {
+            format_eta(entry.job.eta_seconds)
+        } else {
+            None
+        }
+    });
+    let status_note = Memo::new(move |_| match status.get() {
+        DownloadStatus::Queued => Some("Waiting in queue."),
+        DownloadStatus::Paused => Some("Paused. Resume to continue."),
+        DownloadStatus::Canceled => Some("Canceled. Partial files were removed."),
+        DownloadStatus::Completed => {
+            Some("Completed and saved to your library. Library browsing arrives in T-503.")
+        }
+        DownloadStatus::Running | DownloadStatus::Failed => None,
+    });
+    let failure_message =
+        Memo::new(move |_| entry.get().and_then(|entry| job_error_message(&entry.job)));
+    let failure_key = Memo::new(move |_| {
+        entry
+            .get()
+            .and_then(|entry| job_error_key(&entry.job).map(str::to_string))
+    });
+    let actions: Memo<&'static [JobAction]> = Memo::new(move |_| {
+        entry
+            .get()
+            .map(|entry| actions_for_job(&entry.job))
+            .unwrap_or(&[])
+    });
+    let retry_limit_reached = Memo::new(move |_| {
+        let Some(entry) = entry.get() else {
+            return false;
+        };
+        matches!(
+            entry.job.status,
+            DownloadStatus::Failed | DownloadStatus::Canceled
+        ) && !retry_available(&entry.job)
+    });
+    let pending_job_id = job_id.clone();
+    let pending = Memo::new(move |_| {
+        store
+            .state()
+            .with(|state| state.pending_action(&pending_job_id))
+    });
+
+    let job_id_for_actions = job_id.clone();
+    let actions_on_action = on_action;
+    let title_for_actions = title;
+
+    view! {
+        <article
+            class="card download-card"
+            data-job-id=job_id.clone()
+            data-status=move || status_wire(status.get())
+        >
+            <div class="download-card-head">
+                <div class="download-card-heading">
+                    <h2 class="download-title">{move || title.get()}</h2>
+                    <div class="download-card-meta">
+                        {move || {
+                            channel
+                                .get()
+                                .map(|channel| {
+                                    view! { <span class="download-channel">{channel}</span> }
+                                })
+                        }}
+                        {move || {
+                            duration
+                                .get()
+                                .map(|duration| {
+                                    view! { <span class="download-duration">{duration}</span> }
+                                })
+                        }}
+                        {move || {
+                            retry_count
+                                .get()
+                                .map(|label| {
+                                    view! { <span class="download-retries">{label}</span> }
+                                })
+                        }}
+                    </div>
+                </div>
+                <div class="download-card-badges">
+                    <span class="download-preset-badge">
+                        {move || preset_label(preset.get())}
+                    </span>
+                    <span class=move || {
+                        format!("download-status-badge {}", status_css_class(status.get()))
+                    }>
+                        {move || status_label(status.get())}
+                    </span>
+                </div>
+            </div>
+
+            {move || {
+                show_progress
+                    .get()
+                    .then(|| {
+                        view! {
+                            <div class="download-progress">
+                                <ProgressBar label="Progress" value=progress show_percent=true/>
+                                <div class="download-stats">
+                                    {move || {
+                                        transferred
+                                            .get()
+                                            .map(|text| {
+                                                view! {
+                                                    <span class="download-stat">
+                                                        "Transferred "
+                                                        <strong class="download-stat-value">
+                                                            {text}
+                                                        </strong>
+                                                    </span>
+                                                }
+                                            })
+                                    }}
+                                    {move || {
+                                        speed
+                                            .get()
+                                            .map(|text| {
+                                                view! {
+                                                    <span class="download-stat">
+                                                        "Speed "
+                                                        <strong class="download-stat-value">
+                                                            {text}
+                                                        </strong>
+                                                    </span>
+                                                }
+                                            })
+                                    }}
+                                    {move || {
+                                        eta
+                                            .get()
+                                            .map(|text| {
+                                                view! {
+                                                    <span class="download-stat">
+                                                        "ETA "
+                                                        <strong class="download-stat-value">
+                                                            {text}
+                                                        </strong>
+                                                    </span>
+                                                }
+                                            })
+                                    }}
+                                    {move || {
+                                        stage
+                                            .get()
+                                            .map(|label| {
+                                                view! {
+                                                    <span class="download-stage-badge">{label}</span>
+                                                }
+                                            })
+                                    }}
+                                </div>
+                            </div>
+                        }
+                    })
+            }}
+
+            {move || {
+                failure_message
+                    .get()
+                    .map(|message| {
+                        let key = failure_key.get().unwrap_or_default();
+                        view! {
+                            <p
+                                class="download-card-note download-card-error"
+                                role="alert"
+                                data-error-code=key
+                            >
+                                {message}
+                            </p>
+                        }
+                    })
+            }}
+
+            {move || {
+                status_note
+                    .get()
+                    .map(|note| view! { <p class="download-card-note">{note}</p> })
+            }}
+
+            {move || {
+                retry_limit_reached
+                    .get()
+                    .then(|| {
+                        view! {
+                            <p class="download-card-note download-card-limit">
+                                "Retry limit reached. Start a new download from the video page."
+                            </p>
+                        }
+                    })
+            }}
+
+            {move || {
+                let action_list = actions.get();
+                if action_list.is_empty() {
+                    return None;
+                }
+                let pending_action = pending.get();
+                let job_id = job_id_for_actions.clone();
+                Some(view! {
+                    <div
+                        class="download-card-actions"
+                        role="group"
+                        aria-label=move || format!("Actions for {}", title_for_actions.get())
+                    >
+                        {action_list
+                            .iter()
+                            .map(|action| {
+                                let action = *action;
+                                let is_pending = pending_action == Some(action);
+                                let disabled = pending_action.is_some();
+                                let job_id = job_id.clone();
+                                let callback = UnsyncCallback::new(move |()| {
+                                    actions_on_action
+                                        .run(JobActionRequest {
+                                            job_id: job_id.clone(),
+                                            action,
+                                            title: title_for_actions.get_untracked(),
+                                        });
+                                });
+                                let variant = match action {
+                                    JobAction::Cancel => ButtonVariant::Danger,
+                                    JobAction::Resume | JobAction::Retry => ButtonVariant::Primary,
+                                    JobAction::Pause => ButtonVariant::Secondary,
+                                };
+                                view! {
+                                    <Button
+                                        variant=variant
+                                        size=ButtonSize::Small
+                                        disabled=disabled
+                                        loading=is_pending
+                                        on_click=callback
+                                    >
+                                        {action.label()}
+                                    </Button>
+                                }
+                            })
+                            .collect_view()}
+                    </div>
+                })
+            }}
+        </article>
+    }
+}
+
+/// Downloads page (`#/downloads`).
+#[component]
+pub fn DownloadsPage() -> impl IntoView {
+    let store = DownloadsStore::new();
+    let subscription_slot: SubscriptionSlot =
+        StoredValue::new_local(EventSubscriptionSlot::<DownloadEventSubscription>::new());
+    let cancel_target = RwSignal::new(Option::<CancelTarget>::None);
+    let mounted = Arc::new(AtomicBool::new(true));
+
+    on_cleanup({
+        let mounted = Arc::clone(&mounted);
+        move || {
+            mounted.store(false, Ordering::Relaxed);
+            subscription_slot.update_value(|slot| {
+                let _ = slot.clear();
+            });
+        }
+    });
+
+    let initial_mounted = Arc::clone(&mounted);
+    start_initial_load(store, subscription_slot, initial_mounted);
+
+    let load_mounted = Arc::clone(&mounted);
+    let retry_load = UnsyncCallback::<()>::new(move |()| {
+        start_initial_load(store, subscription_slot, Arc::clone(&load_mounted));
+    });
+
+    let action_mounted = Arc::clone(&mounted);
+    let request_action = UnsyncCallback::new(move |request: JobActionRequest| {
+        if request.action.requires_confirmation() {
+            cancel_target.set(Some(CancelTarget {
+                job_id: request.job_id,
+                title: request.title,
+            }));
+        } else {
+            run_job_action(
+                store,
+                request.job_id,
+                request.action,
+                Arc::clone(&action_mounted),
+            );
+        }
+    });
+
+    let action_error =
+        Memo::new(move |_| store.state().with(|state| state.action_error().cloned()));
+    let view_state = Memo::new(move |_| {
+        store.state().with(|state| match state.load() {
+            LoadState::Loading => DownloadsViewState::Loading,
+            LoadState::Error(error) => DownloadsViewState::Error(error.clone()),
+            LoadState::Ready => {
+                if state.jobs().is_empty() {
+                    DownloadsViewState::Empty
+                } else {
+                    DownloadsViewState::List
+                }
+            }
+        })
+    });
+    let active_filter = Memo::new(move |_| store.state().with(|state| state.filter()));
+    let counts = Memo::new(move |_| store.state().with(|state| state.counts()));
+    let visible_ids = Memo::new(move |_| {
+        store.state().with(|state| {
+            state
+                .visible_entries()
+                .into_iter()
+                .map(|entry| entry.job.id.clone())
+                .collect::<Vec<_>>()
+        })
+    });
+
+    let modal_open = Signal::derive(move || cancel_target.get().is_some());
+    let close_modal = UnsyncCallback::<()>::new(move |()| cancel_target.set(None));
+    let cancel_action_mounted = Arc::clone(&mounted);
+    let run_cancel_action = UnsyncCallback::<String>::new(move |job_id: String| {
+        run_job_action(
+            store,
+            job_id,
+            JobAction::Cancel,
+            Arc::clone(&cancel_action_mounted),
+        );
+    });
+
+    let action_error_dismiss = UnsyncCallback::new(move |()| store.dismiss_action_error());
+    let action_error_message = move |error: ApiError| {
+        format!(
+            "{} {}",
+            download_error_title(error.code),
+            download_error_guidance(error.code)
+        )
+    };
+
+    view! {
+        <div class="page downloads-page">
+            <header class="page-header">
+                <p class="eyebrow">"Downloads"</p>
+                <h1 class="page-title">"Download queue"</h1>
+                <p class="page-description">
+                    "Follow active downloads, pause or resume jobs, cancel transfers, and retry failures."
+                </p>
+            </header>
+
+            {move || {
+                action_error
+                    .get()
+                    .map(|error| {
+                        let message = action_error_message(error.clone());
+                        view! {
+                            <ErrorBanner
+                                title="Download action failed"
+                                message=message
+                                details=error.message_key
+                                on_dismiss=action_error_dismiss
+                            />
+                        }
+                    })
+            }}
+
+            {move || match view_state.get() {
+                DownloadsViewState::Loading => {
+                    view! {
+                        <section
+                            class="downloads-skeleton"
+                            aria-busy="true"
+                            aria-label="Loading downloads"
+                        >
+                            <p class="sr-only" role="status">"Loading downloads"</p>
+                            {(0..3)
+                                .map(|_| {
+                                    view! {
+                                        <div
+                                            class="card download-card download-skeleton-card"
+                                            aria-hidden="true"
+                                        >
+                                            <Skeleton
+                                                variant=SkeletonVariant::Text
+                                                class="skeleton-line-lg"
+                                            />
+                                            <Skeleton
+                                                variant=SkeletonVariant::Text
+                                                class="skeleton-line-md"
+                                            />
+                                            <Skeleton
+                                                variant=SkeletonVariant::Rect
+                                                class="download-skeleton-bar"
+                                            />
+                                        </div>
+                                    }
+                                })
+                                .collect_view()}
+                        </section>
+                    }
+                        .into_any()
+                }
+                DownloadsViewState::Error(error) => {
+                    let code = error.code;
+                    let message_key = error.message_key.clone();
+                    view! {
+                        <section
+                            class="card downloads-error-card"
+                            role="alert"
+                            data-error-code=message_key.clone()
+                        >
+                            <div class="downloads-error-head">
+                                <Icon name=IconName::Alert/>
+                                <h2 class="downloads-error-title">
+                                    {download_error_title(code)}
+                                </h2>
+                            </div>
+                            <p class="downloads-error-guidance">
+                                {download_error_guidance(code)}
+                            </p>
+                            <p class="downloads-error-key">{message_key.clone()}</p>
+                            <div class="downloads-error-actions">
+                                <Button variant=ButtonVariant::Primary on_click=retry_load>
+                                    "Retry"
+                                </Button>
+                            </div>
+                        </section>
+                    }
+                        .into_any()
+                }
+                DownloadsViewState::Empty => {
+                    view! {
+                        <section class="card downloads-empty-card" aria-label="No downloads">
+                            <EmptyState
+                                icon=IconName::Downloads
+                                title=DownloadFilter::All.empty_title()
+                                description=DownloadFilter::All.empty_description()
+                            />
+                        </section>
+                    }
+                        .into_any()
+                }
+                DownloadsViewState::List => {
+                    view! {
+                        <div class="downloads-toolbar">
+                            <div
+                                class="downloads-tabs"
+                                role="tablist"
+                                aria-label="Download filters"
+                                on:keydown=move |event| handle_tabs_keydown(event, store)
+                            >
+                                {DownloadFilter::ALL
+                                    .into_iter()
+                                    .map(|filter| {
+                                        view! {
+                                            <button
+                                                type="button"
+                                                role="tab"
+                                                id=tab_dom_id(filter)
+                                                class="downloads-tab"
+                                                class:downloads-tab-active=move || {
+                                                    active_filter.get() == filter
+                                                }
+                                                aria-selected=move || {
+                                                    (active_filter.get() == filter).to_string()
+                                                }
+                                                aria-controls="downloads-panel"
+                                                tabindex=move || {
+                                                    if active_filter.get() == filter { "0" } else { "-1" }
+                                                }
+                                                on:click=move |_| store.set_filter(filter)
+                                            >
+                                                <span class="downloads-tab-label">
+                                                    {filter.label()}
+                                                </span>
+                                                <span class="downloads-tab-count">
+                                                    {move || counts.get().for_filter(filter)}
+                                                </span>
+                                            </button>
+                                        }
+                                    })
+                                    .collect_view()}
+                            </div>
+                        </div>
+
+                        <section
+                            class="downloads-panel"
+                            id="downloads-panel"
+                            role="tabpanel"
+                            aria-labelledby=move || tab_dom_id(active_filter.get())
+                        >
+                            <Show
+                                when=move || visible_ids.get().is_empty()
+                                fallback=move || {
+                                    view! {
+                                        <div class="downloads-list">
+                                            <For
+                                                each=move || visible_ids.get()
+                                                key=|job_id| job_id.clone()
+                                                children=move |job_id| {
+                                                    view! {
+                                                        <JobCard
+                                                            store=store
+                                                            job_id=job_id
+                                                            on_action=request_action
+                                                        />
+                                                    }
+                                                }
+                                            />
+                                        </div>
+                                    }
+                                }
+                            >
+                                {move || {
+                                    let filter = active_filter.get();
+                                    let empty_store = store;
+                                    if filter == DownloadFilter::All {
+                                        view! {
+                                            <div class="card downloads-empty-card">
+                                                <EmptyState
+                                                    icon=IconName::Downloads
+                                                    title=filter.empty_title()
+                                                    description=filter.empty_description()
+                                                />
+                                            </div>
+                                        }
+                                            .into_any()
+                                    } else {
+                                        view! {
+                                            <div class="card downloads-empty-card">
+                                                <EmptyState
+                                                    icon=IconName::Downloads
+                                                    title=filter.empty_title()
+                                                    description=filter.empty_description()
+                                                >
+                                                    <Button
+                                                        variant=ButtonVariant::Secondary
+                                                        on_click=move |_| {
+                                                            empty_store
+                                                                .set_filter(DownloadFilter::All)
+                                                        }
+                                                    >
+                                                        "Show all downloads"
+                                                    </Button>
+                                                </EmptyState>
+                                            </div>
+                                        }
+                                            .into_any()
+                                    }
+                                }}
+                            </Show>
+                        </section>
+                    }
+                        .into_any()
+                }
+            }}
+
+            <Modal
+                open=modal_open
+                title=CANCEL_CONFIRM_TITLE.to_string()
+                description=CANCEL_CONFIRM_DESCRIPTION.to_string()
+                on_close=close_modal
+            >
+                {move || {
+                    cancel_target
+                        .get()
+                        .map(|target| {
+                            let title = target.title.clone();
+                            view! {
+                                <div class="download-cancel-dialog">
+                                    <p class="download-cancel-target">
+                                        {format!("Cancel \"{title}\"?")}
+                                    </p>
+                                    <div class="download-cancel-actions">
+                                        <Button
+                                            variant=ButtonVariant::Secondary
+                                            on_click=close_modal
+                                        >
+                                            {CANCEL_KEEP_LABEL}
+                                        </Button>
+                                        <Button
+                                            variant=ButtonVariant::Danger
+                                            on_click=move || {
+                                                cancel_target.set(None);
+                                                run_cancel_action.run(target.job_id.clone());
+                                            }
+                                        >
+                                            {CANCEL_CONFIRM_LABEL}
+                                        </Button>
+                                    </div>
+                                </div>
+                            }
+                        })
+                }}
+            </Modal>
+        </div>
+    }
+}

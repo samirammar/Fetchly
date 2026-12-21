@@ -118,7 +118,7 @@ impl Route {
                 "Playlist inspection, entry selection, and download planning arrive in T-207 and T-403."
             }
             Self::Downloads => {
-                "Queue, progress, and job actions (pause, resume, cancel, retry) arrive in T-306."
+                "Follow active downloads, pause or resume jobs, cancel transfers, and retry failures."
             }
             Self::Library => {
                 "Indexed downloads, local playback, and safe file actions arrive in T-503 and T-504."
