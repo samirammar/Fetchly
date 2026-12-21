@@ -17,12 +17,15 @@ copyrighted media, live stream URLs, signatures, cookies, or personal data.
 | `sample.mp4` | 52,696 B | Synthetic 2.0 s, 320×180 @ 25 fps H.264 + mono AAC clip (generated with FFmpeg `testsrc` + `sine` in T-004). Verified with `ffprobe`; starts with an `ftyp` box. |
 | `fixtures/video-info.json` | 5,744 B | Sanitized `yt-dlp --dump-single-json` output for `jNQXAC9IVRw` (24 formats, thumbnail sanitized to `https://i.ytimg.com/vi/<id>/hqdefault.jpg`). |
 | `fixtures/video-info-alt.json` | 3,626 B | Second sanitized video sample (`_OBlgSz8sSM`, 16 formats) for parser tolerance tests. |
+| `fixtures/video-info-live.json` | 330 B | Sanitized live broadcast metadata (`live_status: is_live`, `is_live: true`, no duration). |
+| `fixtures/video-info-scheduled.json` | 342 B | Sanitized upcoming/scheduled premiere metadata (`live_status: is_upcoming`, `is_upcoming: true`). |
+| `fixtures/video-info-unavailable.json` | 256 B | Sanitized unavailable/private metadata (`availability: private`). |
 | `fixtures/playlist.json` | 100,579 B | Full sanitized flat playlist snapshot (367 entries, no URLs/thumbnails/forwarded-IP fields). |
 | `fixtures/playlist-small.json` | 1,419 B | Small 4-entry sanitized playlist (`PLfetchlyTestSmall01`) used by fake-engine playlist downloads and focused tests. |
 | `fixtures/search-results.json` | 1,507 B | Sanitized `ytsearch` flat-playlist JSON with 5 entries; mixes complete entries with one missing `duration` and one missing channel fields. |
 | `fixtures/progress-lines.txt` | 3,277 B | 42 real numeric progress lines from T-004 (two download phases, `NA` handling, final `filepath=` line). |
 | `fixtures/progress-lines-edge-cases.txt` | 378 B | 6 numeric progress lines covering `downloaded=0`, `total=NA`, `total_est=NA`, `speed=NA`, `eta=NA`, and completion. |
-| `fixtures/errors/*.stderr.txt` | 48–131 B each | 8 single-line sanitized `yt-dlp` stderr samples (see below). |
+| `fixtures/errors/*.stderr.txt` | 48–131 B each | 10 single-line sanitized `yt-dlp` stderr samples (see below). |
 
 Total `test-assets/` size: ~166 KiB (well under the 2 MB budget; enforced by
 `test-support/fake-engine/tests/fixtures.rs`).
@@ -39,10 +42,15 @@ Total `test-assets/` size: ~166 KiB (well under the 2 MB budget; enforced by
 | `invalid-url.stderr.txt` | `invalid-url` | `InvalidUrl` |
 | `format-unavailable.stderr.txt` | `format-unavailable` | `ProcessFailed { exit_code: Some(1) }` |
 | `generic-failure.stderr.txt` | `generic` | `ProcessFailed { exit_code: Some(1) }` |
+| `geo-blocked.stderr.txt` | — (T-202 fixture) | T-202 adapter: `ErrorCode::GeoBlocked` |
+| `live-event.stderr.txt` | — (T-202 fixture) | T-202 adapter: `ErrorCode::LiveUnsupported` |
 
 All samples are one line, end with `\n`, and contain no URLs, filesystem paths, cookies,
 tokens, or signatures. `src-tauri/tests/offline_fixtures.rs` verifies that
-`classify_stderr` maps each sample to the expected category.
+`classify_stderr` maps the original eight samples to the expected T-002 category;
+`src-tauri/tests/youtube_metadata.rs` verifies that `classify_metadata_stderr`
+maps all ten samples (including the T-202 geo-blocked and live-event samples) to
+the expected shared `ErrorCode`.
 
 ### Fixture sanitization rules
 
@@ -192,6 +200,12 @@ FETCHLY_FAKE_ENGINE_SCENARIO=failure \
 
 - Point the engine binary path at `env!("CARGO_BIN_EXE_fetchly-fake-engine")` from a test in
   the workspace, or at `target/debug/fetchly-fake-engine(.exe)` for manual runs.
+- Tests in the `fetchly` package (`src-tauri/tests/youtube_metadata.rs`) cannot use
+  `CARGO_BIN_EXE_fetchly-fake-engine`; they locate the binary next to the test executable
+  (`<target>/<profile>/fetchly-fake-engine(.exe)`) and, when `cargo test -p fetchly` is run
+  without building the fake engine, run `cargo build --offline -p fetchly-fake-engine` once
+  into the same target directory. `cargo test --workspace` already builds the binary, so no
+  nested build runs.
 - Choose the scenario with `--scenario` or by setting `FETCHLY_FAKE_ENGINE_SCENARIO` via
   `Command::env` / `tokio::process::Command::env`. Remember `Command` inherits the parent
   environment by default; clear the variable when a test must not see an ambient value.

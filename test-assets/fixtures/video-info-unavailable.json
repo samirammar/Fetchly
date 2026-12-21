@@ -1,0 +1,10 @@
+{
+  "id": "unavailTest",
+  "title": "[Private video]",
+  "channel": "Example channel",
+  "availability": "private",
+  "live_status": "not_live",
+  "thumbnail": "https://i.ytimg.com/vi/unavailTest/hqdefault.jpg",
+  "extractor": "youtube",
+  "formats": []
+}

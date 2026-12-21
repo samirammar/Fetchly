@@ -1,7 +1,9 @@
 //! External engine adapters (`yt-dlp`, FFmpeg). Engine-specific output and
 //! error types stay inside this module and never leak into shared DTOs.
 //!
-//! The production adapters are introduced in later tasks; this module
-//! currently contains the T-002 proof of concept.
+//! The T-002 proof of concept remains until T-301 replaces it; production
+//! adapters use the reusable shell-free process runner introduced in T-202.
 
+pub mod process_runner;
+pub mod youtube_metadata;
 pub mod yt_dlp;

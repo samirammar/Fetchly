@@ -17,7 +17,7 @@ This is the standard entry point for any AI coding agent working in this reposit
 
 **Target platforms for v1.0 (D-010):** Windows 10/11 and Linux (Ubuntu 22.04+). macOS and auto-update are Backlog.
 
-Current project status: Phase 0 PoC is complete (T-001..T-004) and Gate G0 is open with a **Go** decision (D-013, 2026-12-21). Phase 1 foundation is complete (T-101 workspace, T-102 shared DTOs, T-103 SQLite layer/repositories, T-104 settings service/paths, T-105 IPC bridge/errors/events, T-106 UI shell/routing/theme/RTL, T-107 local test fixtures & fake engine), and Gate G1 closed on 2026-12-21. Offline test infrastructure lives in `test-assets/` and `test-support/` (`fetchly-fake-engine`, `test-support/README.md`). Phase 2 has started: T-201 (YouTube URL Parser & Normalizer, D-021) is complete; Gate G2 remains open and T-202 is next.
+Current project status: Phase 0 PoC is complete (T-001..T-004) and Gate G0 is open with a **Go** decision (D-013, 2026-12-21). Phase 1 foundation is complete (T-101 workspace, T-102 shared DTOs, T-103 SQLite layer/repositories, T-104 settings service/paths, T-105 IPC bridge/errors/events, T-106 UI shell/routing/theme/RTL, T-107 local test fixtures & fake engine), and Gate G1 closed on 2026-12-21. Offline test infrastructure lives in `test-assets/` and `test-support/` (`fetchly-fake-engine`, `test-support/README.md`). Phase 2 has started: T-201 (YouTube URL Parser & Normalizer, D-021) and T-202 (Video Metadata Adapter via yt-dlp, D-022) are complete; Gate G2 remains open and T-203 is next.
 
 ## 2. Documentation Map & Reading Order
 
@@ -34,8 +34,8 @@ All documentation and code are written in **English**. The application UI is bil
 ## 3. Current State & Next Task
 
 - **Phase:** 2 — YouTube Data & Playback
-- **Completed in Phase 2:** T-201 — YouTube URL Parser & Normalizer (`src-tauri/src/domain/youtube_url.rs`, shared `ParsedYouTubeUrl`/`YouTubeUrlKind`, thin `parse_youtube_url` command; D-021)
-- **Next task:** `docs/tasks/phase-2-youtube-playback/T-202-video-metadata-adapter.md` (Video Metadata Adapter via yt-dlp)
+- **Completed in Phase 2:** T-201 — YouTube URL Parser & Normalizer (`src-tauri/src/domain/youtube_url.rs`, shared `ParsedYouTubeUrl`/`YouTubeUrlKind`, thin `parse_youtube_url` command; D-021); T-202 — Video Metadata Adapter via yt-dlp (reusable `adapters::process_runner`, `adapters::youtube_metadata`, shared `VideoInfo`, thin `youtube_video_info` command; D-022)
+- **Next task:** `docs/tasks/phase-2-youtube-playback/T-203-playlist-metadata-adapter.md` (Playlist Metadata Adapter)
 - **Gate G0:** ✅ Open — **Go** decision recorded 2026-12-21 (D-013) after T-001..T-004 completion and `docs/poc_report.md`; Phase 1 (T-101..T-107) is complete and Gate G1 closed 2026-12-21 (database/IPC/shell/offline fixtures & fake engine working). G0 follow-ups (production player origin error 153, Windows WebView2/playback verification, yt-dlp JS runtime warning, output codec preference, Windows Job Object cancellation) remain tracked in `docs/poc_report.md` §4 and `docs/PROGRESS.md` Open Decisions #6–#8.
 - **Backlog (Phase 8):** postponed; start only after T-706 and an explicit product decision.
 

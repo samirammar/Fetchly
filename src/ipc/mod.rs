@@ -17,6 +17,7 @@ use serde::de::DeserializeOwned;
 
 use fetchly_shared::{
     ApiError, AppInfo, AppSettings, EngineStatus, ErrorCode, ParsedYouTubeUrl, SettingsPatch,
+    VideoInfo,
 };
 
 /// Tauri command name for `app_info`.
@@ -29,6 +30,8 @@ pub const COMMAND_SETTINGS_UPDATE: &str = "settings_update";
 pub const COMMAND_ENGINE_STATUS: &str = "engine_status";
 /// Tauri command name for `parse_youtube_url`.
 pub const COMMAND_PARSE_YOUTUBE_URL: &str = "parse_youtube_url";
+/// Tauri command name for `youtube_video_info`.
+pub const COMMAND_YOUTUBE_VIDEO_INFO: &str = "youtube_video_info";
 
 /// Builds the argument object for `settings_update`.
 pub fn settings_update_args(patch: &SettingsPatch) -> serde_json::Value {
@@ -37,6 +40,11 @@ pub fn settings_update_args(patch: &SettingsPatch) -> serde_json::Value {
 
 /// Builds the argument object for `parse_youtube_url`.
 pub fn parse_youtube_url_args(url: &str) -> serde_json::Value {
+    serde_json::json!({ "url": url })
+}
+
+/// Builds the argument object for `youtube_video_info`.
+pub fn youtube_video_info_args(url: &str) -> serde_json::Value {
     serde_json::json!({ "url": url })
 }
 
@@ -156,6 +164,15 @@ pub async fn parse_youtube_url(url: &str) -> Result<ParsedYouTubeUrl, ApiError> 
     invoke_json(COMMAND_PARSE_YOUTUBE_URL, Some(parse_youtube_url_args(url))).await
 }
 
+/// Invokes `youtube_video_info` to fetch normalized video metadata.
+pub async fn youtube_video_info(url: &str) -> Result<VideoInfo, ApiError> {
+    invoke_json(
+        COMMAND_YOUTUBE_VIDEO_INFO,
+        Some(youtube_video_info_args(url)),
+    )
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use fetchly_shared::{EVENT_DOWNLOAD_PROGRESS, Theme};
@@ -169,6 +186,7 @@ mod tests {
         assert_eq!(COMMAND_SETTINGS_UPDATE, "settings_update");
         assert_eq!(COMMAND_ENGINE_STATUS, "engine_status");
         assert_eq!(COMMAND_PARSE_YOUTUBE_URL, "parse_youtube_url");
+        assert_eq!(COMMAND_YOUTUBE_VIDEO_INFO, "youtube_video_info");
         assert_eq!(EVENT_DOWNLOAD_PROGRESS, "download://progress");
     }
 
@@ -177,6 +195,14 @@ mod tests {
         assert_eq!(
             parse_youtube_url_args("https://youtu.be/dQw4w9WgXcQ"),
             serde_json::json!({ "url": "https://youtu.be/dQw4w9WgXcQ" })
+        );
+    }
+
+    #[test]
+    fn youtube_video_info_args_send_the_url_field() {
+        assert_eq!(
+            youtube_video_info_args("https://www.youtube.com/watch?v=jNQXAC9IVRw"),
+            serde_json::json!({ "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw" })
         );
     }
 
@@ -225,6 +251,31 @@ mod tests {
         );
         assert_eq!(decoded.code, ErrorCode::DatabaseError);
         assert_eq!(decoded.details, None);
+    }
+
+    #[test]
+    fn decode_error_json_handles_video_metadata_error_codes() {
+        let decoded = decode_error_json(
+            r#"{"code":"videoPrivate","messageKey":"tampered","suggestedActionKey":"x"}"#,
+        );
+        assert_eq!(decoded.code, ErrorCode::VideoPrivate);
+        assert_eq!(decoded.message_key, "video_private");
+        assert_eq!(decoded.suggested_action_key, "action_try_another_video");
+        assert_eq!(decoded.details, None);
+
+        for (wire, expected) in [
+            ("geoBlocked", ErrorCode::GeoBlocked),
+            ("liveUnsupported", ErrorCode::LiveUnsupported),
+            ("engineTimeout", ErrorCode::EngineTimeout),
+            ("engineNotInstalled", ErrorCode::EngineNotInstalled),
+            ("youtubeSignInRequired", ErrorCode::YoutubeSignInRequired),
+        ] {
+            let decoded = decode_error_json(&format!(
+                r#"{{"code":"{wire}","messageKey":"x","suggestedActionKey":"y"}}"#
+            ));
+            assert_eq!(decoded.code, expected);
+            assert_eq!(decoded.details, None);
+        }
     }
 
     #[test]

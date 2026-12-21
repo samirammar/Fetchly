@@ -8,12 +8,84 @@
 
 use fetchly_shared::{ApiError, ErrorCode};
 
+use crate::adapters::process_runner::ProcessError;
+use crate::adapters::youtube_metadata::VideoMetadataError;
 use crate::app::events::EventError;
 use crate::app::paths::PathError;
 use crate::app::state::AppInitError;
 use crate::database::DatabaseError;
 use crate::domain::youtube_url::YouTubeUrlError;
 use crate::services::SettingsError;
+
+impl From<VideoMetadataError> for ApiError {
+    fn from(error: VideoMetadataError) -> Self {
+        match error {
+            VideoMetadataError::InvalidUrl(url_error) => url_error.into(),
+            VideoMetadataError::NotAVideo => {
+                tracing::warn!(reason = "not_a_video", "YouTube video metadata rejected");
+                ApiError::new(ErrorCode::InvalidUrl)
+                    .with_details("url: URL does not reference a video")
+            }
+            VideoMetadataError::Process(process_error) => process_error.into(),
+            VideoMetadataError::EngineFailed { code, exit_code } => {
+                tracing::warn!(
+                    message_key = code.message_key(),
+                    exit_code = ?exit_code,
+                    "video metadata engine reported an error"
+                );
+                ApiError::new(code)
+            }
+            VideoMetadataError::Parse => {
+                tracing::warn!(
+                    reason = "parse",
+                    "video metadata output could not be parsed"
+                );
+                ApiError::new(ErrorCode::EngineParseError)
+            }
+            VideoMetadataError::VideoIdMismatch => {
+                tracing::warn!(
+                    reason = "video_id_mismatch",
+                    "video metadata described a different video"
+                );
+                ApiError::new(ErrorCode::EngineParseError)
+            }
+        }
+    }
+}
+
+impl From<ProcessError> for ApiError {
+    fn from(error: ProcessError) -> Self {
+        match error {
+            ProcessError::NotInstalled => {
+                tracing::warn!(reason = "not_installed", "external engine was not found");
+                ApiError::new(ErrorCode::EngineNotInstalled)
+            }
+            ProcessError::NotExecutable => {
+                tracing::warn!(
+                    reason = "not_executable",
+                    "external engine is not executable"
+                );
+                ApiError::new(ErrorCode::EngineNotExecutable)
+            }
+            ProcessError::Timeout => {
+                tracing::warn!(reason = "timeout", "external engine timed out");
+                ApiError::new(ErrorCode::EngineTimeout)
+            }
+            ProcessError::Canceled => {
+                tracing::info!(reason = "canceled", "external engine operation canceled");
+                ApiError::new(ErrorCode::Canceled)
+            }
+            ProcessError::OutputLimitExceeded { stream } => {
+                tracing::warn!(stream = ?stream, "external engine output exceeded limit");
+                ApiError::new(ErrorCode::EngineParseError)
+            }
+            ProcessError::Io { stage } => {
+                tracing::warn!(stage, "external engine process I/O failed");
+                ApiError::new(ErrorCode::EngineIoError)
+            }
+        }
+    }
+}
 
 impl From<YouTubeUrlError> for ApiError {
     fn from(error: YouTubeUrlError) -> Self {
@@ -228,5 +300,82 @@ mod tests {
                 "url: YouTube playlist ID must be 10 to 64 characters using A-Z, a-z, 0-9, _ or -"
             )
         );
+    }
+
+    #[test]
+    fn video_metadata_errors_map_to_safe_api_errors() {
+        let error: ApiError =
+            VideoMetadataError::InvalidUrl(YouTubeUrlError::UnsupportedHost).into();
+        assert_eq!(error.code, ErrorCode::InvalidUrl);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("url: URL host is not a supported YouTube domain")
+        );
+
+        let error: ApiError = VideoMetadataError::NotAVideo.into();
+        assert_eq!(error.code, ErrorCode::InvalidUrl);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("url: URL does not reference a video")
+        );
+
+        let engine_codes = [
+            (ErrorCode::VideoUnavailable, ErrorCode::VideoUnavailable),
+            (ErrorCode::VideoPrivate, ErrorCode::VideoPrivate),
+            (ErrorCode::VideoDeleted, ErrorCode::VideoDeleted),
+            (ErrorCode::GeoBlocked, ErrorCode::GeoBlocked),
+            (ErrorCode::LiveUnsupported, ErrorCode::LiveUnsupported),
+            (ErrorCode::Network, ErrorCode::Network),
+            (
+                ErrorCode::YoutubeSignInRequired,
+                ErrorCode::YoutubeSignInRequired,
+            ),
+            (
+                ErrorCode::EngineProcessFailed,
+                ErrorCode::EngineProcessFailed,
+            ),
+        ];
+        for (classified, expected) in engine_codes {
+            let error: ApiError = VideoMetadataError::EngineFailed {
+                code: classified,
+                exit_code: Some(1),
+            }
+            .into();
+            assert_eq!(error.code, expected);
+            assert_eq!(error.details, None);
+            assert_eq!(error.message_key, expected.message_key());
+            assert_eq!(error.suggested_action_key, expected.suggested_action_key());
+        }
+
+        let process_codes = [
+            (ProcessError::NotInstalled, ErrorCode::EngineNotInstalled),
+            (ProcessError::NotExecutable, ErrorCode::EngineNotExecutable),
+            (ProcessError::Timeout, ErrorCode::EngineTimeout),
+            (ProcessError::Canceled, ErrorCode::Canceled),
+            (
+                ProcessError::Io { stage: "spawn" },
+                ErrorCode::EngineIoError,
+            ),
+            (
+                ProcessError::OutputLimitExceeded {
+                    stream: crate::adapters::process_runner::ProcessStream::Stdout,
+                },
+                ErrorCode::EngineParseError,
+            ),
+        ];
+        for (process_error, expected) in process_codes {
+            let error: ApiError = VideoMetadataError::Process(process_error).into();
+            assert_eq!(error.code, expected);
+            assert_eq!(error.details, None);
+        }
+
+        for metadata_error in [
+            VideoMetadataError::Parse,
+            VideoMetadataError::VideoIdMismatch,
+        ] {
+            let error: ApiError = metadata_error.into();
+            assert_eq!(error.code, ErrorCode::EngineParseError);
+            assert_eq!(error.details, None);
+        }
     }
 }

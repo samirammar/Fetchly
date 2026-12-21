@@ -1,0 +1,13 @@
+{
+  "id": "schedTest01",
+  "title": "Example scheduled premiere",
+  "channel": "Example channel",
+  "uploader": "Example channel",
+  "duration": 0,
+  "live_status": "is_upcoming",
+  "is_upcoming": true,
+  "availability": "public",
+  "thumbnail": "https://i.ytimg.com/vi/schedTest01/hqdefault.jpg",
+  "extractor": "youtube",
+  "formats": []
+}

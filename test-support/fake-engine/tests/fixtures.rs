@@ -131,7 +131,13 @@ fn json_fixtures_are_valid_and_sanitized() {
         assert!(entry.get("url").is_none());
     }
 
-    for name in ["video-info.json", "video-info-alt.json"] {
+    for name in [
+        "video-info.json",
+        "video-info-alt.json",
+        "video-info-live.json",
+        "video-info-scheduled.json",
+        "video-info-unavailable.json",
+    ] {
         let raw = fs::read_to_string(root.join(name))
             .unwrap_or_else(|error| panic!("read {name}: {error}"));
         let value: Value =
@@ -170,6 +176,8 @@ fn error_stderr_samples_are_sanitized_and_complete() {
         "invalid-url.stderr.txt",
         "format-unavailable.stderr.txt",
         "generic-failure.stderr.txt",
+        "geo-blocked.stderr.txt",
+        "live-event.stderr.txt",
     ];
 
     let mut actual: Vec<String> = fs::read_dir(&errors_dir)

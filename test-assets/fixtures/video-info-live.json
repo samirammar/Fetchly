@@ -1,0 +1,13 @@
+{
+  "id": "liveTest001",
+  "title": "Example live stream",
+  "channel": "Example channel",
+  "uploader": "Example channel",
+  "duration": null,
+  "live_status": "is_live",
+  "is_live": true,
+  "availability": "public",
+  "thumbnail": "https://i.ytimg.com/vi/liveTest001/hqdefault.jpg",
+  "extractor": "youtube",
+  "formats": []
+}
