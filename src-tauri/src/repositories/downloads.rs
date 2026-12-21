@@ -15,6 +15,40 @@ use super::{
     RepositoryResult, enum_from_db, enum_to_db, opt_u32, opt_u64, opt_u64_to_db, u32_from_db,
 };
 use crate::database::DatabaseError;
+use crate::domain::download_artifact::{ArtifactKind, validate_artifact_file_name};
+use crate::domain::download_state::startup_reconcile_status;
+
+/// Persisted record of one job-owned temporary artifact (T-404).
+///
+/// `file_name` is a validated single path component relative to the job's
+/// destination directory, never an absolute path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadArtifactRecord {
+    /// Owning download job ID.
+    pub job_id: String,
+    /// Safe single-component file name inside the job's destination folder.
+    pub file_name: String,
+    /// Artifact category (`partial`, `fragment`, or `metadata`).
+    pub kind: ArtifactKind,
+    /// First discovery timestamp (UTC ISO-8601).
+    pub created_at: String,
+}
+
+/// Persisted conflict-free output plan used to keep pause/resume on the same
+/// destination template/path (T-404).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadOutputPlanRecord {
+    /// Owning download job ID.
+    pub job_id: String,
+    /// T-302 validated core output template.
+    pub output_template: String,
+    /// Sanitized predicted file stem (without extension).
+    pub predicted_stem: String,
+    /// `1` for the base template, `2+` for numbered conflict suffixes.
+    pub conflict_number: u32,
+    /// Last plan write timestamp (UTC ISO-8601).
+    pub updated_at: String,
+}
 
 /// Persisted metadata for one playlist download group (T-402).
 ///
@@ -164,6 +198,69 @@ pub trait DownloadsRepository: Send + Sync {
         &self,
         playlist_id: &str,
     ) -> impl Future<Output = RepositoryResult<PlaylistJobAggregate>> + Send;
+
+    /// Records one job-owned temporary artifact file name (idempotent).
+    ///
+    /// Fails with `InvalidValue` when `file_name` is not a safe single path
+    /// component. Returns `true` when a new row was inserted.
+    fn insert_artifact(
+        &self,
+        job_id: &str,
+        file_name: &str,
+        kind: ArtifactKind,
+        created_at: &str,
+    ) -> impl Future<Output = RepositoryResult<bool>> + Send;
+
+    /// Lists all tracked temporary artifacts for a job in file-name order.
+    fn list_artifacts(
+        &self,
+        job_id: &str,
+    ) -> impl Future<Output = RepositoryResult<Vec<DownloadArtifactRecord>>> + Send;
+
+    /// Deletes one tracked artifact row for a job.
+    fn delete_artifact(
+        &self,
+        job_id: &str,
+        file_name: &str,
+    ) -> impl Future<Output = RepositoryResult<bool>> + Send;
+
+    /// Deletes all tracked artifact rows for a job, returning the row count.
+    fn delete_artifacts(&self, job_id: &str) -> impl Future<Output = RepositoryResult<u64>> + Send;
+
+    /// Lists artifact file names tracked for other jobs sharing `dest_dir`,
+    /// so cleanup for one job never removes another job's tracked partials.
+    fn list_protected_artifact_names(
+        &self,
+        job_id: &str,
+        dest_dir: &str,
+    ) -> impl Future<Output = RepositoryResult<Vec<String>>> + Send;
+
+    /// Inserts or replaces the persisted conflict-free output plan for a job.
+    fn save_output_plan(
+        &self,
+        plan: &DownloadOutputPlanRecord,
+    ) -> impl Future<Output = RepositoryResult<()>> + Send;
+
+    /// Returns the persisted output plan for a job, when one exists.
+    fn get_output_plan(
+        &self,
+        job_id: &str,
+    ) -> impl Future<Output = RepositoryResult<Option<DownloadOutputPlanRecord>>> + Send;
+
+    /// Deletes the persisted output plan for a job.
+    fn delete_output_plan(
+        &self,
+        job_id: &str,
+    ) -> impl Future<Output = RepositoryResult<bool>> + Send;
+
+    /// Startup reconciliation (T-404): atomically transitions every persisted
+    /// `running` job to `paused` (interrupted by app shutdown), preserving
+    /// progress/bytes/started timestamps, clearing transient speed/ETA/error
+    /// fields, and leaving all other statuses untouched. Returns the updated
+    /// snapshots in FIFO order; repeated calls are idempotent.
+    fn reconcile_running_to_paused(
+        &self,
+    ) -> impl Future<Output = RepositoryResult<Vec<DownloadJob>>> + Send;
 }
 
 /// SQLite-backed [`DownloadsRepository`].
@@ -319,6 +416,89 @@ async fn insert_job_on(
     Ok(())
 }
 
+async fn update_job_on(
+    connection: &mut sqlx::SqliteConnection,
+    job: &DownloadJob,
+) -> RepositoryResult<bool> {
+    let status = enum_to_db(&job.status, "status")?;
+    let error_code = job
+        .error_code
+        .as_ref()
+        .map(|code| enum_to_db(code, "error_code"))
+        .transpose()?;
+    let progress = validate_progress(job.progress)?;
+    let playlist_index = playlist_index_to_db(job.playlist_index)?;
+    let downloaded_bytes = opt_u64_to_db("downloaded_bytes", job.downloaded_bytes)?;
+    let total_bytes = opt_u64_to_db("total_bytes", job.total_bytes)?;
+    let speed_bps = opt_u64_to_db("speed_bps", job.speed_bps)?;
+    let eta_sec = opt_u64_to_db("eta_sec", job.eta_seconds)?;
+    let audio_only = if job.preset.is_audio_only() {
+        1_i64
+    } else {
+        0_i64
+    };
+
+    let result = sqlx::query(
+        "UPDATE downloads SET \
+             video_id = ?, playlist_id = ?, playlist_index = ?, title = ?, channel = ?, \
+             duration_sec = ?, preset = ?, audio_only = ?, status = ?, progress = ?, \
+             downloaded_bytes = ?, total_bytes = ?, speed_bps = ?, eta_sec = ?, dest_dir = ?, \
+             file_path = ?, error_code = ?, error_message = ?, retry_count = ?, started_at = ?, \
+             finished_at = ? \
+         WHERE id = ?",
+    )
+    .bind(&job.video_id)
+    .bind(&job.playlist_id)
+    .bind(playlist_index)
+    .bind(&job.title)
+    .bind(&job.channel)
+    .bind(job.duration_seconds.map(i64::from))
+    .bind(job.preset.as_str())
+    .bind(audio_only)
+    .bind(status)
+    .bind(progress)
+    .bind(downloaded_bytes)
+    .bind(total_bytes)
+    .bind(speed_bps)
+    .bind(eta_sec)
+    .bind(&job.dest_dir)
+    .bind(&job.file_path)
+    .bind(error_code)
+    .bind(&job.error_message)
+    .bind(i64::from(job.retry_count))
+    .bind(&job.started_at)
+    .bind(&job.finished_at)
+    .bind(&job.id)
+    .execute(&mut *connection)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+fn row_to_artifact(row: &SqliteRow) -> RepositoryResult<DownloadArtifactRecord> {
+    let kind_raw: String = row.try_get("kind")?;
+    let kind = ArtifactKind::parse(&kind_raw).ok_or(DatabaseError::InvalidStoredValue {
+        column: "kind",
+        value: kind_raw,
+    })?;
+    Ok(DownloadArtifactRecord {
+        job_id: row.try_get("job_id")?,
+        file_name: row.try_get("file_name")?,
+        kind,
+        created_at: row.try_get("created_at")?,
+    })
+}
+
+fn row_to_output_plan(row: &SqliteRow) -> RepositoryResult<DownloadOutputPlanRecord> {
+    let conflict_number: i64 = row.try_get("conflict_number")?;
+    Ok(DownloadOutputPlanRecord {
+        job_id: row.try_get("job_id")?,
+        output_template: row.try_get("output_template")?,
+        predicted_stem: row.try_get("predicted_stem")?,
+        conflict_number: u32_from_db("conflict_number", conflict_number)?,
+        updated_at: row.try_get("updated_at")?,
+    })
+}
+
 fn row_to_playlist_group(row: &SqliteRow) -> RepositoryResult<PlaylistGroupRecord> {
     let skipped_count: i64 = row.try_get("skipped_count")?;
     Ok(PlaylistGroupRecord {
@@ -438,58 +618,8 @@ impl DownloadsRepository for SqliteDownloadsRepository {
     }
 
     async fn update(&self, job: &DownloadJob) -> RepositoryResult<bool> {
-        let status = enum_to_db(&job.status, "status")?;
-        let error_code = job
-            .error_code
-            .as_ref()
-            .map(|code| enum_to_db(code, "error_code"))
-            .transpose()?;
-        let progress = validate_progress(job.progress)?;
-        let playlist_index = playlist_index_to_db(job.playlist_index)?;
-        let downloaded_bytes = opt_u64_to_db("downloaded_bytes", job.downloaded_bytes)?;
-        let total_bytes = opt_u64_to_db("total_bytes", job.total_bytes)?;
-        let speed_bps = opt_u64_to_db("speed_bps", job.speed_bps)?;
-        let eta_sec = opt_u64_to_db("eta_sec", job.eta_seconds)?;
-        let audio_only = if job.preset.is_audio_only() {
-            1_i64
-        } else {
-            0_i64
-        };
-
-        let result = sqlx::query(
-            "UPDATE downloads SET \
-                 video_id = ?, playlist_id = ?, playlist_index = ?, title = ?, channel = ?, \
-                 duration_sec = ?, preset = ?, audio_only = ?, status = ?, progress = ?, \
-                 downloaded_bytes = ?, total_bytes = ?, speed_bps = ?, eta_sec = ?, dest_dir = ?, \
-                 file_path = ?, error_code = ?, error_message = ?, retry_count = ?, started_at = ?, \
-                 finished_at = ? \
-             WHERE id = ?",
-        )
-        .bind(&job.video_id)
-        .bind(&job.playlist_id)
-        .bind(playlist_index)
-        .bind(&job.title)
-        .bind(&job.channel)
-        .bind(job.duration_seconds.map(i64::from))
-        .bind(job.preset.as_str())
-        .bind(audio_only)
-        .bind(status)
-        .bind(progress)
-        .bind(downloaded_bytes)
-        .bind(total_bytes)
-        .bind(speed_bps)
-        .bind(eta_sec)
-        .bind(&job.dest_dir)
-        .bind(&job.file_path)
-        .bind(error_code)
-        .bind(&job.error_message)
-        .bind(i64::from(job.retry_count))
-        .bind(&job.started_at)
-        .bind(&job.finished_at)
-        .bind(&job.id)
-        .execute(&self.pool)
-        .await?;
-        Ok(result.rows_affected() > 0)
+        let mut connection = self.pool.acquire().await?;
+        update_job_on(&mut connection, job).await
     }
 
     async fn update_progress(
@@ -598,6 +728,165 @@ impl DownloadsRepository for SqliteDownloadsRepository {
                 0.0
             },
         })
+    }
+
+    async fn insert_artifact(
+        &self,
+        job_id: &str,
+        file_name: &str,
+        kind: ArtifactKind,
+        created_at: &str,
+    ) -> RepositoryResult<bool> {
+        validate_artifact_file_name(file_name).map_err(|error| DatabaseError::InvalidValue {
+            field: "file_name",
+            reason: error.reason(),
+        })?;
+        let result = sqlx::query(
+            "INSERT OR IGNORE INTO download_artifacts (job_id, file_name, kind, created_at) \
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(job_id)
+        .bind(file_name)
+        .bind(kind.as_str())
+        .bind(created_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn list_artifacts(&self, job_id: &str) -> RepositoryResult<Vec<DownloadArtifactRecord>> {
+        let rows = sqlx::query(
+            "SELECT job_id, file_name, kind, created_at \
+             FROM download_artifacts WHERE job_id = ? ORDER BY file_name ASC",
+        )
+        .bind(job_id)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(row_to_artifact).collect()
+    }
+
+    async fn delete_artifact(&self, job_id: &str, file_name: &str) -> RepositoryResult<bool> {
+        let result =
+            sqlx::query("DELETE FROM download_artifacts WHERE job_id = ? AND file_name = ?")
+                .bind(job_id)
+                .bind(file_name)
+                .execute(&self.pool)
+                .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn delete_artifacts(&self, job_id: &str) -> RepositoryResult<u64> {
+        let result = sqlx::query("DELETE FROM download_artifacts WHERE job_id = ?")
+            .bind(job_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected())
+    }
+
+    async fn list_protected_artifact_names(
+        &self,
+        job_id: &str,
+        dest_dir: &str,
+    ) -> RepositoryResult<Vec<String>> {
+        let rows = sqlx::query_scalar::<_, String>(
+            "SELECT DISTINCT a.file_name \
+             FROM download_artifacts a \
+             JOIN downloads d ON d.id = a.job_id \
+             WHERE a.job_id != ? AND d.dest_dir = ? \
+             ORDER BY a.file_name ASC",
+        )
+        .bind(job_id)
+        .bind(dest_dir)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    async fn save_output_plan(&self, plan: &DownloadOutputPlanRecord) -> RepositoryResult<()> {
+        if plan.output_template.trim().is_empty() {
+            return Err(DatabaseError::InvalidValue {
+                field: "output_template",
+                reason: "output template must not be empty",
+            });
+        }
+        if plan.predicted_stem.trim().is_empty() {
+            return Err(DatabaseError::InvalidValue {
+                field: "predicted_stem",
+                reason: "predicted stem must not be empty",
+            });
+        }
+        if plan.conflict_number == 0 {
+            return Err(DatabaseError::InvalidValue {
+                field: "conflict_number",
+                reason: "conflict number must be at least 1",
+            });
+        }
+        sqlx::query(
+            "INSERT INTO download_output_plans \
+                 (job_id, output_template, predicted_stem, conflict_number, updated_at) \
+             VALUES (?, ?, ?, ?, ?) \
+             ON CONFLICT(job_id) DO UPDATE SET \
+                 output_template = excluded.output_template, \
+                 predicted_stem = excluded.predicted_stem, \
+                 conflict_number = excluded.conflict_number, \
+                 updated_at = excluded.updated_at",
+        )
+        .bind(&plan.job_id)
+        .bind(&plan.output_template)
+        .bind(&plan.predicted_stem)
+        .bind(i64::from(plan.conflict_number))
+        .bind(&plan.updated_at)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    async fn get_output_plan(
+        &self,
+        job_id: &str,
+    ) -> RepositoryResult<Option<DownloadOutputPlanRecord>> {
+        let row = sqlx::query(
+            "SELECT job_id, output_template, predicted_stem, conflict_number, updated_at \
+             FROM download_output_plans WHERE job_id = ?",
+        )
+        .bind(job_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.as_ref().map(row_to_output_plan).transpose()
+    }
+
+    async fn delete_output_plan(&self, job_id: &str) -> RepositoryResult<bool> {
+        let result = sqlx::query("DELETE FROM download_output_plans WHERE job_id = ?")
+            .bind(job_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn reconcile_running_to_paused(&self) -> RepositoryResult<Vec<DownloadJob>> {
+        let mut transaction = self.pool.begin().await?;
+        let query = format!(
+            "SELECT {DOWNLOAD_COLUMNS} FROM downloads WHERE status = 'running' \
+             ORDER BY created_at ASC, rowid ASC"
+        );
+        let rows = sqlx::query(&query).fetch_all(&mut *transaction).await?;
+        let mut paused = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let mut job = row_to_job(row)?;
+            let Some(next_status) = startup_reconcile_status(job.status) else {
+                continue;
+            };
+            job.status = next_status;
+            job.speed_bps = None;
+            job.eta_seconds = None;
+            job.error_code = None;
+            job.error_message = None;
+            job.finished_at = None;
+            update_job_on(&mut transaction, &job).await?;
+            paused.push(job);
+        }
+        transaction.commit().await?;
+        Ok(paused)
     }
 }
 

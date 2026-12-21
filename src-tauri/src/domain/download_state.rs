@@ -160,6 +160,19 @@ pub fn can_transition(
     transition(from, action, retry_count, max_retries).is_ok()
 }
 
+/// Pure startup reconciliation rule (T-404): a job left `running` by a
+/// previous application session becomes `paused` (interrupted by app
+/// shutdown); every other status is left unchanged (`None`).
+///
+/// Startup reconciliation applies this rule without emitting events and
+/// without auto-starting or auto-resuming any job.
+pub const fn startup_reconcile_status(from: DownloadStatus) -> Option<DownloadStatus> {
+    match from {
+        DownloadStatus::Running => Some(DownloadStatus::Paused),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,6 +362,23 @@ mod tests {
             );
             assert!(!can_transition(terminal, DownloadAction::Retry, 2, 2));
             assert!(!can_transition(terminal, DownloadAction::Retry, 0, 0));
+        }
+    }
+
+    #[test]
+    fn startup_reconciliation_only_pauses_running_jobs() {
+        assert_eq!(
+            startup_reconcile_status(DownloadStatus::Running),
+            Some(DownloadStatus::Paused)
+        );
+        for status in [
+            DownloadStatus::Queued,
+            DownloadStatus::Paused,
+            DownloadStatus::Completed,
+            DownloadStatus::Failed,
+            DownloadStatus::Canceled,
+        ] {
+            assert_eq!(startup_reconcile_status(status), None, "status: {status:?}");
         }
     }
 

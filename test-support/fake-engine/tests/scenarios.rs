@@ -626,6 +626,60 @@ fn playlist_metadata_scenarios_emit_their_selected_fixtures() {
 }
 
 #[test]
+fn continue_resumes_valid_partial_prefix_and_restarts_corrupt_partial() {
+    let dir = TempDir::new("continue");
+    let output_path = dir.join("resumed.mp4");
+    let part = part_path(&output_path);
+    let prefix_len = SAMPLE_MP4.len() / 2;
+    fs::write(&part, &SAMPLE_MP4[..prefix_len]).expect("write valid prefix");
+
+    let output = run(&[
+        "--scenario",
+        "success",
+        "--continue",
+        "--output-file",
+        path_arg(&output_path),
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(fs::read(&output_path).expect("resumed output"), SAMPLE_MP4);
+    assert!(!part.exists());
+    let stdout = String::from_utf8(output.stdout).expect("utf-8 stdout");
+    let first = stdout.lines().next().expect("progress line");
+    let (first_downloaded, _) = assert_progress_line(first);
+    assert!(
+        first_downloaded > prefix_len as u64,
+        "resume should skip already-downloaded steps; first line: {first}"
+    );
+
+    // Corrupt/non-prefix partial bytes are discarded and the download restarts
+    // deterministically from byte zero.
+    let corrupt_path = dir.join("corrupt.mp4");
+    let corrupt_part = part_path(&corrupt_path);
+    fs::write(&corrupt_part, b"not a valid mp4 prefix").expect("write corrupt partial");
+    let output = run(&[
+        "--scenario",
+        "success",
+        "--continue",
+        "--output-file",
+        path_arg(&corrupt_path),
+    ]);
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read(&corrupt_path).expect("restarted output"),
+        SAMPLE_MP4
+    );
+    assert!(!corrupt_part.exists());
+}
+
+#[test]
 fn single_download_uses_output_template() {
     let dir = TempDir::new("template");
     let output = run(&[

@@ -14,8 +14,8 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 pub use downloads::{
-    DownloadsRepository, PlaylistBatchMetadata, PlaylistGroupRecord, PlaylistJobAggregate,
-    SqliteDownloadsRepository,
+    DownloadArtifactRecord, DownloadOutputPlanRecord, DownloadsRepository, PlaylistBatchMetadata,
+    PlaylistGroupRecord, PlaylistJobAggregate, SqliteDownloadsRepository,
 };
 pub use library::{LibraryRepository, SqliteLibraryRepository};
 pub use playlists::{PlaylistRecord, PlaylistsRepository, SqlitePlaylistsRepository};

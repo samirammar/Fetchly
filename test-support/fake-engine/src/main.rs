@@ -14,7 +14,7 @@
 //! `test-support/README.md` for the full contract.
 
 use std::env;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::thread;
@@ -244,6 +244,7 @@ struct Config {
     pid_file: Option<PathBuf>,
     print_filepath: bool,
     ignore_errors: bool,
+    continue_download: bool,
     dump_single_json: bool,
     version: bool,
     url: Option<String>,
@@ -265,6 +266,7 @@ impl Config {
         let mut pid_file: Option<PathBuf> = None;
         let mut print_filepath = false;
         let mut ignore_errors = false;
+        let mut continue_download = false;
         let mut dump_single_json = false;
         let mut version = false;
         let mut url: Option<String> = None;
@@ -335,6 +337,7 @@ impl Config {
                         print_filepath |= value.contains("filepath");
                     }
                     "--ignore-errors" => ignore_errors = true,
+                    "--continue" => continue_download = true,
                     "--dump-single-json" => dump_single_json = true,
                     "--version" | "-V" => version = true,
                     _ => {
@@ -393,6 +396,7 @@ impl Config {
             pid_file,
             print_filepath,
             ignore_errors,
+            continue_download,
             dump_single_json,
             version,
             url,
@@ -625,8 +629,28 @@ fn download_item(item: &PlaylistItem, index: usize, config: &Config, cwd: &Path)
     let part_path = part_path_for(&final_path);
     let total = SAMPLE_MP4.len();
     let delay = Duration::from_millis(config.effective_step_delay_ms());
-    let mut file = File::create(&part_path)?;
-    let mut written = 0usize;
+    // Deterministic resume behavior mirroring a resumable engine: with
+    // `--continue` (always passed by the production adapter), a valid `.part`
+    // prefix is appended to and already-downloaded progress steps are skipped.
+    // A corrupt/non-prefix `.part` is discarded and the download restarts from
+    // byte zero; without `--continue` the `.part` is always rewritten.
+    let resume_len = if config.continue_download {
+        fs::read(&part_path)
+            .ok()
+            .filter(|bytes| {
+                !bytes.is_empty() && bytes.len() <= total && SAMPLE_MP4.starts_with(bytes)
+            })
+            .map(|bytes| bytes.len())
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let mut file = if resume_len > 0 {
+        OpenOptions::new().append(true).open(&part_path)?
+    } else {
+        File::create(&part_path)?
+    };
+    let mut written = resume_len;
     let step_count = PROGRESS_STEPS.len();
 
     for (step_index, (percent, eta)) in PROGRESS_STEPS.iter().copied().enumerate() {
@@ -635,10 +659,10 @@ fn download_item(item: &PlaylistItem, index: usize, config: &Config, cwd: &Path)
             file.write_all(&SAMPLE_MP4[written..downloaded])?;
             file.flush()?;
             written = downloaded;
-        }
-        emit_line(&progress_line(downloaded, total, STEP_SPEED, eta))?;
-        if step_index + 1 < step_count && !delay.is_zero() {
-            thread::sleep(delay);
+            emit_line(&progress_line(downloaded, total, STEP_SPEED, eta))?;
+            if step_index + 1 < step_count && !delay.is_zero() {
+                thread::sleep(delay);
+            }
         }
     }
 
@@ -979,6 +1003,8 @@ mod tests {
             parse(&["--scenario=cancel"], None).unwrap().scenario,
             Scenario::Cancel
         );
+        assert!(!parse(&[], None).unwrap().continue_download);
+        assert!(parse(&["--continue"], None).unwrap().continue_download);
         assert_eq!(parse(&[], Some("  ")).unwrap().scenario, Scenario::Success);
     }
 

@@ -15,39 +15,53 @@
 //! - Every lifecycle transition validated by [`crate::domain::download_state`],
 //!   persisted through [`DownloadsRepository`], and announced with a
 //!   `download://state` event carrying the full job snapshot.
-//! - Pause (terminate process, keep `.part` files), resume (re-enqueue with the
-//!   adapter's fixed `--continue` flag), cancel (terminate process tree, remove
-//!   job-owned `.part` artifacts, record canceled), failure (remove job-owned
-//!   `.part` artifacts so no partial files remain), and bounded retry of
-//!   failed/canceled jobs. Repeated pause/cancel/resume calls are idempotent
-//!   where safe and invalid actions return [`DownloadManagerError::InvalidState`].
+//! - Pause (terminate process, keep job-owned partial artifacts), resume
+//!   (re-enqueue with the adapter's fixed `--continue` flag and the same
+//!   persisted output template/path), cancel (terminate process tree, remove
+//!   job-owned partial/fragment artifacts, record canceled), failure (remove
+//!   job-owned temporary artifacts so no partial files remain), and bounded
+//!   retry of failed/canceled jobs (clean start from scratch). Repeated
+//!   pause/cancel/resume calls are idempotent where safe and invalid actions
+//!   return [`DownloadManagerError::InvalidState`].
+//! - Startup reconciliation (T-404): [`DownloadManager::reconcile_startup_state`]
+//!   atomically turns persisted `running` jobs into `paused` (interrupted by
+//!   app shutdown) without emitting events and without starting or resuming
+//!   anything.
+//! - Per-job artifact tracking (T-404): temporary artifact file names
+//!   (`*.part`, `.f<digits>.*.part`, `*.part-Frag*`, `*.ytdl`) are persisted
+//!   in `download_artifacts` as they are discovered, and the planned
+//!   conflict-free output template is persisted in `download_output_plans` so
+//!   resume reuses the same path and partial file.
 //!
 //! # Safety and persistence boundaries
 //!
 //! - No jobs are auto-started on manager startup: the scheduler queue is
 //!   in-memory and is only populated by explicit create/resume/retry calls made
-//!   through this manager. Persisted jobs from a previous session are left
-//!   untouched (T-404 owns startup reconciliation and never auto-resumes).
+//!   through this manager. Persisted jobs from a previous session are never
+//!   auto-resumed; startup reconciliation only normalizes stale `running` rows
+//!   to `paused`.
 //! - No raw stderr, engine output, or engine paths are stored in job error
 //!   fields, emitted events, or logs. Errors are mapped to stable shared
 //!   [`ErrorCode`] values and their `message_key`.
 //! - The UI never supplies paths or templates; `dest_dir` is core-supplied
 //!   (T-304/T-305 will pass planned paths) and validated with the T-302 rules.
 //!   When omitted, the effective download root from settings/`AppPaths` is used.
-//! - Cancellation and failure cleanup remove only regular `*.part` files
-//!   directly inside the job's destination directory whose file name contains
-//!   the job's `[<video_id>]` marker (matching the default T-302 output
-//!   template). If a cancel races with a just-finished run, the verified job
-//!   output file is also removed after canonical containment checks. Pause
-//!   keeps `.part` files for `--continue`. Unrelated files are never touched.
-//!   Exact per-job artifact tracking is extended by T-404.
+//! - Cleanup removes only validated regular files that are tracked for the job
+//!   or match its owned `[<video_id>]` marker/planned stem with temporary
+//!   suffixes, directly inside the canonical destination directory. Symlinks,
+//!   directories, paths outside the destination, tracked artifacts owned by
+//!   another job in the same folder, completed final files, and unrelated user
+//!   files are never removed. Pause keeps job-owned partials and the persisted
+//!   output plan for `--continue`; empty/unsafe partials are discarded safely
+//!   before a resumed run, corrupt partials are restarted from scratch by the
+//!   engine (or fail safely and are cleaned so a manual retry starts clean).
 //! - Progress phase resets (real `yt-dlp` video then audio streams) are
 //!   aggregated so the reported overall fraction never moves backwards; muxing
 //!   or processing stage transitions report an indeterminate (`None`) fraction.
 //!   Progress DB writes/events are throttled, with forced flushes for stage
 //!   changes and job completion.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -64,7 +78,7 @@ use uuid::Uuid;
 
 use crate::adapters::download_engine::{
     DownloadEngineAdapter, DownloadEvent, DownloadObserver, DownloadProgress, DownloadRequest,
-    DownloadRequestError, validate_dest_dir,
+    DownloadRequestError, validate_dest_dir, validate_output_template,
 };
 use crate::adapters::process_runner::{
     CancellationToken, StreamingProcessRunner, TokioProcessRunner,
@@ -80,9 +94,10 @@ use crate::domain::youtube_url::{
     YouTubeUrlError, canonical_playlist_url, canonical_video_watch_url,
 };
 use crate::repositories::{
-    DownloadsRepository, LibraryRepository, PlaylistBatchMetadata, SqliteDownloadsRepository,
-    SqliteLibraryRepository, SqliteSettingsRepository,
+    DownloadOutputPlanRecord, DownloadsRepository, LibraryRepository, PlaylistBatchMetadata,
+    SqliteDownloadsRepository, SqliteLibraryRepository, SqliteSettingsRepository,
 };
+use crate::services::download_artifacts;
 use crate::services::engine_manager::{EngineError, EngineKind, resolve_engine_path};
 use crate::services::output_planner::{self, DuplicateCheck, DuplicateReason, OutputPlannerError};
 use crate::services::playlist_planner;
@@ -100,6 +115,27 @@ pub const REASON_INTERRUPTED_BY_SHUTDOWN: &str = "interrupted_by_shutdown";
 /// How often the scheduler wakes on its own while work is pending (settings
 /// changes, transient capacity waits, shutdown safety).
 const SCHEDULER_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Report returned by [`DownloadManager::reconcile_startup_state`] (T-404).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StartupReconciliation {
+    /// IDs of jobs transitioned from `running` to `paused` because they were
+    /// interrupted by app shutdown; ordered in FIFO creation order.
+    pub paused_job_ids: Vec<String>,
+}
+
+impl StartupReconciliation {
+    /// Number of reconciled (`running -> paused`) jobs.
+    pub fn reconciled_jobs(&self) -> usize {
+        self.paused_job_ids.len()
+    }
+
+    /// Returns `true` when no stale `running` row was found (including on a
+    /// repeated, idempotent call).
+    pub fn is_empty(&self) -> bool {
+        self.paused_job_ids.is_empty()
+    }
+}
 
 /// Observer notified synchronously after the manager persists and emits job
 /// state/progress updates (T-402).
@@ -380,6 +416,54 @@ impl DownloadManager {
             inner: Arc::new(inner),
             scheduler_handle: Mutex::new(None),
         }
+    }
+
+    /// Reconciles persisted job state after an application restart (T-404).
+    ///
+    /// Every job left `running` by a previous process becomes `paused` with
+    /// the `interrupted_by_shutdown` semantics: progress, downloaded/total
+    /// bytes, `started_at`, and `retry_count` are preserved; transient
+    /// speed/ETA/error/`finished_at` fields are cleared. Queued, paused,
+    /// completed, failed, and canceled jobs are untouched. The transition is a
+    /// single SQLite transaction.
+    ///
+    /// No scheduler is started, no job is auto-started or auto-resumed, and no
+    /// `download://state` events are emitted; the UI reads snapshots through
+    /// `downloads_list`. Tracked partial artifacts and persisted output plans
+    /// are kept, and existing job-owned artifacts are discovered/tracked so a
+    /// later explicit resume or cancel can reuse or clean them safely.
+    /// Repeated calls are idempotent and return an empty report.
+    pub async fn reconcile_startup_state(&self) -> Result<StartupReconciliation, DatabaseError> {
+        let _guard = self.inner.transition_lock.lock().await;
+        let paused_jobs = self.inner.repo.reconcile_running_to_paused().await?;
+        for job in &paused_jobs {
+            if let Some(dest_dir) = job.dest_dir.as_deref().map(PathBuf::from) {
+                let predicted_stem = self
+                    .inner
+                    .repo
+                    .get_output_plan(&job.id)
+                    .await?
+                    .map(|plan| plan.predicted_stem);
+                sync_job_artifacts_once(
+                    &self.inner,
+                    &job.id,
+                    &job.video_id,
+                    &dest_dir,
+                    predicted_stem.as_deref(),
+                )
+                .await?;
+            }
+        }
+        if !paused_jobs.is_empty() {
+            tracing::info!(
+                reconciled_jobs = paused_jobs.len(),
+                reason = REASON_INTERRUPTED_BY_SHUTDOWN,
+                "reconciled interrupted download jobs to paused"
+            );
+        }
+        Ok(StartupReconciliation {
+            paused_job_ids: paused_jobs.into_iter().map(|job| job.id).collect(),
+        })
     }
 
     fn config_mut(&mut self) -> &mut ManagerConfig {
@@ -726,7 +810,7 @@ impl DownloadManager {
 
             match job.status {
                 DownloadStatus::Queued | DownloadStatus::Paused => {
-                    cleanup_job_artifacts_for_job(&job, None);
+                    cleanup_job_artifacts_managed(&self.inner, &job, None, None).await;
                     job.status = canceled_status;
                     job.progress = None;
                     job.downloaded_bytes = None;
@@ -759,7 +843,7 @@ impl DownloadManager {
                         let receiver = active.done_receiver();
                         (Some(receiver), job)
                     } else {
-                        cleanup_job_artifacts_for_job(&job, None);
+                        cleanup_job_artifacts_managed(&self.inner, &job, None, None).await;
                         job.status = canceled_status;
                         job.progress = None;
                         job.downloaded_bytes = None;
@@ -788,6 +872,11 @@ impl DownloadManager {
 
     /// Resumes a paused job by re-enqueueing it as `Queued`.
     ///
+    /// The job keeps its destination directory, persisted conflict-free output
+    /// plan, and tracked job-owned partial artifacts; the engine is restarted
+    /// with `--continue` on the same path. Empty/unsafe partials are discarded
+    /// safely at run start and corrupt/unsupported partials are restarted from
+    /// scratch by the engine or fail safely and clean up for a clean retry.
     /// `resume` is idempotent for `Queued` (ensures queue membership) and
     /// `Running` (returns the snapshot unchanged). Terminal states are rejected.
     pub async fn resume(&self, job_id: &str) -> Result<DownloadJob, DownloadManagerError> {
@@ -833,9 +922,12 @@ impl DownloadManager {
     /// Retries a failed or canceled job, incrementing `retry_count` within the
     /// configured bound.
     ///
-    /// Clears the previous error/progress fields, persists `Queued`, and
-    /// re-enqueues the job. Retry beyond the bound or from any other status is
-    /// rejected with [`DownloadManagerError::InvalidState`].
+    /// Any stale job-owned temporary artifacts and the previous output plan are
+    /// cleaned safely first so retry starts from scratch without touching
+    /// completed or unrelated files; the previous error/progress fields are
+    /// cleared, `Queued` is persisted, and the job is re-enqueued. Retry beyond
+    /// the bound or from any other status is rejected with
+    /// [`DownloadManagerError::InvalidState`].
     pub async fn retry(&self, job_id: &str) -> Result<DownloadJob, DownloadManagerError> {
         let job = {
             let _guard = self.inner.transition_lock.lock().await;
@@ -846,6 +938,9 @@ impl DownloadManager {
                 job.retry_count,
                 self.inner.config.max_retries,
             )?;
+            // Retry always restarts from scratch: clean any stale job-owned
+            // artifacts and discard the previous output plan before replanning.
+            cleanup_job_artifacts_managed(&self.inner, &job, None, None).await;
             job.status = next;
             job.retry_count = job.retry_count.saturating_add(1);
             job.progress = None;
@@ -1122,6 +1217,9 @@ async fn run_job_task(
 struct RunOutcome {
     result: Result<PathBuf, ErrorCode>,
     progress: ProgressSnapshot,
+    /// Sanitized planned stem when planning completed, used to discover and
+    /// clean job-owned artifacts at finalization even if the engine failed.
+    planned_stem: Option<String>,
 }
 
 impl RunOutcome {
@@ -1129,6 +1227,7 @@ impl RunOutcome {
         Self {
             result: Err(code),
             progress: ProgressSnapshot::default(),
+            planned_stem: None,
         }
     }
 }
@@ -1218,9 +1317,29 @@ async fn execute_job(inner: &Arc<Inner>, job_id: &str, active: &Arc<ActiveJob>) 
     job.status = next;
     job.speed_bps = None;
     job.eta_seconds = None;
+
+    // Capture any artifacts created since the last throttled progress flush
+    // (for example fragments written just before pause/cancel/failure).
+    if let Some(dest_dir) = job.dest_dir.as_deref().map(PathBuf::from)
+        && let Err(error) = sync_job_artifacts_once(
+            inner,
+            &job.id,
+            &job.video_id,
+            &dest_dir,
+            outcome.planned_stem.as_deref(),
+        )
+        .await
+    {
+        log_database_error("sync_artifacts", &error);
+    }
+
     match action {
         DownloadAction::Complete => {
             if let Ok(final_path) = &outcome.result {
+                // Remove any leftover temporary fragments/partials (never the
+                // verified final file) and clear tracking/plan rows.
+                cleanup_job_artifacts_managed(inner, &job, None, outcome.planned_stem.as_deref())
+                    .await;
                 job.file_path = Some(final_path.to_string_lossy().into_owned());
                 job.progress = Some(1.0);
                 job.downloaded_bytes = outcome.progress.downloaded_bytes;
@@ -1237,10 +1356,11 @@ async fn execute_job(inner: &Arc<Inner>, job_id: &str, active: &Arc<ActiveJob>) 
                     message_key = code.message_key(),
                     "download job failed"
                 );
-                // A failed engine run must not leave job-owned partial files
-                // behind (T-308 G3 closure). Retry restarts from the verified
-                // final-path state rather than resuming a broken partial.
-                cleanup_job_artifacts_for_job(&job, None);
+                // A failed engine run must not leave job-owned temporary files
+                // behind (T-308/T-404). Retry restarts from scratch rather than
+                // resuming a broken partial; the next run replans fresh.
+                cleanup_job_artifacts_managed(inner, &job, None, outcome.planned_stem.as_deref())
+                    .await;
                 job.progress = outcome.progress.progress;
                 job.downloaded_bytes = outcome.progress.downloaded_bytes;
                 job.total_bytes = outcome.progress.db_total_bytes();
@@ -1251,6 +1371,9 @@ async fn execute_job(inner: &Arc<Inner>, job_id: &str, active: &Arc<ActiveJob>) 
             }
         }
         DownloadAction::Pause => {
+            // Pause keeps tracked artifacts and the persisted output plan so
+            // resume reuses the same path and `--continue` can resume the
+            // partial file.
             job.progress = outcome.progress.progress;
             job.downloaded_bytes = outcome.progress.downloaded_bytes;
             job.total_bytes = outcome.progress.db_total_bytes();
@@ -1264,7 +1387,13 @@ async fn execute_job(inner: &Arc<Inner>, job_id: &str, active: &Arc<ActiveJob>) 
                 Ok(final_path) => Some(final_path.as_path()),
                 Err(_) => None,
             };
-            cleanup_job_artifacts_for_job(&job, extra_final);
+            cleanup_job_artifacts_managed(
+                inner,
+                &job,
+                extra_final,
+                outcome.planned_stem.as_deref(),
+            )
+            .await;
             job.progress = None;
             job.downloaded_bytes = None;
             job.total_bytes = None;
@@ -1357,12 +1486,11 @@ async fn run_job_engine(
         return RunOutcome::failure(ErrorCode::Canceled);
     }
 
-    // Plan a conflict-free template immediately before the engine runs. The
-    // planner ignores `*.part` files, so paused jobs resume with the same
-    // template/path. Playlist jobs use their numbered entry template
-    // (`NNN - %(title)s [%(id)s]...`) plus the same conflict suffix rules.
-    let planned = match plan_job_output_template(&dest_dir, job) {
-        Ok(planned) => planned,
+    // Plan a conflict-free template immediately before the engine runs, or
+    // reuse the persisted plan for a paused/resumed job so the same path and
+    // `--continue` partial file are used. The planner ignores `*.part` files.
+    let (planned, artifacts) = match prepare_job_output_plan(inner, job, &dest_dir).await {
+        Ok(prepared) => prepared,
         Err(code) => {
             tracing::warn!(
                 job_id = %job.id,
@@ -1372,6 +1500,7 @@ async fn run_job_engine(
             return RunOutcome::failure(code);
         }
     };
+    let predicted_stem = planned.predicted_stem.clone();
 
     let mut request = DownloadRequest::new(job.video_id.clone(), job.preset, dest_dir.clone())
         .with_output_template(planned.output_template);
@@ -1393,6 +1522,7 @@ async fn run_job_engine(
         job.playlist_id.clone(),
         Arc::clone(&tracker),
         inner.config.progress_interval,
+        Arc::clone(&artifacts),
     ));
     let result = adapter
         .download_with_events(request, Some(cancel.clone()), Some(observer))
@@ -1411,6 +1541,7 @@ async fn run_job_engine(
                 Ok(_) => RunOutcome {
                     result: Ok(result.final_path),
                     progress,
+                    planned_stem: Some(predicted_stem),
                 },
                 Err(error) => {
                     let code = planner_error_code(&error);
@@ -1422,6 +1553,7 @@ async fn run_job_engine(
                     RunOutcome {
                         result: Err(code),
                         progress,
+                        planned_stem: Some(predicted_stem),
                     }
                 }
             }
@@ -1431,6 +1563,7 @@ async fn run_job_engine(
             RunOutcome {
                 result: Err(code),
                 progress,
+                planned_stem: Some(predicted_stem),
             }
         }
     }
@@ -1468,6 +1601,334 @@ fn engine_error_code(error: EngineError) -> ErrorCode {
     ApiError::from(error).code
 }
 
+/// Cached discovery state for one running job's temporary artifacts.
+///
+/// The run-start scan, throttled progress writer, and finalization all call
+/// [`Self::sync`] so job-owned partials/fragments/sidecars are persisted as
+/// soon as they appear while avoiding repeated inserts for known names.
+struct ArtifactSync {
+    job_id: String,
+    video_id: String,
+    dest_dir: PathBuf,
+    predicted_stem: Option<String>,
+    known: Mutex<HashSet<String>>,
+}
+
+impl ArtifactSync {
+    async fn new(
+        inner: &Inner,
+        job_id: &str,
+        video_id: &str,
+        dest_dir: &Path,
+        predicted_stem: Option<&str>,
+    ) -> Self {
+        let mut known = HashSet::new();
+        match inner.repo.list_artifacts(job_id).await {
+            Ok(rows) => {
+                for row in rows {
+                    known.insert(row.file_name);
+                }
+            }
+            Err(error) => log_database_error("list_artifacts", &error),
+        }
+        Self {
+            job_id: job_id.to_owned(),
+            video_id: video_id.to_owned(),
+            dest_dir: dest_dir.to_path_buf(),
+            predicted_stem: predicted_stem.map(str::to_owned),
+            known: Mutex::new(known),
+        }
+    }
+
+    async fn sync(&self, inner: &Inner) {
+        let discovered = download_artifacts::discover_job_artifacts(
+            &self.dest_dir,
+            &self.video_id,
+            self.predicted_stem.as_deref(),
+        );
+        if discovered.is_empty() {
+            return;
+        }
+        for artifact in discovered {
+            if lock_mutex(&self.known).contains(&artifact.file_name) {
+                continue;
+            }
+            let now = utc_now();
+            match inner
+                .repo
+                .insert_artifact(&self.job_id, &artifact.file_name, artifact.kind, &now)
+                .await
+            {
+                Ok(_) => {
+                    lock_mutex(&self.known).insert(artifact.file_name);
+                }
+                Err(error) => {
+                    log_database_error("insert_artifact", &error);
+                    break;
+                }
+            }
+        }
+    }
+
+    fn forget(&self, file_name: &str) {
+        lock_mutex(&self.known).remove(file_name);
+    }
+}
+
+async fn sync_job_artifacts_once(
+    inner: &Inner,
+    job_id: &str,
+    video_id: &str,
+    dest_dir: &Path,
+    predicted_stem: Option<&str>,
+) -> Result<(), DatabaseError> {
+    let discovered = download_artifacts::discover_job_artifacts(dest_dir, video_id, predicted_stem);
+    if discovered.is_empty() {
+        return Ok(());
+    }
+    let now = utc_now();
+    for artifact in discovered {
+        inner
+            .repo
+            .insert_artifact(job_id, &artifact.file_name, artifact.kind, &now)
+            .await?;
+    }
+    Ok(())
+}
+
+async fn save_output_plan(
+    inner: &Inner,
+    job_id: &str,
+    planned: &output_planner::PlannedTemplate,
+) -> Result<(), DatabaseError> {
+    let record = DownloadOutputPlanRecord {
+        job_id: job_id.to_owned(),
+        output_template: planned.output_template.clone(),
+        predicted_stem: planned.predicted_stem.clone(),
+        conflict_number: planned.conflict_number,
+        updated_at: utc_now(),
+    };
+    inner.repo.save_output_plan(&record).await
+}
+
+/// Resolves the output plan for a run: reuses the persisted plan for a
+/// paused/resumed job when its template is valid and its planned final path is
+/// still free, otherwise plans fresh, persists the plan, and discovers existing
+/// job-owned artifacts.
+async fn prepare_job_output_plan(
+    inner: &Inner,
+    job: &DownloadJob,
+    dest_dir: &Path,
+) -> Result<(output_planner::PlannedTemplate, Arc<ArtifactSync>), ErrorCode> {
+    let mut resumed_plan: Option<output_planner::PlannedTemplate> = None;
+    if let Some(record) = inner.repo.get_output_plan(&job.id).await.map_err(|error| {
+        log_database_error("load_output_plan", &error);
+        ErrorCode::Internal
+    })? {
+        let plan_valid = validate_output_template(&record.output_template).is_ok()
+            && output_planner::validate_path_component(&record.predicted_stem).is_ok()
+            && record.conflict_number >= 1;
+        if plan_valid
+            && !download_artifacts::stem_has_final_conflict(
+                dest_dir,
+                &job.video_id,
+                &record.predicted_stem,
+            )
+        {
+            resumed_plan = Some(output_planner::PlannedTemplate {
+                output_template: record.output_template,
+                predicted_stem: record.predicted_stem,
+                conflict_number: record.conflict_number,
+            });
+        } else {
+            tracing::info!(
+                job_id = %job.id,
+                reason = if plan_valid {
+                    "planned_path_conflict"
+                } else {
+                    "invalid_output_plan"
+                },
+                "discarding persisted output plan and restarting from scratch"
+            );
+            cleanup_job_artifacts_managed(inner, job, None, None).await;
+        }
+    }
+
+    if let Some(plan) = resumed_plan {
+        let sync = Arc::new(
+            ArtifactSync::new(
+                inner,
+                &job.id,
+                &job.video_id,
+                dest_dir,
+                Some(&plan.predicted_stem),
+            )
+            .await,
+        );
+        sync.sync(inner).await;
+        prepare_resume_artifacts(inner, job, dest_dir, &sync).await?;
+        return Ok((plan, sync));
+    }
+
+    let planned = plan_job_output_template(dest_dir, job)?;
+    save_output_plan(inner, &job.id, &planned)
+        .await
+        .map_err(|error| {
+            log_database_error("save_output_plan", &error);
+            ErrorCode::Internal
+        })?;
+    let sync = Arc::new(
+        ArtifactSync::new(
+            inner,
+            &job.id,
+            &job.video_id,
+            dest_dir,
+            Some(&planned.predicted_stem),
+        )
+        .await,
+    );
+    sync.sync(inner).await;
+    Ok((planned, sync))
+}
+
+/// Validates tracked artifacts before a resumed run.
+///
+/// Missing, invalid, symlinked, or escaping tracked entries only lose their
+/// tracking row (the target is never touched). Zero-byte partial/fragment/
+/// metadata files are unusable and are removed safely so the engine starts
+/// clean. Non-empty partials are kept for the adapter's fixed `--continue`.
+async fn prepare_resume_artifacts(
+    inner: &Inner,
+    job: &DownloadJob,
+    dest_dir: &Path,
+    sync: &ArtifactSync,
+) -> Result<(), ErrorCode> {
+    let tracked = inner.repo.list_artifacts(&job.id).await.map_err(|error| {
+        log_database_error("list_artifacts", &error);
+        ErrorCode::Internal
+    })?;
+    for record in tracked {
+        match download_artifacts::verify_artifact_path(dest_dir, &record.file_name) {
+            None => {
+                tracing::info!(
+                    job_id = %job.id,
+                    reason = "missing_or_unsafe_artifact",
+                    "dropping stale tracked artifact reference"
+                );
+                inner
+                    .repo
+                    .delete_artifact(&job.id, &record.file_name)
+                    .await
+                    .map_err(|error| {
+                        log_database_error("delete_artifact", &error);
+                        ErrorCode::Internal
+                    })?;
+                sync.forget(&record.file_name);
+            }
+            Some((path, 0)) => match fs::remove_file(&path) {
+                Ok(()) => {
+                    tracing::info!(
+                        job_id = %job.id,
+                        reason = "empty_partial_removed",
+                        "removed unusable empty partial before resume"
+                    );
+                    inner
+                        .repo
+                        .delete_artifact(&job.id, &record.file_name)
+                        .await
+                        .map_err(|error| {
+                            log_database_error("delete_artifact", &error);
+                            ErrorCode::Internal
+                        })?;
+                    sync.forget(&record.file_name);
+                }
+                Err(_) => {
+                    tracing::warn!(
+                        job_id = %job.id,
+                        reason = "empty_partial_remove_failed",
+                        "could not remove empty partial before resume"
+                    );
+                }
+            },
+            Some(_) => {
+                // Reusable partial data is kept for `--continue`; corrupt or
+                // unsupported data is handled safely by the engine (restart
+                // from zero or safe failure + cleanup for a clean retry).
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn cleanup_artifact_rows(inner: &Inner, job_id: &str) {
+    if let Err(error) = inner.repo.delete_artifacts(job_id).await {
+        log_database_error("delete_artifacts", &error);
+    }
+    if let Err(error) = inner.repo.delete_output_plan(job_id).await {
+        log_database_error("delete_output_plan", &error);
+    }
+}
+
+/// Removes job-owned temporary artifacts and clears the job's tracking and
+/// output-plan rows. Never removes completed final files, protected artifacts
+/// of other jobs, symlinks, directories, or files outside the destination.
+async fn cleanup_job_artifacts_managed(
+    inner: &Inner,
+    job: &DownloadJob,
+    extra_final: Option<&Path>,
+    predicted_stem: Option<&str>,
+) {
+    let Some(dest_dir) = job.dest_dir.as_deref().map(PathBuf::from) else {
+        cleanup_artifact_rows(inner, &job.id).await;
+        return;
+    };
+    let stem = match predicted_stem {
+        Some(stem) => Some(stem.to_owned()),
+        None => match inner.repo.get_output_plan(&job.id).await {
+            Ok(plan) => plan.map(|plan| plan.predicted_stem),
+            Err(error) => {
+                log_database_error("load_output_plan", &error);
+                None
+            }
+        },
+    };
+    let tracked: Vec<String> = match inner.repo.list_artifacts(&job.id).await {
+        Ok(rows) => rows.into_iter().map(|row| row.file_name).collect(),
+        Err(error) => {
+            log_database_error("list_artifacts", &error);
+            Vec::new()
+        }
+    };
+    let dest_text = job.dest_dir.clone().unwrap_or_default();
+    let protected: Vec<String> = match inner
+        .repo
+        .list_protected_artifact_names(&job.id, &dest_text)
+        .await
+    {
+        Ok(names) => names,
+        Err(error) => {
+            log_database_error("list_protected_artifacts", &error);
+            Vec::new()
+        }
+    };
+    let outcome = download_artifacts::cleanup_artifacts_fs(
+        &dest_dir,
+        &job.video_id,
+        stem.as_deref(),
+        &tracked,
+        &protected,
+        extra_final,
+    );
+    if outcome.removed > 0 {
+        tracing::info!(
+            job_id = %job.id,
+            removed_files = outcome.removed,
+            "removed job-owned partial artifacts"
+        );
+    }
+    cleanup_artifact_rows(inner, &job.id).await;
+}
+
 fn planner_error_code(error: &OutputPlannerError) -> ErrorCode {
     error.code()
 }
@@ -1477,90 +1938,6 @@ fn classify_io_error(error: &std::io::Error) -> ErrorCode {
         std::io::ErrorKind::PermissionDenied => ErrorCode::PermissionDenied,
         _ => ErrorCode::Internal,
     }
-}
-
-/// Removes job-owned partial artifacts for a job inside its destination dir.
-fn cleanup_job_artifacts_for_job(job: &DownloadJob, extra_final: Option<&Path>) {
-    let Some(dest_dir) = job.dest_dir.as_deref() else {
-        return;
-    };
-    let removed = cleanup_job_artifacts(Path::new(dest_dir), &job.video_id, extra_final);
-    if removed > 0 {
-        tracing::info!(
-            job_id = %job.id,
-            removed_files = removed,
-            "removed job-owned partial artifacts"
-        );
-    }
-}
-
-/// Removes regular `*.part` files directly inside `dest_dir` whose name carries
-/// the job's `[<video_id>]` marker, plus an optional verified job output file.
-///
-/// The destination and optional output file are canonicalized: symlinks and
-/// paths outside `dest_dir` are never followed or removed. Returns the number
-/// of files removed.
-fn cleanup_job_artifacts(dest_dir: &Path, video_id: &str, extra_file: Option<&Path>) -> usize {
-    if !dest_dir.is_absolute() || dest_dir.parent().is_none() {
-        return 0;
-    }
-    let Ok(canonical_dest) = fs::canonicalize(dest_dir) else {
-        return 0;
-    };
-    if !canonical_dest.is_dir() {
-        return 0;
-    }
-
-    let mut removed = 0;
-    if let Ok(entries) = fs::read_dir(&canonical_dest) {
-        for entry in entries.flatten() {
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            if !file_type.is_file() {
-                continue;
-            }
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if is_job_partial_file(&name, video_id) && fs::remove_file(entry.path()).is_ok() {
-                removed += 1;
-            }
-        }
-    }
-
-    if let Some(extra_file) = extra_file
-        && remove_verified_job_output(&canonical_dest, extra_file)
-    {
-        removed += 1;
-    }
-    removed
-}
-
-fn is_job_partial_file(file_name: &str, video_id: &str) -> bool {
-    if !file_name.ends_with(".part") {
-        return false;
-    }
-    let marker = format!("[{video_id}]");
-    file_name.contains(&marker)
-}
-
-fn remove_verified_job_output(canonical_dest: &Path, candidate: &Path) -> bool {
-    if !candidate.is_absolute() {
-        return false;
-    }
-    let Ok(metadata) = fs::symlink_metadata(candidate) else {
-        return false;
-    };
-    if !metadata.file_type().is_file() {
-        return false;
-    }
-    let Ok(canonical_candidate) = fs::canonicalize(candidate) else {
-        return false;
-    };
-    if canonical_candidate == canonical_dest || !canonical_candidate.starts_with(canonical_dest) {
-        return false;
-    }
-    fs::remove_file(&canonical_candidate).is_ok()
 }
 
 /// Aggregated progress snapshot persisted in the job row and emitted in events.
@@ -1769,6 +2146,7 @@ async fn progress_writer_loop(
     playlist_id: Option<String>,
     tracker: Arc<ProgressTracker>,
     interval: Duration,
+    artifacts: Arc<ArtifactSync>,
 ) {
     loop {
         let step = {
@@ -1780,6 +2158,7 @@ async fn progress_writer_loop(
                 snapshot,
                 stop_after,
             } => {
+                artifacts.sync(&inner).await;
                 apply_progress_update(&inner, &job_id, playlist_id.as_deref(), &snapshot).await;
                 if stop_after {
                     break;
@@ -2095,30 +2474,37 @@ mod tests {
 
     #[test]
     fn cleanup_removes_only_job_owned_partials_and_verified_extra_output() {
+        use crate::domain::download_artifact::{ArtifactKind, classify_job_artifact_name};
+
         let temp = TempDir::new("cleanup");
         let dest = temp.path().join("dest");
         fs::create_dir_all(&dest).expect("create dest");
         let video_id = "jNQXAC9IVRw";
         let job_part = dest.join("Me at the zoo [jNQXAC9IVRw].mp4.part");
+        let fragment = dest.join("Me at the zoo [jNQXAC9IVRw].f137.mp4.part");
         let other_part = dest.join("Other video [_OBlgSz8sSM].mp4.part");
         let user_file = dest.join("notes.txt");
         let unrelated = temp.path().join("outside.mp4");
         let extra = dest.join("Me at the zoo [jNQXAC9IVRw].mp4");
         fs::write(&job_part, b"partial").expect("write job part");
+        fs::write(&fragment, b"fragment").expect("write fragment");
         fs::write(&other_part, b"other").expect("write other part");
         fs::write(&user_file, b"notes").expect("write user file");
         fs::write(&unrelated, b"outside").expect("write outside file");
         fs::write(&extra, b"final").expect("write extra final");
 
-        assert!(is_job_partial_file(
-            "Me at the zoo [jNQXAC9IVRw].mp4.part",
-            video_id
-        ));
-        assert!(!is_job_partial_file(
-            "Other video [_OBlgSz8sSM].mp4.part",
-            video_id
-        ));
-        assert!(!is_job_partial_file("jNQXAC9IVRw.mp4", video_id));
+        assert_eq!(
+            classify_job_artifact_name("Me at the zoo [jNQXAC9IVRw].mp4.part", video_id, None),
+            Some(ArtifactKind::Partial)
+        );
+        assert_eq!(
+            classify_job_artifact_name("Other video [_OBlgSz8sSM].mp4.part", video_id, None),
+            None
+        );
+        assert_eq!(
+            classify_job_artifact_name("jNQXAC9IVRw.mp4", video_id, None),
+            None
+        );
 
         #[cfg(unix)]
         {
@@ -2127,9 +2513,17 @@ mod tests {
             let _ = symlink(&unrelated, &link);
         }
 
-        let removed = cleanup_job_artifacts(&dest, video_id, Some(&extra));
-        assert!(removed >= 2);
+        let outcome = download_artifacts::cleanup_artifacts_fs(
+            &dest,
+            video_id,
+            Some("Me at the zoo [jNQXAC9IVRw]"),
+            &["Me at the zoo [jNQXAC9IVRw].mp4.part".to_owned()],
+            &[],
+            Some(&extra),
+        );
+        assert_eq!(outcome.removed, 3, "part + fragment + extra, not symlink");
         assert!(!job_part.exists());
+        assert!(!fragment.exists());
         assert!(!extra.exists());
         assert!(other_part.exists());
         assert!(user_file.exists());
@@ -2137,10 +2531,15 @@ mod tests {
 
         // Paths escaping the destination are never removed even when passed as
         // the extra output candidate.
-        assert!(!remove_verified_job_output(
-            &fs::canonicalize(&dest).expect("canonical dest"),
-            &unrelated
-        ));
+        let escaped = download_artifacts::cleanup_artifacts_fs(
+            &dest,
+            video_id,
+            None,
+            &[],
+            &[],
+            Some(&unrelated),
+        );
+        assert_eq!(escaped.removed, 0);
         assert!(unrelated.exists());
     }
 

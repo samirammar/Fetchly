@@ -141,6 +141,7 @@ tests use this env to verify that pause/cancel/shutdown actually terminate the e
 | `-o <template>` / `--output <template>` | Output template. Relative paths resolve under `-P` (or the current directory). Defaults: `%(id)s.%(ext)s` for single videos; `%(playlist_index)03d - %(title)s [%(id)s].%(ext)s` for playlists. |
 | `--print <spec>` | When `<spec>` contains `filepath` (for example `after_move:filepath`), prints `filepath=<absolute path>` after each completed file. |
 | `--ignore-errors` | Continue with remaining playlist items after a failed item in `partial-playlist`. |
+| `--continue` | Resume semantics for `success`/`slow`/playlist download scenarios (T-404): if `<output>.part` already exists as a valid non-empty prefix of `sample.mp4`, append the remaining bytes and emit only progress steps beyond the existing prefix; corrupt/non-prefix or zero-byte partial data is discarded and the download restarts deterministically from byte zero. Without `--continue` the `.part` is always rewritten from the start. |
 | `--dump-single-json` | Metadata mode: prints fixture JSON instead of downloading (see below). |
 | `--flat-playlist` | Accepted for yt-dlp compatibility (combine with `--dump-single-json` for playlist/search JSON). |
 | `--pid-file <path>` | PID file written by `sleep-child` and passed through by `spawn-child` for process-tree tests; in download mode the engine writes its own PID here (or to `FETCHLY_FAKE_ENGINE_PID_FILE` when the flag is absent; the flag wins). Also `--pid-file=<path>`. |
@@ -182,6 +183,11 @@ With `--dump-single-json`, the engine prints fixture JSON and exits `0`:
   existing final path and renames the `.part` file to the final name; the final path never
   exists before completion. `failure` creates no files. `cancel` leaves only
   `<output>.part` (at most 90 % of the sample) and never a final file.
+- With `--continue` (always passed by the production download adapter), the engine resumes a
+  valid existing `.part` prefix by appending the remaining sample bytes and skipping progress
+  steps already covered by the prefix. A corrupt/non-prefix or zero-byte `.part` is discarded
+  and restarted from byte zero, modeling a resumable engine's safe restart-from-scratch
+  behavior. Without `--continue` the `.part` file is always rewritten from the start.
 - `filepath=<path>` is printed only when `--print` contains `filepath`; paths are lexically
   normalized absolute paths (no symlink resolution), so they compare predictably across
   platforms using `Path`/`PathBuf`.
@@ -272,5 +278,11 @@ FETCHLY_FAKE_ENGINE_SCENARIO=failure \
   `src-tauri/tests/output_planner.rs` for the T-304 planner tests
   (safe/conflict-free naming and planned playlist folders with the fake
   engine, repository-backed duplicate checks, manager duplicate blocking and
-  overwrite avoidance), and `src-tauri/tests/offline_fixtures.rs` for
-  classifier fixture tests.
+  overwrite avoidance), `src-tauri/tests/resume_reconciliation.rs` for the
+  T-404 resume/startup-reconciliation tests (stale running rows reconciled to
+  paused with no auto-start/events, graceful shutdown and hard-crash re-init on
+  the same DB/folder, explicit resume reusing the same template with
+  `--continue` and deterministic prefix continuation, corrupt/zero-byte
+  partial safe restart/cleanup preserving unrelated files, tracked
+  fragment/sidecar cancel cleanup with playlist-peer isolation), and
+  `src-tauri/tests/offline_fixtures.rs` for classifier fixture tests.

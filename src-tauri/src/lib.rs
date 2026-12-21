@@ -22,7 +22,7 @@ use crate::app::commands::youtube as youtube_commands;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let state = match tauri::async_runtime::block_on(AppState::initialize(app.handle())) {
@@ -59,6 +59,18 @@ pub fn run() {
             downloads_commands::playlist_retry_failed,
             downloads_commands::playlist_summary,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        // Graceful app-exit shutdown (T-404): pause active downloads with the
+        // `interrupted_by_shutdown` reason and terminate their processes while
+        // keeping `.part` files/output plans for an explicit resume. Hard
+        // crashes are covered by startup reconciliation on the next launch.
+        if let tauri::RunEvent::Exit = event
+            && let Some(state) = app_handle.try_state::<AppState>()
+        {
+            tauri::async_runtime::block_on(state.downloads().shutdown());
+        }
+    });
 }

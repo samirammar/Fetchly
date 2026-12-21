@@ -97,9 +97,12 @@ impl AppState {
             DEFAULT_SUMMARY_INTERVAL,
         ));
         // Constructing the download manager does not start the scheduler or scan
-        // persisted jobs; nothing is auto-resumed at startup (T-404 owns
-        // reconciliation). Playlist summary events observe manager updates
-        // through the tracker hook.
+        // persisted jobs; nothing is auto-started. T-404 startup reconciliation
+        // runs here before any command/scheduler can observe state: stale
+        // `running` rows become `paused` (interrupted by app shutdown) with no
+        // events, while queued/paused/completed/failed/canceled jobs stay
+        // untouched. Playlist summary events observe manager updates through
+        // the tracker hook.
         let observer: Arc<dyn JobEventObserver> = playlist_tracker.clone();
         let downloads = DownloadManager::new(
             pool.clone(),
@@ -108,6 +111,7 @@ impl AppState {
             Arc::clone(&events),
         )
         .with_job_observer(observer);
+        downloads.reconcile_startup_state().await?;
         Ok(Self {
             pool,
             settings,
@@ -162,6 +166,7 @@ impl AppState {
             Arc::clone(&events),
         )
         .with_job_observer(observer);
+        downloads.reconcile_startup_state().await?;
         Ok(Self {
             pool,
             settings,
