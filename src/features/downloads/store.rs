@@ -20,15 +20,17 @@
 
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fetchly_shared::{
     ApiError, DownloadJob, DownloadProgressEvent, DownloadStage, DownloadStateEvent,
-    DownloadStatus, ErrorCode,
+    DownloadStatus, ErrorCode, PlaylistSummary,
 };
 use leptos::prelude::*;
 
 use crate::ipc::{DownloadEvent, DownloadEventSubscription};
+
+use super::playlist_group::group_action_availability;
 
 /// Maximum number of manual retries per job (matches core `DEFAULT_MAX_RETRIES`).
 pub const MAX_JOB_RETRIES: u32 = 3;
@@ -64,6 +66,47 @@ impl JobAction {
     pub const fn requires_confirmation(self) -> bool {
         matches!(self, Self::Cancel)
     }
+}
+
+/// A bulk action exposed on a playlist group card (wired to the T-402 group
+/// commands with only the playlist ID).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PlaylistGroupAction {
+    /// Pause queued/running group items.
+    Pause,
+    /// Resume paused group items.
+    Resume,
+    /// Cancel queued/running/paused group items (confirmed first).
+    Cancel,
+    /// Retry failed group items within the bounded retry count.
+    RetryFailed,
+}
+
+impl PlaylistGroupAction {
+    /// Visible button label (placeholder until T-602).
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Pause => "Pause",
+            Self::Resume => "Resume",
+            Self::Cancel => "Cancel",
+            Self::RetryFailed => "Retry failed",
+        }
+    }
+
+    /// Only `Cancel` opens an explicit confirmation dialog.
+    pub const fn requires_confirmation(self) -> bool {
+        matches!(self, Self::Cancel)
+    }
+}
+
+/// A group action currently awaiting its command response.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PendingGroupAction {
+    /// Action being executed.
+    pub action: PlaylistGroupAction,
+    /// Summary revision when the action started (guards stale summary
+    /// responses when a newer summary event already arrived).
+    pub started_revision: u64,
 }
 
 /// Actions that are valid for a job's current status.
@@ -414,6 +457,11 @@ pub struct PendingAction {
 pub struct DownloadsState {
     load: LoadState,
     jobs: JobsState,
+    playlist_summaries: BTreeMap<String, PlaylistSummary>,
+    summary_revisions: BTreeMap<String, u64>,
+    summary_errors: BTreeMap<String, ApiError>,
+    summary_pending: BTreeSet<String>,
+    pending_groups: BTreeMap<String, PendingGroupAction>,
     filter: DownloadFilter,
     pending: BTreeMap<String, PendingAction>,
     action_error: Option<ApiError>,
@@ -433,6 +481,11 @@ impl DownloadsState {
         Self {
             load: LoadState::Loading,
             jobs: JobsState::default(),
+            playlist_summaries: BTreeMap::new(),
+            summary_revisions: BTreeMap::new(),
+            summary_errors: BTreeMap::new(),
+            summary_pending: BTreeSet::new(),
+            pending_groups: BTreeMap::new(),
             filter: DownloadFilter::All,
             pending: BTreeMap::new(),
             action_error: None,
@@ -449,6 +502,52 @@ impl DownloadsState {
     /// Ordered job entries.
     pub fn jobs(&self) -> &JobsState {
         &self.jobs
+    }
+
+    /// Stored playlist group summaries keyed by playlist ID.
+    pub fn playlist_summaries(&self) -> &BTreeMap<String, PlaylistSummary> {
+        &self.playlist_summaries
+    }
+
+    /// Stored summary for one playlist group, if any.
+    pub fn playlist_summary(&self, playlist_id: &str) -> Option<&PlaylistSummary> {
+        self.playlist_summaries.get(playlist_id)
+    }
+
+    /// Non-blocking summary-fetch error for one playlist group, if any.
+    pub fn playlist_summary_error(&self, playlist_id: &str) -> Option<&ApiError> {
+        self.summary_errors.get(playlist_id)
+    }
+
+    /// Whether a summary fetch is currently in flight for a group.
+    pub fn playlist_summary_pending(&self, playlist_id: &str) -> bool {
+        self.summary_pending.contains(playlist_id)
+    }
+
+    /// Pending group action for a playlist group, if a command is in flight.
+    pub fn pending_group_action(&self, playlist_id: &str) -> Option<PlaylistGroupAction> {
+        self.pending_groups
+            .get(playlist_id)
+            .map(|pending| pending.action)
+    }
+
+    /// Unique playlist IDs present in persisted jobs that have no stored
+    /// summary yet (used to fetch a safe fallback summary once per group).
+    pub fn playlist_ids_missing_summary(&self) -> Vec<String> {
+        let mut seen = BTreeSet::new();
+        let mut ids = Vec::new();
+        for entry in self.jobs.entries() {
+            let Some(playlist_id) = entry.job.playlist_id.as_deref() else {
+                continue;
+            };
+            if self.playlist_summaries.contains_key(playlist_id) {
+                continue;
+            }
+            if seen.insert(playlist_id.to_string()) {
+                ids.push(playlist_id.to_string());
+            }
+        }
+        ids
     }
 
     /// Active filter tab.
@@ -494,6 +593,11 @@ impl DownloadsState {
         self.generation = self.generation.saturating_add(1);
         self.load = LoadState::Loading;
         self.jobs = JobsState::default();
+        self.playlist_summaries.clear();
+        self.summary_revisions.clear();
+        self.summary_errors.clear();
+        self.summary_pending.clear();
+        self.pending_groups.clear();
         self.pending.clear();
         self.action_error = None;
         self.buffered_events.clear();
@@ -524,6 +628,11 @@ impl DownloadsState {
             }
             Err(error) => {
                 self.jobs = JobsState::default();
+                self.playlist_summaries.clear();
+                self.summary_revisions.clear();
+                self.summary_errors.clear();
+                self.summary_pending.clear();
+                self.pending_groups.clear();
                 self.pending.clear();
                 self.buffered_events.clear();
                 self.load = LoadState::Error(error);
@@ -532,15 +641,23 @@ impl DownloadsState {
         }
     }
 
+    fn apply_summary_event(&mut self, summary: PlaylistSummary) {
+        let playlist_id = summary.playlist_id.clone();
+        self.playlist_summaries.insert(playlist_id.clone(), summary);
+        self.summary_revisions
+            .entry(playlist_id.clone())
+            .and_modify(|revision| *revision = revision.saturating_add(1))
+            .or_insert(1);
+        self.summary_errors.remove(&playlist_id);
+        self.summary_pending.remove(&playlist_id);
+    }
+
     /// Applies one decoded event from `subscribe_download_events`.
     ///
-    /// Returns `true` when the event was applied immediately to the job list
-    /// (or buffered while loading returns `false`). Playlist summaries and
-    /// events arriving in the error state are ignored.
+    /// Returns `true` when the event was applied immediately to the job list /
+    /// playlist summaries (or buffered while loading returns `false`). Events
+    /// arriving in the error state are ignored.
     pub fn apply_event(&mut self, event: DownloadEvent) -> bool {
-        if let DownloadEvent::PlaylistSummary(_) = &event {
-            return false;
-        }
         match self.load {
             LoadState::Loading => {
                 self.buffer_event(event);
@@ -549,7 +666,10 @@ impl DownloadsState {
             LoadState::Ready => match event {
                 DownloadEvent::Progress(progress) => self.jobs.apply_progress(&progress),
                 DownloadEvent::State(state) => self.jobs.apply_state(&state),
-                DownloadEvent::PlaylistSummary(_) => false,
+                DownloadEvent::PlaylistSummary(event) => {
+                    self.apply_summary_event(event.summary);
+                    true
+                }
             },
             LoadState::Error(_) => false,
         }
@@ -639,6 +759,171 @@ impl DownloadsState {
     pub fn dismiss_action_error(&mut self) -> bool {
         self.action_error.take().is_some()
     }
+
+    /// Marks a missing playlist summary fetch as in flight.
+    ///
+    /// Returns `false` when the store is not ready, a summary is already
+    /// available, or a fetch for this group is already pending.
+    pub fn begin_summary_fetch(&mut self, playlist_id: &str) -> bool {
+        if playlist_id.is_empty()
+            || !matches!(self.load, LoadState::Ready)
+            || self.playlist_summaries.contains_key(playlist_id)
+            || self.summary_pending.contains(playlist_id)
+        {
+            return false;
+        }
+        self.summary_pending.insert(playlist_id.to_owned());
+        self.summary_errors.remove(playlist_id);
+        true
+    }
+
+    /// Completes a fallback summary fetch for the active load generation.
+    ///
+    /// - `Ok(summary)`: applies only when no newer summary (by `updatedAt`) is
+    ///   already stored, so a late fetch response can never overwrite a fresher
+    ///   `playlist://summary` event.
+    /// - `Err(error)`: stored as a non-blocking per-group error only when no
+    ///   summary has arrived in the meantime.
+    ///
+    /// Returns `false` for stale generations or non-ready states.
+    pub fn complete_summary_fetch(
+        &mut self,
+        generation: u64,
+        playlist_id: &str,
+        result: Result<PlaylistSummary, ApiError>,
+    ) -> bool {
+        if generation != self.generation || !matches!(self.load, LoadState::Ready) {
+            return false;
+        }
+        self.summary_pending.remove(playlist_id);
+        match result {
+            Ok(summary) => {
+                if summary.playlist_id != playlist_id {
+                    self.summary_errors
+                        .insert(playlist_id.to_owned(), ApiError::new(ErrorCode::Internal));
+                    return true;
+                }
+                let should_apply = match self.playlist_summaries.get(playlist_id) {
+                    None => true,
+                    Some(current) => should_apply_fetched_summary(current, &summary),
+                };
+                if should_apply {
+                    self.playlist_summaries
+                        .insert(playlist_id.to_owned(), summary);
+                    self.summary_revisions
+                        .entry(playlist_id.to_owned())
+                        .and_modify(|revision| *revision = revision.saturating_add(1))
+                        .or_insert(1);
+                }
+                self.summary_errors.remove(playlist_id);
+                true
+            }
+            Err(error) => {
+                if !self.playlist_summaries.contains_key(playlist_id) {
+                    self.summary_errors.insert(playlist_id.to_owned(), error);
+                }
+                true
+            }
+        }
+    }
+
+    /// Starts a valid playlist group action and returns it.
+    ///
+    /// Rejects unknown groups, actions that are not applicable to the group's
+    /// real job states, and duplicate actions while one is already in flight.
+    pub fn begin_group_action(
+        &mut self,
+        playlist_id: &str,
+        action: PlaylistGroupAction,
+    ) -> Option<PendingGroupAction> {
+        if self.pending_groups.contains_key(playlist_id) {
+            return None;
+        }
+        let jobs: Vec<&DownloadJob> = self
+            .jobs
+            .entries()
+            .iter()
+            .filter(|entry| entry.job.playlist_id.as_deref() == Some(playlist_id))
+            .map(|entry| &entry.job)
+            .collect();
+        if jobs.is_empty() && !self.playlist_summaries.contains_key(playlist_id) {
+            return None;
+        }
+        if !group_action_availability(&jobs).is_available(action) {
+            return None;
+        }
+        let started_revision = self
+            .summary_revisions
+            .get(playlist_id)
+            .copied()
+            .unwrap_or(0);
+        let pending = PendingGroupAction {
+            action,
+            started_revision,
+        };
+        self.pending_groups.insert(playlist_id.to_owned(), pending);
+        self.action_error = None;
+        Some(pending)
+    }
+
+    /// Completes a pending playlist group action with its command summary.
+    ///
+    /// - `Ok(summary)`: clears pending; applies the returned summary only when
+    ///   no newer summary event/revision arrived since the action started (or
+    ///   when no summary was stored yet). A summary for another playlist ID is
+    ///   rejected with a safe internal error.
+    /// - `Err(error)`: clears pending and records a dismissible safe error.
+    pub fn complete_group_action(
+        &mut self,
+        playlist_id: &str,
+        action: PlaylistGroupAction,
+        result: Result<PlaylistSummary, ApiError>,
+    ) -> bool {
+        let Some(pending) = self.pending_groups.get(playlist_id).copied() else {
+            return false;
+        };
+        if pending.action != action {
+            return false;
+        }
+        self.pending_groups.remove(playlist_id);
+        match result {
+            Ok(summary) => {
+                if summary.playlist_id != playlist_id {
+                    self.action_error = Some(ApiError::new(ErrorCode::Internal));
+                    return true;
+                }
+                let current_revision = self
+                    .summary_revisions
+                    .get(playlist_id)
+                    .copied()
+                    .unwrap_or(0);
+                let has_current = self.playlist_summaries.contains_key(playlist_id);
+                if !has_current || current_revision == pending.started_revision {
+                    self.playlist_summaries
+                        .insert(playlist_id.to_owned(), summary);
+                    self.summary_revisions
+                        .insert(playlist_id.to_owned(), current_revision.saturating_add(1));
+                    self.summary_errors.remove(playlist_id);
+                }
+                true
+            }
+            Err(error) => {
+                self.action_error = Some(error);
+                true
+            }
+        }
+    }
+}
+
+/// Whether a fallback fetch summary is newer than the currently stored one.
+///
+/// ISO-8601 UTC timestamps sort lexicographically; empty timestamps never
+/// suppress an update.
+fn should_apply_fetched_summary(current: &PlaylistSummary, incoming: &PlaylistSummary) -> bool {
+    if current.updated_at.is_empty() || incoming.updated_at.is_empty() {
+        return true;
+    }
+    incoming.updated_at >= current.updated_at
 }
 
 /// Minimal handle abstraction so subscription-slot cleanup can be tested on
@@ -807,6 +1092,56 @@ impl DownloadsStore {
         self.state.update(|state| {
             let _ = state.dismiss_action_error();
         });
+    }
+
+    /// Marks a missing playlist summary fetch as in flight.
+    pub fn begin_summary_fetch(&self, playlist_id: &str) -> bool {
+        let mut started = false;
+        self.state.update(|state| {
+            started = state.begin_summary_fetch(playlist_id);
+        });
+        started
+    }
+
+    /// Completes a fallback summary fetch.
+    pub fn complete_summary_fetch(
+        &self,
+        generation: u64,
+        playlist_id: &str,
+        result: Result<PlaylistSummary, ApiError>,
+    ) -> bool {
+        let mut completed = false;
+        self.state.update(|state| {
+            completed = state.complete_summary_fetch(generation, playlist_id, result);
+        });
+        completed
+    }
+
+    /// Marks a valid playlist group action pending.
+    pub fn begin_group_action(
+        &self,
+        playlist_id: &str,
+        action: PlaylistGroupAction,
+    ) -> Option<PendingGroupAction> {
+        let mut started = None;
+        self.state.update(|state| {
+            started = state.begin_group_action(playlist_id, action);
+        });
+        started
+    }
+
+    /// Completes a pending playlist group action with its command summary.
+    pub fn complete_group_action(
+        &self,
+        playlist_id: &str,
+        action: PlaylistGroupAction,
+        result: Result<PlaylistSummary, ApiError>,
+    ) -> bool {
+        let mut completed = false;
+        self.state.update(|state| {
+            completed = state.complete_group_action(playlist_id, action, result);
+        });
+        completed
     }
 }
 
@@ -1101,30 +1436,67 @@ mod tests {
     }
 
     #[test]
-    fn playlist_summary_events_are_ignored() {
+    fn playlist_summary_events_update_group_summaries_without_touching_jobs() {
         let mut state = ready_state(vec![job(
             ID_A,
             DownloadStatus::Queued,
             "2026-12-21T00:00:00.000Z",
         )]);
-        let summary = DownloadEvent::PlaylistSummary(PlaylistSummaryEvent {
-            summary: PlaylistSummary {
-                playlist_id: "PLfetchlyTestSmall01".into(),
-                title: None,
-                total: 0,
-                queued: 0,
-                running: 0,
-                paused: 0,
-                completed: 0,
-                failed: 0,
-                canceled: 0,
-                skipped: 0,
-                overall_progress: None,
-                updated_at: String::new(),
-            },
+        let summary = sample_summary("PLfetchlyTestSmall01", 5, 1);
+        let event = DownloadEvent::PlaylistSummary(PlaylistSummaryEvent {
+            summary: summary.clone(),
         });
-        assert!(!state.apply_event(summary));
+        assert!(state.apply_event(event));
         assert_eq!(state.jobs().len(), 1);
+        assert_eq!(
+            state.playlist_summary("PLfetchlyTestSmall01"),
+            Some(&summary)
+        );
+        assert!(
+            state
+                .playlist_summary_error("PLfetchlyTestSmall01")
+                .is_none()
+        );
+        assert!(!state.playlist_summary_pending("PLfetchlyTestSmall01"));
+        // A newer summary replaces the stored value and clears any error.
+        let mut newer = summary.clone();
+        newer.completed = 2;
+        newer.updated_at = "2026-12-21T00:00:05.000Z".into();
+        assert!(
+            state.apply_event(DownloadEvent::PlaylistSummary(PlaylistSummaryEvent {
+                summary: newer.clone()
+            }))
+        );
+        assert_eq!(state.playlist_summary("PLfetchlyTestSmall01"), Some(&newer));
+    }
+
+    fn sample_summary(playlist_id: &str, total: u32, skipped: u32) -> PlaylistSummary {
+        PlaylistSummary {
+            playlist_id: playlist_id.into(),
+            title: Some("Playlist".into()),
+            total,
+            queued: total.saturating_sub(skipped),
+            running: 0,
+            paused: 0,
+            completed: 0,
+            failed: 0,
+            canceled: 0,
+            skipped,
+            overall_progress: Some(0.25),
+            updated_at: "2026-12-21T00:00:02.000Z".into(),
+        }
+    }
+
+    fn playlist_job(
+        id: &str,
+        playlist_id: &str,
+        playlist_index: u32,
+        status: DownloadStatus,
+    ) -> DownloadJob {
+        let mut job = job(id, status, "2026-12-21T00:00:00.000Z");
+        job.playlist_id = Some(playlist_id.into());
+        job.playlist_index = Some(playlist_index);
+        job
     }
 
     #[test]
@@ -1574,5 +1946,246 @@ mod tests {
         assert!(!state.load().is_loading());
         assert_eq!(state.load().error(), Some(&error));
         assert_eq!(state.counts(), FilterCounts::default());
+    }
+
+    #[test]
+    fn summary_events_buffer_during_loading_and_missing_groups_are_detected() {
+        let playlist_id = "PLfetchlyTestSmall01";
+        let mut state = DownloadsState::new();
+        let generation = state.begin_initial_load();
+        let summary = sample_summary(playlist_id, 3, 1);
+        let event = DownloadEvent::PlaylistSummary(PlaylistSummaryEvent {
+            summary: summary.clone(),
+        });
+        // Buffered while loading, replayed over the snapshot.
+        assert!(!state.apply_event(event));
+        assert!(state.playlist_summary(playlist_id).is_none());
+        assert!(state.complete_initial_load(
+            generation,
+            Ok(vec![
+                playlist_job(ID_A, playlist_id, 1, DownloadStatus::Running),
+                playlist_job(ID_B, playlist_id, 2, DownloadStatus::Queued),
+                job(ID_C, DownloadStatus::Queued, "2026-12-21T00:00:02.000Z"),
+            ]),
+        ));
+        assert_eq!(state.playlist_summary(playlist_id), Some(&summary));
+        // Stored summary came from the event, so no fallback fetch is needed.
+        assert_eq!(state.playlist_ids_missing_summary(), Vec::<String>::new());
+
+        let state = ready_state(vec![
+            playlist_job(ID_A, playlist_id, 1, DownloadStatus::Running),
+            playlist_job(ID_B, playlist_id, 2, DownloadStatus::Paused),
+            job(ID_C, DownloadStatus::Queued, "2026-12-21T00:00:02.000Z"),
+        ]);
+        assert_eq!(state.playlist_ids_missing_summary(), vec![playlist_id]);
+    }
+
+    #[test]
+    fn fallback_summary_fetch_applies_newer_results_records_errors_and_guards_stale() {
+        let playlist_id = "PLfetchlyTestSmall01";
+        let mut state = ready_state(vec![
+            playlist_job(ID_A, playlist_id, 1, DownloadStatus::Running),
+            playlist_job(ID_B, playlist_id, 2, DownloadStatus::Completed),
+        ]);
+        let generation = state.generation();
+        assert!(
+            state
+                .playlist_ids_missing_summary()
+                .contains(&playlist_id.to_string())
+        );
+        assert!(state.begin_summary_fetch(playlist_id));
+        assert!(state.playlist_summary_pending(playlist_id));
+        assert!(
+            !state.begin_summary_fetch(playlist_id),
+            "duplicate fetch rejected"
+        );
+
+        // Stale generation is ignored and keeps pending state untouched.
+        let stale_result = sample_summary(playlist_id, 2, 0);
+        assert!(!state.complete_summary_fetch(
+            generation.saturating_sub(1),
+            playlist_id,
+            Ok(stale_result.clone())
+        ));
+        assert!(state.playlist_summary(playlist_id).is_none());
+        assert!(state.playlist_summary_pending(playlist_id));
+
+        let fetched = sample_summary(playlist_id, 3, 1);
+        assert!(state.complete_summary_fetch(generation, playlist_id, Ok(fetched.clone())));
+        assert_eq!(state.playlist_summary(playlist_id), Some(&fetched));
+        assert!(!state.playlist_summary_pending(playlist_id));
+        assert!(
+            !state.begin_summary_fetch(playlist_id),
+            "summary already present"
+        );
+
+        // A fetched summary older than an event summary is ignored.
+        let mut state = ready_state(vec![playlist_job(
+            ID_A,
+            playlist_id,
+            1,
+            DownloadStatus::Running,
+        )]);
+        let generation = state.generation();
+        assert!(state.begin_summary_fetch(playlist_id));
+        let mut event_summary = sample_summary(playlist_id, 3, 1);
+        event_summary.updated_at = "2026-12-21T00:00:10.000Z".into();
+        event_summary.completed = 2;
+        assert!(
+            state.apply_event(DownloadEvent::PlaylistSummary(PlaylistSummaryEvent {
+                summary: event_summary.clone(),
+            }))
+        );
+        let mut older_fetch = sample_summary(playlist_id, 5, 2);
+        older_fetch.updated_at = "2026-12-21T00:00:05.000Z".into();
+        assert!(state.complete_summary_fetch(generation, playlist_id, Ok(older_fetch)));
+        assert_eq!(state.playlist_summary(playlist_id), Some(&event_summary));
+
+        // Fetch errors are stored non-blockingly and cleared on retry.
+        let mut state = ready_state(vec![playlist_job(
+            ID_A,
+            playlist_id,
+            1,
+            DownloadStatus::Queued,
+        )]);
+        let generation = state.generation();
+        assert!(state.begin_summary_fetch(playlist_id));
+        assert!(state.complete_summary_fetch(
+            generation,
+            playlist_id,
+            Err(ApiError::new(ErrorCode::Network))
+        ));
+        assert_eq!(
+            state
+                .playlist_summary_error(playlist_id)
+                .map(|error| error.code),
+            Some(ErrorCode::Network)
+        );
+        assert!(state.begin_summary_fetch(playlist_id));
+        assert!(state.playlist_summary_error(playlist_id).is_none());
+        assert!(state.playlist_summary_pending(playlist_id));
+        // Mismatched summary playlist ID becomes a safe internal error.
+        let wrong = sample_summary("PLotherPlaylist001", 1, 0);
+        assert!(state.complete_summary_fetch(generation, playlist_id, Ok(wrong)));
+        assert_eq!(
+            state
+                .playlist_summary_error(playlist_id)
+                .map(|error| error.code),
+            Some(ErrorCode::Internal)
+        );
+        assert!(state.playlist_summary(playlist_id).is_none());
+    }
+
+    #[test]
+    fn group_actions_validate_apply_summaries_and_guard_stale_responses() {
+        let playlist_id = "PLfetchlyTestSmall01";
+        let mut state = ready_state(vec![
+            playlist_job(ID_A, playlist_id, 1, DownloadStatus::Running),
+            playlist_job(ID_B, playlist_id, 2, DownloadStatus::Queued),
+            playlist_job(ID_C, playlist_id, 3, DownloadStatus::Failed),
+        ]);
+        assert_eq!(
+            state.begin_group_action(playlist_id, PlaylistGroupAction::Resume),
+            None,
+            "no paused entries"
+        );
+        assert_eq!(
+            state.begin_group_action(playlist_id, PlaylistGroupAction::Cancel),
+            Some(PendingGroupAction {
+                action: PlaylistGroupAction::Cancel,
+                started_revision: 0,
+            })
+        );
+        assert_eq!(
+            state.begin_group_action(playlist_id, PlaylistGroupAction::Pause),
+            None,
+            "group action already pending"
+        );
+        let mut paused = sample_summary(playlist_id, 3, 0);
+        paused.running = 0;
+        paused.queued = 0;
+        paused.paused = 2;
+        paused.failed = 1;
+        assert!(state.complete_group_action(
+            playlist_id,
+            PlaylistGroupAction::Cancel,
+            Ok(paused.clone())
+        ));
+        assert_eq!(state.pending_group_action(playlist_id), None);
+        assert_eq!(state.playlist_summary(playlist_id), Some(&paused));
+        assert_eq!(
+            state.begin_group_action(playlist_id, PlaylistGroupAction::RetryFailed),
+            Some(PendingGroupAction {
+                action: PlaylistGroupAction::RetryFailed,
+                started_revision: 1,
+            })
+        );
+
+        // A newer summary event during an action must not be overwritten by a
+        // stale command response.
+        let mut state = ready_state(vec![playlist_job(
+            ID_A,
+            playlist_id,
+            1,
+            DownloadStatus::Running,
+        )]);
+        assert!(
+            state
+                .begin_group_action(playlist_id, PlaylistGroupAction::Pause)
+                .is_some()
+        );
+        let mut event_summary = sample_summary(playlist_id, 1, 0);
+        event_summary.running = 1;
+        event_summary.updated_at = "2026-12-21T00:00:20.000Z".into();
+        assert!(
+            state.apply_event(DownloadEvent::PlaylistSummary(PlaylistSummaryEvent {
+                summary: event_summary.clone(),
+            }))
+        );
+        let mut stale = sample_summary(playlist_id, 1, 0);
+        stale.running = 0;
+        stale.paused = 1;
+        stale.updated_at = "2026-12-21T00:00:10.000Z".into();
+        assert!(state.complete_group_action(playlist_id, PlaylistGroupAction::Pause, Ok(stale)));
+        assert_eq!(state.playlist_summary(playlist_id), Some(&event_summary));
+
+        // Command errors become dismissible action errors; mismatched IDs are
+        // rejected safely.
+        let mut state = ready_state(vec![playlist_job(
+            ID_A,
+            playlist_id,
+            1,
+            DownloadStatus::Running,
+        )]);
+        assert!(
+            state
+                .begin_group_action(playlist_id, PlaylistGroupAction::Cancel)
+                .is_some()
+        );
+        assert!(state.complete_group_action(
+            playlist_id,
+            PlaylistGroupAction::Cancel,
+            Err(ApiError::new(ErrorCode::Network))
+        ));
+        assert_eq!(
+            state.action_error().map(|error| error.code),
+            Some(ErrorCode::Network)
+        );
+        assert!(state.dismiss_action_error());
+        assert!(
+            state
+                .begin_group_action(playlist_id, PlaylistGroupAction::Cancel)
+                .is_some()
+        );
+        let wrong = sample_summary("PLotherPlaylist001", 1, 0);
+        assert!(state.complete_group_action(playlist_id, PlaylistGroupAction::Cancel, Ok(wrong)));
+        assert_eq!(
+            state.action_error().map(|error| error.code),
+            Some(ErrorCode::Internal)
+        );
+        assert_eq!(
+            state.begin_group_action("PLmissingPlaylist01", PlaylistGroupAction::Pause),
+            None
+        );
     }
 }

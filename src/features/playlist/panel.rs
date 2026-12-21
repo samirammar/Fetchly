@@ -13,9 +13,11 @@
 //! - Clicking a playable entry switches to `#/watch/<videoId>?list=<playlistId>`
 //!   without a reload, keeping the player/route in sync. `PlaylistPage` with
 //!   `auto_open_first` opens the first playable entry once the playlist loads.
-//! - “Download selected” and “Download all” pass a
-//!   [`PlaylistDownloadRequest`] to the T-403 download flow when handlers are
-//!   provided; until then they are disabled with a visible explanation.
+//! - “Download selected” and “Download all” open the T-403 playlist start
+//!   dialog with the loaded metadata and the matching selection (selected
+//!   original entry indexes or the whole playlist). The dialog previews what
+//!   will download/skip via `playlist_plan` and starts the download via
+//!   `download_start_playlist`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,41 +31,31 @@ use crate::app::router::{CurrentRoute, navigate_to_watch};
 use crate::components::{
     Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, Skeleton, SkeletonVariant,
 };
+use crate::features::watch::playlist_start_dialog::{PlaylistStartDialog, PlaylistStartTarget};
 use crate::features::watch::video_info::{error_guidance, error_title, format_duration};
 use crate::ipc;
 
 use super::selection::{
-    PlaylistDownloadMode, PlaylistDownloadRequest, SelectionAction, build_download_request,
-    display_entry_channel, display_entry_title, display_playlist_channel, display_playlist_title,
-    entry_navigation, entry_thumbnail_url, first_playable_entry, is_entry_playable,
-    playable_entry_count, playlist_count_label, reduce_selection, truncation_notice,
-    unavailable_reason_label,
+    PlaylistDownloadMode, SelectionAction, build_download_request, display_entry_channel,
+    display_entry_title, display_playlist_channel, display_playlist_title, entry_navigation,
+    entry_thumbnail_url, first_playable_entry, is_entry_playable, playable_entry_count,
+    playlist_count_label, reduce_selection, truncation_notice, unavailable_reason_label,
 };
 use super::state::{PlaylistLoadState, PlaylistRequest, PlaylistStateMachine};
 
-/// Visible explanation shown while playlist download handlers are not wired
-/// (T-403).
-pub const DOWNLOAD_NOT_WIRED_MESSAGE: &str =
-    "Playlist downloading is connected in T-403, so download actions are disabled for now.";
 /// Visible hint when no playable entry exists in the loaded playlist.
 pub const NO_PLAYABLE_ENTRIES_MESSAGE: &str =
     "No playable entries can be downloaded from this playlist.";
 /// Visible hint when the selected-download action has an empty selection.
 pub const NO_SELECTION_MESSAGE: &str = "Select at least one available entry to download.";
-/// Visible hint shown beneath the download actions when both handlers are
-/// wired but nothing is selected yet.
+/// Visible hint shown beneath the download actions when nothing is selected
+/// yet.
 pub const NO_SELECTION_HINT_MESSAGE: &str =
     "Select at least one available entry to enable Download selected, or use Download all.";
 
 /// Chooses the visible hint beneath the playlist download actions.
-pub fn download_hint_message(
-    both_actions_wired: bool,
-    playable_count: usize,
-    selected_count: usize,
-) -> Option<&'static str> {
-    if !both_actions_wired {
-        Some(DOWNLOAD_NOT_WIRED_MESSAGE)
-    } else if playable_count == 0 {
+pub fn download_hint_message(playable_count: usize, selected_count: usize) -> Option<&'static str> {
+    if playable_count == 0 {
         Some(NO_PLAYABLE_ENTRIES_MESSAGE)
     } else if selected_count == 0 {
         Some(NO_SELECTION_HINT_MESSAGE)
@@ -107,19 +99,27 @@ pub fn PlaylistPanel(
     /// load of a playlist.
     #[prop(optional)]
     auto_open_first: bool,
-    /// T-403 extension point for "Download selected".
-    #[prop(optional)]
-    on_download_selected: Option<UnsyncCallback<PlaylistDownloadRequest>>,
-    /// T-403 extension point for "Download all".
-    #[prop(optional)]
-    on_download_all: Option<UnsyncCallback<PlaylistDownloadRequest>>,
 ) -> impl IntoView {
     let machine = RwSignal::new(PlaylistStateMachine::new());
     let selection = RwSignal::new(super::selection::PlaylistSelection::new());
+    let start_dialog_target = RwSignal::new(Option::<PlaylistStartTarget>::None);
+    let start_dialog_open = Signal::derive(move || start_dialog_target.get().is_some());
+    let start_dialog_signal = Signal::derive(move || start_dialog_target.get());
+    let close_start_dialog = UnsyncCallback::<()>::new(move |()| start_dialog_target.set(None));
     let mounted = Arc::new(AtomicBool::new(true));
     on_cleanup({
         let mounted = Arc::clone(&mounted);
         move || mounted.store(false, Ordering::Relaxed)
+    });
+
+    // Close the playlist download dialog when the panel switches playlists.
+    Effect::new(move |_| {
+        let active_id = playlist_id.get();
+        if let Some(target) = start_dialog_target.get_untracked()
+            && target.playlist.id != active_id
+        {
+            start_dialog_target.set(None);
+        }
     });
 
     // Playlist ID -> metadata fetch state (race-safe generation IDs).
@@ -170,6 +170,7 @@ pub fn PlaylistPanel(
     let render_mounted = Arc::clone(&mounted);
 
     view! {
+        <>
         <section class="card playlist-panel" aria-label="Playlist">
             {move || {
                 let state = machine.with(|machine| machine.state().clone());
@@ -291,42 +292,33 @@ pub fn PlaylistPanel(
                         let select_disabled = playable_count == 0;
 
                         let selected_info = Arc::clone(&info);
-                        let download_selected = on_download_selected;
+                        let open_selected_dialog = UnsyncCallback::<()>::new(move |()| {
+                            let info = &selected_info;
+                            if let Some(request) = build_download_request(
+                                info,
+                                &selection.get_untracked(),
+                                PlaylistDownloadMode::Selected,
+                            ) && let Some(target) =
+                                PlaylistStartTarget::from_download_request(info, &request)
+                            {
+                                start_dialog_target.set(Some(target));
+                            }
+                        });
                         let download_selected_button = move || {
                             let count = selected_count.get();
-                            let wired = download_selected.is_some();
-                            let disabled = !wired || count == 0;
-                            let explanation = if !wired {
-                                Some(DOWNLOAD_NOT_WIRED_MESSAGE.to_string())
-                            } else if count == 0 {
-                                Some(NO_SELECTION_MESSAGE.to_string())
-                            } else {
-                                None
-                            };
+                            let disabled = count == 0;
+                            let explanation = (count == 0)
+                                .then(|| NO_SELECTION_MESSAGE.to_string());
                             let aria_label = explanation
                                 .as_ref()
                                 .map(|reason| format!("Download selected unavailable: {reason}"))
                                 .unwrap_or_else(|| "Download selected".to_string());
-                            let callback = download_selected
-                                .map(|handler| {
-                                    let info = Arc::clone(&selected_info);
-                                    UnsyncCallback::new(move |()| {
-                                        if let Some(request) = build_download_request(
-                                            &info,
-                                            &selection.get(),
-                                            PlaylistDownloadMode::Selected,
-                                        ) {
-                                            handler.run(request);
-                                        }
-                                    })
-                                })
-                                .unwrap_or_else(|| UnsyncCallback::new(|()| {}));
                             view! {
                                 <Button
                                     variant=ButtonVariant::Secondary
                                     disabled=disabled
                                     aria_label=aria_label
-                                    on_click=callback
+                                    on_click=open_selected_dialog
                                 >
                                     "Download selected"
                                 </Button>
@@ -334,57 +326,43 @@ pub fn PlaylistPanel(
                         };
 
                         let all_info = Arc::clone(&info);
-                        let download_all = on_download_all;
+                        let open_all_dialog = UnsyncCallback::<()>::new(move |()| {
+                            let info = &all_info;
+                            if let Some(request) = build_download_request(
+                                info,
+                                &selection.get_untracked(),
+                                PlaylistDownloadMode::AllAvailable,
+                            ) && let Some(target) =
+                                PlaylistStartTarget::from_download_request(info, &request)
+                            {
+                                start_dialog_target.set(Some(target));
+                            }
+                        });
                         let download_all_button = move || {
-                            let wired = download_all.is_some();
-                            let disabled = !wired || playable_count == 0;
-                            let explanation = if !wired {
-                                Some(DOWNLOAD_NOT_WIRED_MESSAGE.to_string())
-                            } else if playable_count == 0 {
-                                Some(NO_PLAYABLE_ENTRIES_MESSAGE.to_string())
-                            } else {
-                                None
-                            };
+                            let disabled = playable_count == 0;
+                            let explanation = (playable_count == 0)
+                                .then(|| NO_PLAYABLE_ENTRIES_MESSAGE.to_string());
                             let aria_label = explanation
                                 .as_ref()
                                 .map(|reason| format!("Download all unavailable: {reason}"))
                                 .unwrap_or_else(|| "Download all".to_string());
-                            let callback = download_all
-                                .map(|handler| {
-                                    let info = Arc::clone(&all_info);
-                                    UnsyncCallback::new(move |()| {
-                                        if let Some(request) = build_download_request(
-                                            &info,
-                                            &selection.get(),
-                                            PlaylistDownloadMode::AllAvailable,
-                                        ) {
-                                            handler.run(request);
-                                        }
-                                    })
-                                })
-                                .unwrap_or_else(|| UnsyncCallback::new(|()| {}));
                             view! {
                                 <Button
                                     variant=ButtonVariant::Primary
                                     disabled=disabled
                                     aria_label=aria_label
-                                    on_click=callback
+                                    on_click=open_all_dialog
                                 >
                                     "Download all"
                                 </Button>
                             }
                         };
 
-                        let hint_wired = download_selected.is_some() && download_all.is_some();
                         let download_hint = move || {
-                            download_hint_message(
-                                hint_wired,
-                                playable_count,
-                                selected_count.get(),
-                            )
-                            .map(|message| {
-                                view! { <p class="playlist-download-hint">{message}</p> }
-                            })
+                            download_hint_message(playable_count, selected_count.get())
+                                .map(|message| {
+                                    view! { <p class="playlist-download-hint">{message}</p> }
+                                })
                         };
 
                         let rows = info
@@ -471,6 +449,12 @@ pub fn PlaylistPanel(
                 }
             }}
         </section>
+        <PlaylistStartDialog
+            open=start_dialog_open
+            target=start_dialog_signal
+            on_close=close_start_dialog
+        />
+        </>
     }
 }
 
@@ -623,7 +607,7 @@ pub fn PlaylistPage() -> impl IntoView {
                 <p class="eyebrow">"Playlist"</p>
                 <h1 class="page-title">"YouTube playlist"</h1>
                 <p class="page-description">
-                    "Browse playlist entries, select videos for download, and jump to any available item. The first available entry starts automatically."
+                    "Browse playlist entries, select videos to download, preview what will download or be skipped, and jump to any available item. The first available entry starts automatically."
                 </p>
             </header>
 
@@ -659,19 +643,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn download_hint_covers_unwired_empty_selection_and_ready_states() {
+    fn download_hint_covers_empty_selection_and_ready_states() {
         assert_eq!(
-            download_hint_message(false, 3, 3),
-            Some(DOWNLOAD_NOT_WIRED_MESSAGE)
-        );
-        assert_eq!(
-            download_hint_message(true, 0, 0),
+            download_hint_message(0, 0),
             Some(NO_PLAYABLE_ENTRIES_MESSAGE)
         );
-        assert_eq!(
-            download_hint_message(true, 3, 0),
-            Some(NO_SELECTION_HINT_MESSAGE)
-        );
-        assert!(download_hint_message(true, 3, 1).is_none());
+        assert_eq!(download_hint_message(3, 0), Some(NO_SELECTION_HINT_MESSAGE));
+        assert!(download_hint_message(3, 1).is_none());
     }
 }

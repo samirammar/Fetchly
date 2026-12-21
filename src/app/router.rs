@@ -115,7 +115,7 @@ impl Route {
                 "Watch a YouTube video with the official embedded player and download it at a chosen quality."
             }
             Self::Playlist => {
-                "Playlist inspection, entry selection, and download planning arrive in T-207 and T-403."
+                "Browse playlist entries, select items, preview what will download, and start playlist downloads."
             }
             Self::Downloads => {
                 "Follow active downloads, pause or resume jobs, cancel transfers, and retry failures."

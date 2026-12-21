@@ -1,27 +1,31 @@
 //! Downloads page: initial snapshot load, live event updates, filter tabs,
-//! job cards, progress/speed/ETA, and status-dependent job actions (T-306).
+//! job cards, playlist group cards, progress/speed/ETA, and status-dependent
+//! job/group actions (T-306, extended by T-403).
 //!
 //! - On mount the page subscribes to `download://progress` / `download://state`
-//!   (`subscribe_download_events`) and loads the initial snapshot once through
-//!   `downloads_list`. Events arriving during the snapshot request are
-//!   buffered by the store and replayed; later updates are incremental by
-//!   `jobId` and never refetch the list.
-//! - Filter tabs (All / Active / Completed / Failed) expose counts and full
-//!   keyboard/ARIA tab semantics. Job cards render title/preset/status,
-//!   determinate or indeterminate progress, stage badges (`Muxing` /
-//!   `Processing`), speed, ETA, transferred bytes, safe error copy, retry
-//!   count, and only the actions valid for the job's state.
-//! - Actions call the T-305 IPC wrappers with only the job ID. Cancel opens an
-//!   explicit confirmation dialog built on the shared `Modal` (focus trap,
-//!   Escape, focus restoration). Command errors appear in a dismissible safe
-//!   `ErrorBanner`.
+//!   / `playlist://summary` (`subscribe_download_events`) and loads the initial
+//!   snapshot once through `downloads_list`. Events arriving during the
+//!   snapshot request are buffered by the store and replayed; later updates are
+//!   incremental and never refetch the list.
+//! - After the initial snapshot, playlist groups without a stored summary fetch
+//!   `playlist_summary` once per group as a safe fallback; failures are
+//!   non-blocking with a Retry action on the group card.
+//! - Filter tabs (All / Active / Completed / Failed) expose job counts and
+//!   full keyboard/ARIA tab semantics. Standalone jobs render as `JobCard`s;
+//!   jobs with a `playlistId` render grouped inside expandable, collapsed-by-
+//!   default `PlaylistGroupCard`s (chunked entry list: first 50 rendered, “Show
+//!   more” reveals the next 50).
+//! - Group actions call the T-402 wrappers with only the playlist ID; Cancel
+//!   opens a group-scoped confirmation built on the shared `Modal`. Individual
+//!   failed entries can retry through the T-305 `download_retry` wrapper with
+//!   only the job ID.
 //! - The subscription is explicitly unsubscribed on unmount; stale async
 //!   completions are ignored through generation IDs and a mount flag.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use fetchly_shared::{ApiError, DownloadStatus, FormatPreset};
+use fetchly_shared::{ApiError, DownloadStatus, FormatPreset, PlaylistSummary};
 use leptos::prelude::*;
 use leptos::reactive::owner::LocalStorage;
 use leptos::task::spawn_local;
@@ -39,9 +43,12 @@ use super::format::{
     job_error_key, job_error_message, preset_label, retry_count_label, status_css_class,
     status_label, status_wire,
 };
+use super::playlist_group::{
+    DownloadRow, PlaylistGroupActionRequest, PlaylistGroupCard, build_download_rows,
+};
 use super::store::{
-    DownloadFilter, DownloadsStore, EventSubscriptionSlot, JobAction, LoadState, actions_for_job,
-    retry_available,
+    DownloadFilter, DownloadsStore, EventSubscriptionSlot, JobAction, LoadState,
+    PlaylistGroupAction, actions_for_job, retry_available,
 };
 
 /// Title of the cancel confirmation dialog.
@@ -53,6 +60,14 @@ pub const CANCEL_CONFIRM_DESCRIPTION: &str =
 pub const CANCEL_KEEP_LABEL: &str = "Keep downloading";
 /// Label of the dialog button that confirms cancellation.
 pub const CANCEL_CONFIRM_LABEL: &str = "Cancel download";
+/// Title of the playlist group cancel confirmation dialog.
+pub const GROUP_CANCEL_CONFIRM_TITLE: &str = "Cancel playlist download?";
+/// Description of what canceling a playlist group does.
+pub const GROUP_CANCEL_CONFIRM_DESCRIPTION: &str = "This stops every queued, downloading, and paused entry in this playlist and removes their partial files. Completed and failed entries aren't affected.";
+/// Label of the group cancel dialog button that keeps the group running.
+pub const GROUP_CANCEL_KEEP_LABEL: &str = "Keep downloading";
+/// Label of the group cancel dialog button that confirms cancellation.
+pub const GROUP_CANCEL_CONFIRM_LABEL: &str = "Cancel playlist download";
 
 type SubscriptionSlot = StoredValue<EventSubscriptionSlot<DownloadEventSubscription>, LocalStorage>;
 
@@ -69,6 +84,14 @@ struct JobActionRequest {
 struct CancelTarget {
     job_id: String,
     title: String,
+}
+
+/// The playlist group targeted by the group cancel confirmation dialog.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GroupCancelTarget {
+    playlist_id: String,
+    title: String,
+    active_entries: u32,
 }
 
 /// High-level visual state of the page, memoized so progress events never
@@ -155,8 +178,60 @@ fn start_initial_load(store: DownloadsStore, slot: SubscriptionSlot, mounted: Ar
             return;
         }
         let result = ipc::downloads_list().await;
+        if !mounted.load(Ordering::Relaxed) {
+            return;
+        }
+        if store.complete_load(generation, result) {
+            let missing = store
+                .state()
+                .with(|state| state.playlist_ids_missing_summary());
+            for playlist_id in missing {
+                if store.begin_summary_fetch(&playlist_id) {
+                    fetch_group_summary(store, playlist_id, generation, Arc::clone(&mounted));
+                }
+            }
+        }
+    });
+}
+
+/// Fetches one playlist group's aggregate summary as a fallback when the
+/// initial job snapshot contains playlist jobs but no summary event has
+/// arrived yet. Responses are guarded by the load generation and mount flag.
+fn fetch_group_summary(
+    store: DownloadsStore,
+    playlist_id: String,
+    generation: u64,
+    mounted: Arc<AtomicBool>,
+) {
+    spawn_local(async move {
+        let result = ipc::playlist_summary(&playlist_id).await;
         if mounted.load(Ordering::Relaxed) {
-            store.complete_load(generation, result);
+            store.complete_summary_fetch(generation, &playlist_id, result);
+        }
+    });
+}
+
+/// Starts a valid playlist group action, invokes the matching T-402 command
+/// with only the playlist ID, and applies the returned summary (or safe error)
+/// when mounted.
+fn run_group_action(
+    store: DownloadsStore,
+    playlist_id: String,
+    action: PlaylistGroupAction,
+    mounted: Arc<AtomicBool>,
+) {
+    if store.begin_group_action(&playlist_id, action).is_none() {
+        return;
+    }
+    spawn_local(async move {
+        let result: Result<PlaylistSummary, ApiError> = match action {
+            PlaylistGroupAction::Pause => ipc::playlist_pause(&playlist_id).await,
+            PlaylistGroupAction::Resume => ipc::playlist_resume(&playlist_id).await,
+            PlaylistGroupAction::Cancel => ipc::playlist_cancel(&playlist_id).await,
+            PlaylistGroupAction::RetryFailed => ipc::playlist_retry_failed(&playlist_id).await,
+        };
+        if mounted.load(Ordering::Relaxed) {
+            store.complete_group_action(&playlist_id, action, result);
         }
     });
 }
@@ -523,6 +598,7 @@ pub fn DownloadsPage() -> impl IntoView {
     let subscription_slot: SubscriptionSlot =
         StoredValue::new_local(EventSubscriptionSlot::<DownloadEventSubscription>::new());
     let cancel_target = RwSignal::new(Option::<CancelTarget>::None);
+    let group_cancel_target = RwSignal::new(Option::<GroupCancelTarget>::None);
     let mounted = Arc::new(AtomicBool::new(true));
 
     on_cleanup({
@@ -560,6 +636,40 @@ pub fn DownloadsPage() -> impl IntoView {
         }
     });
 
+    let group_action_mounted = Arc::clone(&mounted);
+    let request_group_action = UnsyncCallback::new(move |request: PlaylistGroupActionRequest| {
+        if request.action.requires_confirmation() {
+            group_cancel_target.set(Some(GroupCancelTarget {
+                playlist_id: request.playlist_id,
+                title: request.title,
+                active_entries: request.active_entries,
+            }));
+        } else {
+            run_group_action(
+                store,
+                request.playlist_id,
+                request.action,
+                Arc::clone(&group_action_mounted),
+            );
+        }
+    });
+    let entry_action_mounted = Arc::clone(&mounted);
+    let retry_group_entry = UnsyncCallback::<String>::new(move |job_id: String| {
+        run_job_action(
+            store,
+            job_id,
+            JobAction::Retry,
+            Arc::clone(&entry_action_mounted),
+        );
+    });
+    let summary_mounted = Arc::clone(&mounted);
+    let refresh_group_summary = UnsyncCallback::<String>::new(move |playlist_id: String| {
+        let generation = store.state().with(|state| state.generation());
+        if store.begin_summary_fetch(&playlist_id) {
+            fetch_group_summary(store, playlist_id, generation, Arc::clone(&summary_mounted));
+        }
+    });
+
     let action_error =
         Memo::new(move |_| store.state().with(|state| state.action_error().cloned()));
     let view_state = Memo::new(move |_| {
@@ -567,7 +677,7 @@ pub fn DownloadsPage() -> impl IntoView {
             LoadState::Loading => DownloadsViewState::Loading,
             LoadState::Error(error) => DownloadsViewState::Error(error.clone()),
             LoadState::Ready => {
-                if state.jobs().is_empty() {
+                if state.jobs().is_empty() && state.playlist_summaries().is_empty() {
                     DownloadsViewState::Empty
                 } else {
                     DownloadsViewState::List
@@ -577,13 +687,9 @@ pub fn DownloadsPage() -> impl IntoView {
     });
     let active_filter = Memo::new(move |_| store.state().with(|state| state.filter()));
     let counts = Memo::new(move |_| store.state().with(|state| state.counts()));
-    let visible_ids = Memo::new(move |_| {
+    let visible_rows = Memo::new(move |_| {
         store.state().with(|state| {
-            state
-                .visible_entries()
-                .into_iter()
-                .map(|entry| entry.job.id.clone())
-                .collect::<Vec<_>>()
+            build_download_rows(state.jobs(), state.playlist_summaries(), state.filter())
         })
     });
 
@@ -596,6 +702,18 @@ pub fn DownloadsPage() -> impl IntoView {
             job_id,
             JobAction::Cancel,
             Arc::clone(&cancel_action_mounted),
+        );
+    });
+
+    let group_modal_open = Signal::derive(move || group_cancel_target.get().is_some());
+    let close_group_modal = UnsyncCallback::<()>::new(move |()| group_cancel_target.set(None));
+    let group_cancel_mounted = Arc::clone(&mounted);
+    let run_group_cancel = UnsyncCallback::<String>::new(move |playlist_id: String| {
+        run_group_action(
+            store,
+            playlist_id,
+            PlaylistGroupAction::Cancel,
+            Arc::clone(&group_cancel_mounted),
         );
     });
 
@@ -760,20 +878,37 @@ pub fn DownloadsPage() -> impl IntoView {
                             aria-labelledby=move || tab_dom_id(active_filter.get())
                         >
                             <Show
-                                when=move || visible_ids.get().is_empty()
+                                when=move || visible_rows.get().is_empty()
                                 fallback=move || {
                                     view! {
                                         <div class="downloads-list">
                                             <For
-                                                each=move || visible_ids.get()
-                                                key=|job_id| job_id.clone()
-                                                children=move |job_id| {
-                                                    view! {
-                                                        <JobCard
-                                                            store=store
-                                                            job_id=job_id
-                                                            on_action=request_action
-                                                        />
+                                                each=move || visible_rows.get()
+                                                key=|row| row.key()
+                                                children=move |row| {
+                                                    match row {
+                                                        DownloadRow::SingleJob(job_id) => {
+                                                            view! {
+                                                                <JobCard
+                                                                    store=store
+                                                                    job_id=job_id
+                                                                    on_action=request_action
+                                                                />
+                                                            }
+                                                                .into_any()
+                                                        }
+                                                        DownloadRow::PlaylistGroup(playlist_id) => {
+                                                            view! {
+                                                                <PlaylistGroupCard
+                                                                    store=store
+                                                                    playlist_id=playlist_id
+                                                                    on_group_action=request_group_action
+                                                                    on_retry_entry=retry_group_entry
+                                                                    on_refresh_summary=refresh_group_summary
+                                                                />
+                                                            }
+                                                                .into_any()
+                                                        }
                                                     }
                                                 }
                                             />
@@ -856,6 +991,57 @@ pub fn DownloadsPage() -> impl IntoView {
                                             }
                                         >
                                             {CANCEL_CONFIRM_LABEL}
+                                        </Button>
+                                    </div>
+                                </div>
+                            }
+                        })
+                }}
+            </Modal>
+
+            <Modal
+                open=group_modal_open
+                title=GROUP_CANCEL_CONFIRM_TITLE.to_string()
+                description=GROUP_CANCEL_CONFIRM_DESCRIPTION.to_string()
+                on_close=close_group_modal
+            >
+                {move || {
+                    group_cancel_target
+                        .get()
+                        .map(|target| {
+                            let title = target.title.clone();
+                            let active = target.active_entries;
+                            let scope = if active == 1 {
+                                "1 active entry".to_string()
+                            } else {
+                                format!("{active} active entries")
+                            };
+                            let playlist_id = target.playlist_id.clone();
+                            view! {
+                                <div class="download-cancel-dialog">
+                                    <p class="download-cancel-target">
+                                        {format!("Cancel \"{title}\"?")}
+                                    </p>
+                                    <p class="download-cancel-scope">
+                                        {format!(
+                                            "This will cancel {scope} in this playlist. Completed and failed entries stay in place.",
+                                        )}
+                                    </p>
+                                    <div class="download-cancel-actions">
+                                        <Button
+                                            variant=ButtonVariant::Secondary
+                                            on_click=close_group_modal
+                                        >
+                                            {GROUP_CANCEL_KEEP_LABEL}
+                                        </Button>
+                                        <Button
+                                            variant=ButtonVariant::Danger
+                                            on_click=move || {
+                                                group_cancel_target.set(None);
+                                                run_group_cancel.run(playlist_id.clone());
+                                            }
+                                        >
+                                            {GROUP_CANCEL_CONFIRM_LABEL}
                                         </Button>
                                     </div>
                                 </div>

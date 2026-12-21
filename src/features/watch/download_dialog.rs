@@ -74,6 +74,10 @@ pub const QUALITY_FFMPEG_NOTE: &str =
 /// Extra note shown when the video reports separate video/audio streams.
 pub const QUALITY_MUXING_NOTE: &str =
     "This video offers separate video and audio streams that are merged with FFmpeg.";
+/// Extra note shown in the playlist quality dialog: the chosen quality applies
+/// to every planned entry, while skipped entries are never downloaded.
+pub const PLAYLIST_QUALITY_NOTE: &str =
+    "Quality applies to every entry that will be downloaded. Skipped entries aren't downloaded.";
 /// Fallback download folder name when settings use the platform default or
 /// no usable folder name can be derived.
 pub const DEFAULT_DESTINATION_FOLDER: &str = "Fetchly";
@@ -377,6 +381,53 @@ pub fn quality_dialog_notes(info: &VideoInfo) -> Vec<&'static str> {
         notes.push(QUALITY_MUXING_NOTE);
     }
     notes
+}
+
+/// Quality options for a playlist download preview/start dialog.
+///
+/// Flat playlist metadata has no per-video format, height, or status details,
+/// so every preset is offered using the same [`QualityDialogOption`] contract
+/// as the single-video dialog without fabricating effective heights. The core
+/// still validates the preset and resolves each entry's actual formats at
+/// download time.
+pub fn playlist_quality_options() -> Vec<QualityDialogOption> {
+    FormatPreset::ALL
+        .into_iter()
+        .map(|preset| QualityDialogOption {
+            preset,
+            label_key: quality_label_key(preset),
+            label: quality_label(preset),
+            note_key: quality_note_key(preset),
+            availability: QualityAvailability::Available {
+                effective_height: None,
+            },
+            requires_ffmpeg: requires_ffmpeg(preset),
+        })
+        .collect()
+}
+
+/// Chooses the default playlist preset from the settings preference.
+///
+/// Every preset is selectable for playlists (flat metadata cannot disable one
+/// up front), so the settings `defaultQuality` is used when it is one of the
+/// known presets and the first available preset in `FormatPreset::ALL` order
+/// is the deterministic fallback.
+pub fn default_playlist_preset(preferred: FormatPreset) -> FormatPreset {
+    if FormatPreset::ALL.contains(&preferred) {
+        preferred
+    } else {
+        FormatPreset::ALL[0]
+    }
+}
+
+/// Notes shown under the playlist quality list: reuses the single-video
+/// "up to this height"/FFmpeg explanations and adds the playlist scope note.
+pub fn playlist_quality_dialog_notes() -> Vec<&'static str> {
+    vec![
+        QUALITY_HEIGHT_CAP_NOTE,
+        QUALITY_FFMPEG_NOTE,
+        PLAYLIST_QUALITY_NOTE,
+    ]
 }
 
 // ---------------------------------------------------------------------------
@@ -865,17 +916,20 @@ enum DialogStartState {
     Failed(ApiError),
 }
 
-/// One accessible radio row for a quality option.
+/// One accessible radio row for a quality option (shared by the single-video
+/// and playlist dialogs).
 #[component]
 fn QualityOptionRow(
     option: QualityDialogOption,
     selected_preset: RwSignal<Option<FormatPreset>>,
-    start_state: RwSignal<DialogStartState>,
+    #[prop(into)] radio_name: String,
+    #[prop(into)] id_prefix: String,
+    on_select: UnsyncCallback<FormatPreset>,
 ) -> impl IntoView {
     let preset = option.preset;
     let available = option.availability.is_available();
-    let input_id = format!("download-quality-{}", preset.as_str());
-    let detail_id = format!("download-quality-{}-detail", preset.as_str());
+    let input_id = format!("{id_prefix}-{}", preset.as_str());
+    let detail_id = format!("{id_prefix}-{}-detail", preset.as_str());
     let detail = option_detail(&option);
     let reason_key = option
         .availability
@@ -885,9 +939,7 @@ fn QualityOptionRow(
     let on_change = move |_| {
         if available {
             selected_preset.set(Some(preset));
-            if matches!(start_state.get_untracked(), DialogStartState::Failed(_)) {
-                start_state.set(DialogStartState::Idle);
-            }
+            on_select.run(preset);
         }
     };
     let label_for_id = input_id.clone();
@@ -907,7 +959,7 @@ fn QualityOptionRow(
                 type="radio"
                 class="download-quality-radio"
                 id=input_id_for_input
-                name="download-quality"
+                name=radio_name
                 value=preset.as_str()
                 data-preset=preset.as_str()
                 prop:checked=move || selected_preset.get() == Some(preset)
@@ -922,6 +974,66 @@ fn QualityOptionRow(
                 </span>
             </span>
         </label>
+    }
+}
+
+/// Reusable accessible quality section (heading, native radio group, options,
+/// and notes) shared by the single-video and playlist dialogs.
+#[component]
+pub fn QualityOptionList(
+    #[prop(into)] options: Signal<Vec<QualityDialogOption>>,
+    #[prop(into)] notes: Signal<Vec<&'static str>>,
+    selected_preset: RwSignal<Option<FormatPreset>>,
+    #[prop(into)] radio_name: String,
+    #[prop(into)] id_prefix: String,
+    #[prop(into)] heading_id: String,
+    #[prop(into)] heading: String,
+    on_select: UnsyncCallback<FormatPreset>,
+) -> impl IntoView {
+    let heading_for_heading = heading_id.clone();
+    let heading_for_list = heading_id.clone();
+    let radio_name_for_rows = radio_name;
+    let id_prefix_for_rows = id_prefix;
+    view! {
+        <section class="download-quality-section" aria-labelledby=heading_for_heading.clone()>
+            <h3 class="download-dialog-section-title" id=heading_for_heading.clone()>
+                {heading}
+            </h3>
+            <div
+                class="download-quality-list"
+                role="radiogroup"
+                aria-labelledby=heading_for_list
+            >
+                {move || {
+                    options
+                        .get()
+                        .into_iter()
+                        .map(|option| {
+                            view! {
+                                <QualityOptionRow
+                                    option=option
+                                    selected_preset=selected_preset
+                                    radio_name=radio_name_for_rows.clone()
+                                    id_prefix=id_prefix_for_rows.clone()
+                                    on_select=on_select
+                                />
+                            }
+                        })
+                        .collect_view()
+                }}
+            </div>
+            <div class="download-dialog-notes">
+                {move || {
+                    notes
+                        .get()
+                        .into_iter()
+                        .map(|note| {
+                            view! { <p class="download-dialog-note">{note}</p> }
+                        })
+                        .collect_view()
+                }}
+            </div>
+        </section>
     }
 }
 
@@ -1022,6 +1134,13 @@ pub fn DownloadDialog(
             .get()
             .map(|info| quality_dialog_notes(&info))
             .unwrap_or_default()
+    });
+    let options_signal = Signal::derive(move || options.get());
+    let notes_signal = Signal::derive(move || notes.get());
+    let on_quality_select = UnsyncCallback::<FormatPreset>::new(move |_preset| {
+        if matches!(start_state.get_untracked(), DialogStartState::Failed(_)) {
+            start_state.set(DialogStartState::Idle);
+        }
     });
     let duplicate_warning = Memo::new(move |_| {
         let info = video.get()?;
@@ -1143,54 +1262,18 @@ pub fn DownloadDialog(
                     if started {
                         return None;
                     }
-                    let option_rows = move || {
-                        options
-                            .get()
-                            .into_iter()
-                            .map(|option| {
-                                view! {
-                                    <QualityOptionRow
-                                        option=option
-                                        selected_preset=selected_preset
-                                        start_state=start_state
-                                    />
-                                }
-                            })
-                            .collect_view()
-                    };
                     Some(
                         view! {
-                            <section
-                                class="download-quality-section"
-                                aria-labelledby="download-dialog-quality-heading"
-                            >
-                                <h3
-                                    class="download-dialog-section-title"
-                                    id="download-dialog-quality-heading"
-                                >
-                                    "Quality"
-                                </h3>
-                                <div
-                                    class="download-quality-list"
-                                    role="radiogroup"
-                                    aria-labelledby="download-dialog-quality-heading"
-                                >
-                                    {option_rows}
-                                </div>
-                                <div class="download-dialog-notes">
-                                    {move || {
-                                        notes
-                                            .get()
-                                            .into_iter()
-                                            .map(|note| {
-                                                view! {
-                                                    <p class="download-dialog-note">{note}</p>
-                                                }
-                                            })
-                                            .collect_view()
-                                    }}
-                                </div>
-                            </section>
+                            <QualityOptionList
+                                options=options_signal
+                                notes=notes_signal
+                                selected_preset=selected_preset
+                                radio_name="download-quality"
+                                id_prefix="download-quality"
+                                heading_id="download-dialog-quality-heading"
+                                heading="Quality"
+                                on_select=on_quality_select
+                            />
                         },
                     )
                 }}
