@@ -213,7 +213,7 @@ mod tests {
             let icon = IconName::from_route(route);
             // The compiler guarantees a total mapping; this also ensures no
             // route accidentally shares the default film placeholder.
-            assert_ne!(icon, IconName::Film, "route: {}", route.title());
+            assert_ne!(icon, IconName::Film, "route: {route:?}");
         }
     }
 }

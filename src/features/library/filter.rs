@@ -12,7 +12,12 @@
 
 use std::collections::BTreeSet;
 
-use fetchly_shared::{LibraryItem, LibraryItemStatus};
+use fetchly_shared::{Language, LibraryItem, LibraryItemStatus};
+
+use crate::i18n::{
+    MessageKey, format_bytes as localized_bytes, library_count_label, library_date, playlist_badge,
+    playlist_index_badge, t,
+};
 
 /// Maximum search query length in characters (matches the core library query
 /// limit so local filtering behaves like the SQLite filter).
@@ -23,14 +28,6 @@ pub const MAX_QUALITY_CHARS: usize = 32;
 pub const MAX_FORMAT_CHARS: usize = 16;
 /// Maximum displayed characters of a playlist ID token.
 pub const MAX_PLAYLIST_TOKEN_CHARS: usize = 80;
-
-const KIB: u64 = 1024;
-const MIB: u64 = 1024 * 1024;
-const GIB: u64 = 1024 * 1024 * 1024;
-
-const MONTH_NAMES: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
 
 /// Trims and bounds a search query while preserving Unicode/Arabic text.
 pub fn normalize_query(query: &str) -> String {
@@ -97,19 +94,19 @@ pub fn has_active_filters(query: &str, playlist_id: Option<&str>) -> bool {
     !normalize_query(query).is_empty() || playlist_id.is_some_and(|id| !id.trim().is_empty())
 }
 
-/// Accessible result-count text for the filtered grid.
-pub fn count_label(total: usize, visible: usize, filtered: bool) -> String {
-    let noun = |count: usize| if count == 1 { "item" } else { "items" };
-    if filtered {
-        format!("Showing {visible} of {total} {}", noun(total))
-    } else {
-        format!("{total} {}", noun(total))
-    }
+/// Localized accessible result-count text for the filtered grid.
+pub fn count_label_in(language: Language, total: usize, visible: usize, filtered: bool) -> String {
+    library_count_label(language, total, visible, filtered)
 }
 
-/// Safe title fallback: trimmed title, then trimmed video ID, then
-/// `"Untitled video"`.
-pub fn display_title(item: &LibraryItem) -> &str {
+/// English count-label wrapper.
+pub fn count_label(total: usize, visible: usize, filtered: bool) -> String {
+    count_label_in(Language::En, total, visible, filtered)
+}
+
+/// Safe title fallback: trimmed title, then trimmed video ID, then the
+/// localized untitled fallback.
+pub fn display_title_in(item: &LibraryItem, language: Language) -> &str {
     let title = item.title.trim();
     if !title.is_empty() {
         return title;
@@ -118,7 +115,12 @@ pub fn display_title(item: &LibraryItem) -> &str {
     if !video_id.is_empty() {
         return video_id;
     }
-    "Untitled video"
+    t(language, MessageKey::UntitledVideo)
+}
+
+/// English title wrapper.
+pub fn display_title(item: &LibraryItem) -> &str {
+    display_title_in(item, Language::En)
 }
 
 /// Trimmed channel name, hidden when absent or blank.
@@ -129,23 +131,24 @@ pub fn display_channel(item: &LibraryItem) -> Option<&str> {
         .filter(|channel| !channel.is_empty())
 }
 
-/// Formats a byte count using binary units (`B`, `KB`, `MB`, `GB`) with
-/// locale-neutral digits and one decimal place for KB and above.
-pub fn format_bytes(bytes: u64) -> String {
-    if bytes < KIB {
-        format!("{bytes} B")
-    } else if bytes < MIB {
-        format!("{:.1} KB", bytes as f64 / KIB as f64)
-    } else if bytes < GIB {
-        format!("{:.1} MB", bytes as f64 / MIB as f64)
-    } else {
-        format!("{:.1} GB", bytes as f64 / GIB as f64)
-    }
+/// Localized byte count using binary units.
+pub fn format_bytes_in(language: Language, bytes: u64) -> String {
+    localized_bytes(language, bytes)
 }
 
-/// File size label, hidden when the core recorded zero (unknown or missing).
+/// English byte-count wrapper.
+pub fn format_bytes(bytes: u64) -> String {
+    format_bytes_in(Language::En, bytes)
+}
+
+/// Localized file size label, hidden when the core recorded zero.
+pub fn display_file_size_in(language: Language, item: &LibraryItem) -> Option<String> {
+    (item.file_size_bytes > 0).then(|| format_bytes_in(language, item.file_size_bytes))
+}
+
+/// English file-size wrapper.
 pub fn display_file_size(item: &LibraryItem) -> Option<String> {
-    (item.file_size_bytes > 0).then(|| format_bytes(item.file_size_bytes))
+    display_file_size_in(Language::En, item)
 }
 
 /// Formats a video duration in whole seconds as `m:ss` or `h:mm:ss`.
@@ -189,24 +192,29 @@ fn safe_token(raw: &str, max_chars: usize) -> Option<String> {
 /// Known preset labels map to display text (`best` → `Best available`,
 /// `audioM4a` → `Audio only (M4A)`); unknown legacy values are displayed as
 /// safe bounded tokens with control characters stripped.
-pub fn quality_label(quality: Option<&str>) -> Option<String> {
+pub fn quality_label_in(language: Language, quality: Option<&str>) -> Option<String> {
     let raw = quality?.trim();
     if raw.is_empty() {
         return None;
     }
     let known = match raw {
-        "best" => Some("Best available"),
-        "1080p" => Some("1080p"),
-        "720p" => Some("720p"),
-        "480p" => Some("480p"),
-        "360p" => Some("360p"),
-        "audioM4a" => Some("Audio only (M4A)"),
+        "best" => Some(t(language, MessageKey::QualityLabelBest)),
+        "1080p" => Some(t(language, MessageKey::QualityLabel1080)),
+        "720p" => Some(t(language, MessageKey::QualityLabel720)),
+        "480p" => Some(t(language, MessageKey::QualityLabel480)),
+        "360p" => Some(t(language, MessageKey::QualityLabel360)),
+        "audioM4a" => Some(t(language, MessageKey::QualityLabelAudio)),
         _ => None,
     };
     match known {
         Some(label) => Some(label.to_owned()),
         None => safe_token(raw, MAX_QUALITY_CHARS),
     }
+}
+
+/// English quality-label wrapper.
+pub fn quality_label(quality: Option<&str>) -> Option<String> {
+    quality_label_in(Language::En, quality)
 }
 
 /// Uppercase container/format label (`mp4` → `MP4`, `m4a` → `M4A`).
@@ -222,18 +230,23 @@ pub fn playlist_index_label(index: Option<u32>) -> Option<String> {
     index.map(|index| format!("#{index}"))
 }
 
-/// Playlist/index badge label when the item came from a playlist.
-pub fn playlist_badge_label(item: &LibraryItem) -> Option<String> {
+/// Localized playlist/index badge label when the item came from a playlist.
+pub fn playlist_badge_label_in(language: Language, item: &LibraryItem) -> Option<String> {
     let playlist_id = item
         .playlist_id
         .as_deref()
         .and_then(|id| safe_token(id, MAX_PLAYLIST_TOKEN_CHARS));
     match (playlist_id, item.playlist_index) {
-        (Some(id), Some(index)) => Some(format!("Playlist {id} · #{index}")),
-        (Some(id), None) => Some(format!("Playlist {id}")),
-        (None, Some(index)) => Some(format!("#{index}")),
+        (Some(id), Some(index)) => Some(playlist_badge(language, &id, Some(index))),
+        (Some(id), None) => Some(playlist_badge(language, &id, None)),
+        (None, Some(index)) => Some(playlist_index_badge(language, index)),
         (None, None) => None,
     }
+}
+
+/// English playlist badge wrapper.
+pub fn playlist_badge_label(item: &LibraryItem) -> Option<String> {
+    playlist_badge_label_in(Language::En, item)
 }
 
 fn parse_two_digit(text: &str) -> Option<u32> {
@@ -259,13 +272,14 @@ fn format_utc_time(raw: &str) -> Option<String> {
     Some(format!("{hour:02}:{minute:02}"))
 }
 
-/// Formats a UTC ISO-8601 download timestamp for display (for example
-/// `"Dec 21, 2026 · 14:05 UTC"`), or `None` when missing/invalid.
+/// Localized UTC ISO-8601 download timestamp for display (for example
+/// `"Dec 21, 2026 · 14:05 UTC"` / `"21 ديسمبر 2026 · 14:05 UTC"`), or `None`
+/// when missing/invalid.
 ///
 /// Deterministic on the host toolchain: dates are formatted in UTC without
 /// relying on JavaScript `Intl` or the local timezone. A valid date with an
 /// unparseable time falls back to the date only.
-pub fn download_date_label(downloaded_at: &str) -> Option<String> {
+pub fn download_date_label_in(language: Language, downloaded_at: &str) -> Option<String> {
     let raw = downloaded_at.trim();
     if raw.is_empty() {
         return None;
@@ -290,25 +304,39 @@ pub fn download_date_label(downloaded_at: &str) -> Option<String> {
     if !(1970..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
-    let date_label = format!("{} {day}, {year}", MONTH_NAMES[(month - 1) as usize]);
     let Some(time_part) = time_part else {
-        return Some(date_label);
+        return Some(library_date(language, year, month, day, None));
     };
     if time_part.trim().is_empty() {
         return None;
     }
     match format_utc_time(time_part) {
-        Some(time) => Some(format!("{date_label} · {time} UTC")),
-        None => Some(date_label),
+        Some(time) => Some(library_date(language, year, month, day, Some(&time))),
+        None => Some(library_date(language, year, month, day, None)),
     }
 }
 
-/// Human-readable label for an item availability status.
-pub const fn status_label(status: LibraryItemStatus) -> &'static str {
+/// English download-date wrapper.
+pub fn download_date_label(downloaded_at: &str) -> Option<String> {
+    download_date_label_in(Language::En, downloaded_at)
+}
+
+/// Dictionary key for an item availability status label.
+pub const fn status_label_key(status: LibraryItemStatus) -> MessageKey {
     match status {
-        LibraryItemStatus::Available => "Available",
-        LibraryItemStatus::Missing => "Missing",
+        LibraryItemStatus::Available => MessageKey::LibraryStatusAvailable,
+        LibraryItemStatus::Missing => MessageKey::LibraryStatusMissing,
     }
+}
+
+/// Localized human-readable label for an item availability status.
+pub const fn status_label_in(language: Language, status: LibraryItemStatus) -> &'static str {
+    t(language, status_label_key(status))
+}
+
+/// English status-label wrapper.
+pub const fn status_label(status: LibraryItemStatus) -> &'static str {
+    status_label_in(Language::En, status)
 }
 
 /// Stable wire string for data attributes.
@@ -344,34 +372,48 @@ pub struct DeleteDialogCopy {
     pub delete_file: bool,
 }
 
-/// Builds the confirmation copy and delete mode for a library item.
+/// Localized confirmation copy and delete mode for a library item.
 ///
 /// Available items warn that the file is permanently deleted from disk and
 /// removed from the library (cannot be undone). Missing items explain that the
 /// file is already missing and only the library record is removed.
-pub fn delete_dialog_copy(item: &LibraryItem) -> DeleteDialogCopy {
+pub fn delete_dialog_copy_in(language: Language, item: &LibraryItem) -> DeleteDialogCopy {
     let missing = is_missing(item);
     DeleteDialogCopy {
-        item_title: display_title(item).to_owned(),
+        item_title: display_title_in(item, language).to_owned(),
         is_missing: missing,
-        title: if missing {
-            "Remove missing item?"
-        } else {
-            "Delete downloaded file?"
-        },
-        description: if missing {
-            "The file for this item is already missing from disk. This only removes the library record; nothing else on disk is touched."
-        } else {
-            "This permanently deletes the file from disk and removes it from your library. This can't be undone."
-        },
-        confirm_label: if missing {
-            "Remove record"
-        } else {
-            "Delete permanently"
-        },
-        cancel_label: "Cancel",
+        title: t(
+            language,
+            if missing {
+                MessageKey::LibraryDeleteMissingTitle
+            } else {
+                MessageKey::LibraryDeleteTitle
+            },
+        ),
+        description: t(
+            language,
+            if missing {
+                MessageKey::LibraryDeleteMissingDescription
+            } else {
+                MessageKey::LibraryDeleteDescription
+            },
+        ),
+        confirm_label: t(
+            language,
+            if missing {
+                MessageKey::LibraryDeleteMissingConfirm
+            } else {
+                MessageKey::LibraryDeleteConfirm
+            },
+        ),
+        cancel_label: t(language, MessageKey::CommonCancel),
         delete_file: true,
     }
+}
+
+/// English delete-dialog copy wrapper.
+pub fn delete_dialog_copy(item: &LibraryItem) -> DeleteDialogCopy {
+    delete_dialog_copy_in(Language::En, item)
 }
 
 /// Per-item pending action tracking for reveal and delete operations (pure so
@@ -525,7 +567,7 @@ impl RefreshState {
 
 #[cfg(test)]
 mod tests {
-    use fetchly_shared::{LibraryItem, LibraryItemStatus};
+    use fetchly_shared::{Language, LibraryItem, LibraryItemStatus};
 
     use super::*;
 
@@ -969,5 +1011,37 @@ mod tests {
         let filtered = filter_items(&[value], "title", None);
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].id, "1");
+    }
+    #[test]
+    fn library_formatting_and_copy_are_locale_aware() {
+        let item = sample_items().remove(0);
+        assert_eq!(format_bytes_in(Language::Ar, 1536), "1.5 ك.ب");
+        assert_eq!(count_label_in(Language::Ar, 3, 2, true), "عرض 2 من 3 عناصر");
+        assert_eq!(
+            download_date_label_in(Language::Ar, "2026-12-21T14:05:00Z").as_deref(),
+            Some("21 ديسمبر 2026 · 14:05 UTC")
+        );
+        assert_eq!(
+            display_title_in(
+                &LibraryItem {
+                    title: "   ".into(),
+                    video_id: "  ".into(),
+                    ..item.clone()
+                },
+                Language::Ar
+            ),
+            t(Language::Ar, MessageKey::UntitledVideo)
+        );
+        assert_eq!(
+            quality_label_in(Language::Ar, Some("best")).as_deref(),
+            Some(t(Language::Ar, MessageKey::QualityLabelBest))
+        );
+        assert_eq!(
+            status_label_in(Language::Ar, LibraryItemStatus::Missing),
+            t(Language::Ar, MessageKey::LibraryStatusMissing)
+        );
+        let copy = delete_dialog_copy_in(Language::Ar, &item);
+        assert!(copy.description.contains("حذف"));
+        assert_eq!(copy.cancel_label, t(Language::Ar, MessageKey::CommonCancel));
     }
 }

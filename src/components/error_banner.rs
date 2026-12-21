@@ -11,7 +11,7 @@
 use fetchly_shared::{ErrorCode, Language};
 use leptos::prelude::*;
 
-use crate::i18n::error_summary;
+use crate::i18n::{MessageKey, error_summary, t};
 use crate::state::settings::language_signal;
 
 use super::button::{Button, ButtonSize, ButtonVariant};
@@ -30,7 +30,7 @@ pub fn error_banner_message_text(code: ErrorCode, language: Language) -> String 
 /// line (for example a stable key or static field hint).
 #[component]
 pub fn ErrorBanner(
-    #[prop(into)] title: String,
+    #[prop(into)] title: Signal<String>,
     #[prop(optional, into)] code: Option<ErrorCode>,
     #[prop(optional, into)] message: Option<String>,
     #[prop(optional, into)] details: Option<String>,
@@ -68,7 +68,7 @@ pub fn ErrorBanner(
                 <Icon name=IconName::Alert/>
             </span>
             <div class="error-banner-body">
-                <p class="error-banner-title">{title}</p>
+                <p class="error-banner-title">{move || title.get()}</p>
                 <p class="error-banner-message">{rendered_message}</p>
                 {details.map(|details| view! { <p class="error-banner-details">{details}</p> })}
             </div>
@@ -78,7 +78,9 @@ pub fn ErrorBanner(
                         <Button
                             variant=ButtonVariant::Ghost
                             size=ButtonSize::Small
-                            aria_label="Dismiss message"
+                            aria_label=Signal::derive(move || {
+                                t(language.get(), MessageKey::CommonDismissMessage).to_string()
+                            })
                             on_click=on_dismiss
                         >
                             <Icon name=IconName::Close/>

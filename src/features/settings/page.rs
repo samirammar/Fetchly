@@ -48,53 +48,55 @@ use leptos::task::spawn_local;
 use crate::components::{
     Button, ButtonSize, ButtonVariant, ErrorBanner, Icon, IconName, Skeleton, SkeletonVariant,
 };
-use crate::i18n::{error_action, error_message};
+use crate::i18n::{MessageKey, error_action, error_message, t};
 use crate::ipc;
 use crate::state::settings::{SettingsStore, language_signal};
 
 use super::form::{
     ENGINE_SETUP_GUIDANCE, ENGINE_STATUS_SAVED_PATHS_NOTE, EngineCardView, EnginePanelState,
     SaveCompletion, SettingsForm, SettingsLoadState, SettingsPathField, SettingsSaveState,
-    begin_save, complete_save_success, default_quality_label, default_quality_label_key,
-    default_quality_note, default_quality_note_key, display_download_dir, display_engine_path,
-    engine_cards_view, fail_save, sync_external_saved,
+    begin_save, complete_save_success, default_quality_label_in, default_quality_label_key,
+    default_quality_note_in, default_quality_note_key, display_download_dir_in,
+    display_engine_path_in, engine_cards_view_in, fail_save, sync_external_saved,
 };
 
-/// Error card title when the initial settings load fails.
-pub const SETTINGS_LOAD_ERROR_TITLE: &str = "Couldn't load settings";
-/// Error banner title when saving fails.
-pub const SETTINGS_SAVE_ERROR_TITLE: &str = "Couldn't save settings";
-/// Error banner title when a native picker fails to open.
-pub const SETTINGS_PICKER_ERROR_TITLE: &str = "Couldn't open the picker";
-/// Error banner title when engine status is unavailable (initial fetch error).
-pub const SETTINGS_ENGINE_STATUS_ERROR_TITLE: &str = "Engine status unavailable";
-/// Error banner title when an engine refresh fails but previous cards remain.
-pub const SETTINGS_ENGINE_REFRESH_ERROR_TITLE: &str = "Couldn't refresh engine status";
-/// Success notice after a normal save.
-pub const SETTINGS_SAVED_NOTICE: &str = "Settings saved. Changes take effect immediately; concurrency applies to downloads started from now on.";
-/// Success notice after a save that also changed engine paths.
-pub const SETTINGS_SAVED_ENGINE_NOTICE: &str = "Settings saved. Engine status is refreshing for the saved paths; concurrency applies to downloads started from now on.";
+/// Dictionary key for the error card title when the initial settings load fails.
+pub const SETTINGS_LOAD_ERROR_TITLE: MessageKey = MessageKey::SettingsLoadErrorTitle;
+/// Dictionary key for the error banner title when saving fails.
+pub const SETTINGS_SAVE_ERROR_TITLE: MessageKey = MessageKey::SettingsSaveErrorTitle;
+/// Dictionary key for the error banner title when a native picker fails.
+pub const SETTINGS_PICKER_ERROR_TITLE: MessageKey = MessageKey::SettingsPickerErrorTitle;
+/// Dictionary key for the error banner title when engine status is unavailable.
+pub const SETTINGS_ENGINE_STATUS_ERROR_TITLE: MessageKey =
+    MessageKey::SettingsEngineStatusErrorTitle;
+/// Dictionary key for the error banner title when an engine refresh fails.
+pub const SETTINGS_ENGINE_REFRESH_ERROR_TITLE: MessageKey =
+    MessageKey::SettingsEngineRefreshErrorTitle;
+/// Dictionary key for the success notice after a normal save.
+pub const SETTINGS_SAVED_NOTICE: MessageKey = MessageKey::SettingsSavedNotice;
+/// Dictionary key for the success notice after a save that changed engine paths.
+pub const SETTINGS_SAVED_ENGINE_NOTICE: MessageKey = MessageKey::SettingsSavedEngineNotice;
 
-const THEME_OPTIONS: [(Theme, &str, &str, &str, IconName); 3] = [
+const THEME_OPTIONS: [(Theme, &str, MessageKey, MessageKey, IconName); 3] = [
     (
         Theme::System,
         "system",
-        "System",
-        "Follows your system light or dark appearance.",
+        MessageKey::ShellThemeSystem,
+        MessageKey::SettingsThemeNoteSystem,
         IconName::Monitor,
     ),
     (
         Theme::Light,
         "light",
-        "Light",
-        "Always use the light appearance.",
+        MessageKey::ShellThemeLight,
+        MessageKey::SettingsThemeNoteLight,
         IconName::Sun,
     ),
     (
         Theme::Dark,
         "dark",
-        "Dark",
-        "Always use the dark appearance.",
+        MessageKey::ShellThemeDark,
+        MessageKey::SettingsThemeNoteDark,
         IconName::Moon,
     ),
 ];
@@ -209,7 +211,7 @@ fn spawn_pick_path(
 /// One engine status card (available/missing/not executable, version, safe
 /// warning copy, and local setup guidance).
 #[component]
-fn EngineStatusCard(card: EngineCardView) -> impl IntoView {
+fn EngineStatusCard(card: EngineCardView, language: Language) -> impl IntoView {
     let name = card.name;
     let state_key = card.state_key;
     let warning_key = card.warning_key.unwrap_or("");
@@ -231,7 +233,8 @@ fn EngineStatusCard(card: EngineCardView) -> impl IntoView {
                 .map(|version| {
                     view! {
                         <p class="settings-engine-version">
-                            "Version " <span data-engine-version="true">{version}</span>
+                            {t(language, MessageKey::SettingsEngineVersionPrefix)}
+                            <span data-engine-version="true">{version}</span>
                         </p>
                     }
                 })}
@@ -301,17 +304,32 @@ pub fn SettingsPage() -> impl IntoView {
         };
         form.get().can_save(&saved, saving.get())
     });
-    let saved_download_dir = Signal::derive(move || match baseline.get() {
-        Some(settings) => display_download_dir(settings.download_dir.as_deref()),
-        None => display_download_dir(None),
+    let saved_download_dir = Signal::derive(move || {
+        let current_language = language.get();
+        match baseline.get() {
+            Some(settings) => {
+                display_download_dir_in(current_language, settings.download_dir.as_deref())
+            }
+            None => display_download_dir_in(current_language, None),
+        }
     });
-    let saved_yt_dlp_path = Signal::derive(move || match baseline.get() {
-        Some(settings) => display_engine_path(settings.yt_dlp_path.as_deref()),
-        None => display_engine_path(None),
+    let saved_yt_dlp_path = Signal::derive(move || {
+        let current_language = language.get();
+        match baseline.get() {
+            Some(settings) => {
+                display_engine_path_in(current_language, settings.yt_dlp_path.as_deref())
+            }
+            None => display_engine_path_in(current_language, None),
+        }
     });
-    let saved_ffmpeg_path = Signal::derive(move || match baseline.get() {
-        Some(settings) => display_engine_path(settings.ffmpeg_path.as_deref()),
-        None => display_engine_path(None),
+    let saved_ffmpeg_path = Signal::derive(move || {
+        let current_language = language.get();
+        match baseline.get() {
+            Some(settings) => {
+                display_engine_path_in(current_language, settings.ffmpeg_path.as_deref())
+            }
+            None => display_engine_path_in(current_language, None),
+        }
     });
 
     let clear_saved_notice = move || {
@@ -509,22 +527,28 @@ pub fn SettingsPage() -> impl IntoView {
     view! {
         <div class="page settings-page">
             <header class="page-header">
-                <p class="eyebrow">"Settings"</p>
-                <h1 class="page-title">"Settings"</h1>
+                <p class="eyebrow">{move || t(language.get(), MessageKey::NavSettings)}</p>
+                <h1 class="page-title">
+                    {move || t(language.get(), MessageKey::NavSettings)}
+                </h1>
                 <p class="page-description">
-                    "Configure downloads, external engines, language, and appearance. Changes apply immediately after saving."
+                    {move || t(language.get(), MessageKey::SettingsPageDescription)}
                 </p>
             </header>
 
-            {move || match load_state.get() {
+            {move || {
+                let current_language = language.get();
+                match load_state.get() {
                 SettingsLoadState::Loading => {
                     view! {
                         <section
                             class="settings-skeleton"
                             aria-busy="true"
-                            aria-label="Loading settings"
+                            aria-label=t(current_language, MessageKey::ShellLoadingSettings)
                         >
-                            <p class="sr-only" role="status">"Loading settings"</p>
+                            <p class="sr-only" role="status">
+                                {t(current_language, MessageKey::ShellLoadingSettings)}
+                            </p>
                             {(0..2)
                                 .map(|_| {
                                     view! {
@@ -552,7 +576,6 @@ pub fn SettingsPage() -> impl IntoView {
                 SettingsLoadState::Error(error) => {
                     let code = error.code;
                     let message_key = error.message_key.clone();
-                    let current_language = language.get();
                     view! {
                         <section
                             class="card settings-error-card"
@@ -565,7 +588,7 @@ pub fn SettingsPage() -> impl IntoView {
                             <div class="settings-error-head">
                                 <Icon name=IconName::Alert/>
                                 <h2 class="settings-error-title">
-                                    {SETTINGS_LOAD_ERROR_TITLE}
+                                    {t(current_language, SETTINGS_LOAD_ERROR_TITLE)}
                                 </h2>
                             </div>
                             <p class="settings-error-message">
@@ -577,7 +600,7 @@ pub fn SettingsPage() -> impl IntoView {
                             <p class="settings-error-key">{message_key.clone()}</p>
                             <div class="settings-error-actions">
                                 <Button variant=ButtonVariant::Primary on_click=retry_load>
-                                    "Retry"
+                                    {t(current_language, MessageKey::CommonRetry)}
                                 </Button>
                             </div>
                         </section>
@@ -598,7 +621,10 @@ pub fn SettingsPage() -> impl IntoView {
                                     Some(
                                         view! {
                                             <ErrorBanner
-                                                title=SETTINGS_SAVE_ERROR_TITLE
+                                                title=Signal::derive(move || {
+                                                    t(language.get(), SETTINGS_SAVE_ERROR_TITLE)
+                                                        .to_string()
+                                                })
                                                 code=error.code
                                                 on_dismiss=dismiss_save_error
                                             />
@@ -613,7 +639,10 @@ pub fn SettingsPage() -> impl IntoView {
                                     .map(|error| {
                                         view! {
                                             <ErrorBanner
-                                                title=SETTINGS_PICKER_ERROR_TITLE
+                                                title=Signal::derive(move || {
+                                                    t(language.get(), SETTINGS_PICKER_ERROR_TITLE)
+                                                        .to_string()
+                                                })
                                                 code=error.code
                                                 on_dismiss=dismiss_picker_error
                                             />
@@ -622,7 +651,7 @@ pub fn SettingsPage() -> impl IntoView {
                             }}
                             {move || match save_state.get() {
                                 SettingsSaveState::Saved { engine_paths_changed } => {
-                                    let message = if engine_paths_changed {
+                                    let message_key = if engine_paths_changed {
                                         SETTINGS_SAVED_ENGINE_NOTICE
                                     } else {
                                         SETTINGS_SAVED_NOTICE
@@ -636,13 +665,13 @@ pub fn SettingsPage() -> impl IntoView {
                                                 data-engine-paths-changed=engine_paths_changed
                                                     .to_string()
                                             >
-                                                <p class="settings-saved-text">{message}</p>
+                                                <p class="settings-saved-text">{t(current_language, message_key)}</p>
                                                 <Button
                                                     variant=ButtonVariant::Ghost
                                                     size=ButtonSize::Small
                                                     on_click=dismiss_saved
                                                 >
-                                                    "Dismiss"
+                                                    {t(current_language, MessageKey::CommonDismiss)}
                                                 </Button>
                                             </div>
                                         },
@@ -657,21 +686,23 @@ pub fn SettingsPage() -> impl IntoView {
                             >
                                 <header class="settings-section-head">
                                     <h2 class="settings-section-title" id="settings-general-heading">
-                                        "General"
+                                        {t(current_language, MessageKey::SettingsGeneralTitle)}
                                     </h2>
                                     <p class="settings-section-description">
-                                        "Language and appearance apply immediately after saving, without restarting the app."
+                                        {t(current_language, MessageKey::SettingsGeneralDescription)}
                                     </p>
                                 </header>
                                 <fieldset
                                     class="settings-fieldset"
                                     disabled=move || saving.get()
                                 >
-                                    <legend class="settings-legend">"Appearance & Language"</legend>
+                                    <legend class="settings-legend">
+                                        {t(current_language, MessageKey::SettingsAppearanceLanguageLegend)}
+                                    </legend>
 
                                     <div class="settings-field">
                                         <span class="settings-label" id="settings-language-label">
-                                            "Language"
+                                            {t(current_language, MessageKey::SettingsLanguageLabel)}
                                         </span>
                                         <div
                                             class="settings-option-grid"
@@ -699,10 +730,10 @@ pub fn SettingsPage() -> impl IntoView {
                                                 />
                                                 <span class="settings-option-text">
                                                     <span class="settings-option-label" lang="en">
-                                                        "English"
+                                                        {t(current_language, MessageKey::LanguageNameEnglish)}
                                                     </span>
                                                     <span class="settings-option-note">
-                                                        "Left-to-right interface."
+                                                        {t(current_language, MessageKey::SettingsLanguageEnglishNote)}
                                                     </span>
                                                 </span>
                                             </label>
@@ -727,22 +758,22 @@ pub fn SettingsPage() -> impl IntoView {
                                                 />
                                                 <span class="settings-option-text">
                                                     <span class="settings-option-label" lang="ar">
-                                                        "العربية"
+                                                        {t(current_language, MessageKey::LanguageNameArabic)}
                                                     </span>
                                                     <span class="settings-option-note">
-                                                        "واجهة من اليمين إلى اليسار."
+                                                        {t(current_language, MessageKey::SettingsLanguageArabicNote)}
                                                     </span>
                                                 </span>
                                             </label>
                                         </div>
                                         <p class="settings-hint" id="settings-language-hint">
-                                            "The interface language and text direction update immediately after saving."
+                                            {t(current_language, MessageKey::SettingsLanguageHint)}
                                         </p>
                                     </div>
 
                                     <div class="settings-field">
                                         <span class="settings-label" id="settings-theme-label">
-                                            "Theme"
+                                            {t(current_language, MessageKey::SettingsThemeLabel)}
                                         </span>
                                         <div
                                             class="settings-option-grid"
@@ -751,7 +782,9 @@ pub fn SettingsPage() -> impl IntoView {
                                         >
                                             {THEME_OPTIONS
                                                 .into_iter()
-                                                .map(|(theme, value, label, note, icon)| {
+                                                .map(|(theme, value, label_key, note_key, icon)| {
+                                                    let label = t(current_language, label_key);
+                                                    let note = t(current_language, note_key);
                                                     view! {
                                                         <label
                                                             class="settings-option"
@@ -790,7 +823,7 @@ pub fn SettingsPage() -> impl IntoView {
                                                 .collect_view()}
                                         </div>
                                         <p class="settings-hint" id="settings-theme-hint">
-                                            "Theme changes apply immediately after saving."
+                                            {t(current_language, MessageKey::SettingsThemeHint)}
                                         </p>
                                     </div>
                                 </fieldset>
@@ -805,24 +838,26 @@ pub fn SettingsPage() -> impl IntoView {
                                         class="settings-section-title"
                                         id="settings-downloads-heading"
                                     >
-                                        "Downloads"
+                                        {t(current_language, MessageKey::NavDownloads)}
                                     </h2>
                                     <p class="settings-section-description">
-                                        "Choose where files are saved, the default quality, how many downloads run at once, and notifications."
+                                        {t(current_language, MessageKey::SettingsDownloadsSectionDescription)}
                                     </p>
                                 </header>
                                 <fieldset
                                     class="settings-fieldset"
                                     disabled=move || saving.get()
                                 >
-                                    <legend class="settings-legend">"Download preferences"</legend>
+                                    <legend class="settings-legend">
+                                        {t(current_language, MessageKey::SettingsDownloadPreferencesLegend)}
+                                    </legend>
 
                                     <div class="settings-field">
                                         <label
                                             class="settings-label"
                                             for="settings-download-dir"
                                         >
-                                            "Download folder"
+                                            {t(current_language, MessageKey::SettingsDownloadFolderLabel)}
                                         </label>
                                         <div class="settings-field-row">
                                             <input
@@ -832,7 +867,7 @@ pub fn SettingsPage() -> impl IntoView {
                                                 name="downloadDir"
                                                 autocomplete="off"
                                                 spellcheck="false"
-                                                placeholder="Default downloads folder (Fetchly)"
+                                                placeholder=t(current_language, MessageKey::SettingsDownloadFolderPlaceholder)
                                                 prop:value=move || form.get().download_dir
                                                 aria-invalid=move || {
                                                     errors.get().download_dir.is_some().to_string()
@@ -861,17 +896,17 @@ pub fn SettingsPage() -> impl IntoView {
                                                 variant=ButtonVariant::Secondary
                                                 on_click=choose_folder
                                             >
-                                                "Choose folder…"
+                                                {t(current_language, MessageKey::SettingsChooseFolder)}
                                             </Button>
                                             <Button variant=ButtonVariant::Ghost on_click=reset_folder>
-                                                "Reset to default"
+                                                {t(current_language, MessageKey::SettingsResetDefault)}
                                             </Button>
                                         </div>
                                         <p class="settings-hint" id="settings-download-dir-hint">
-                                            "Leave empty to use the default Fetchly folder in your Downloads. Changing the download folder does not move existing files; the library keeps existing paths."
+                                            {t(current_language, MessageKey::SettingsDownloadFolderHint)}
                                         </p>
                                         <p class="settings-saved-value">
-                                            "Saved: "
+                                            {t(current_language, MessageKey::SettingsSavedPrefix)}
                                             <span data-saved-value="downloadDir">
                                                 {move || saved_download_dir.get()}
                                             </span>
@@ -888,7 +923,7 @@ pub fn SettingsPage() -> impl IntoView {
                                                             role="alert"
                                                             data-error-key=error.key
                                                         >
-                                                            {error.message}
+                                                            {error.message_in(current_language)}
                                                         </p>
                                                     }
                                                 })
@@ -900,7 +935,7 @@ pub fn SettingsPage() -> impl IntoView {
                                             class="settings-label"
                                             id="settings-default-quality-label"
                                         >
-                                            "Default quality"
+                                            {t(current_language, MessageKey::SettingsDefaultQualityLabel)}
                                         </span>
                                         <div
                                             class="settings-option-grid"
@@ -911,9 +946,9 @@ pub fn SettingsPage() -> impl IntoView {
                                             {FormatPreset::ALL
                                                 .into_iter()
                                                 .map(|preset| {
-                                                    let label = default_quality_label(preset);
+                                                    let label = default_quality_label_in(current_language, preset);
                                                     let label_key = default_quality_label_key(preset);
-                                                    let note = default_quality_note(preset);
+                                                    let note = default_quality_note_in(current_language, preset);
                                                     let note_key = default_quality_note_key(preset)
                                                         .unwrap_or("settings_default_quality_note");
                                                     let wire = preset.as_str();
@@ -962,13 +997,13 @@ pub fn SettingsPage() -> impl IntoView {
                                             class="settings-hint"
                                             id="settings-default-quality-hint"
                                         >
-                                            "Preselected in the download dialog; you can still change it before each download. Video qualities mean up to the chosen height. Audio-only M4A does not need FFmpeg."
+                                            {t(current_language, MessageKey::SettingsDefaultQualityHint)}
                                         </p>
                                     </div>
 
                                     <div class="settings-field">
                                         <label class="settings-label" for="settings-concurrency">
-                                            "Simultaneous downloads"
+                                            {t(current_language, MessageKey::SettingsConcurrencyLabel)}
                                         </label>
                                         <input
                                             id="settings-concurrency"
@@ -1000,7 +1035,7 @@ pub fn SettingsPage() -> impl IntoView {
                                             }
                                         />
                                         <p class="settings-hint" id="settings-concurrency-hint">
-                                            "How many downloads can run at the same time (1–3). Takes effect for downloads started after saving."
+                                            {t(current_language, MessageKey::SettingsConcurrencyHint)}
                                         </p>
                                         {move || {
                                             errors
@@ -1014,7 +1049,7 @@ pub fn SettingsPage() -> impl IntoView {
                                                             role="alert"
                                                             data-error-key=error.key
                                                         >
-                                                            {error.message}
+                                                            {error.message_in(current_language)}
                                                         </p>
                                                     }
                                                 })
@@ -1042,13 +1077,13 @@ pub fn SettingsPage() -> impl IntoView {
                                             />
                                             <span class="settings-option-text">
                                                 <span class="settings-option-label">
-                                                    "Download notifications"
+                                                    {t(current_language, MessageKey::SettingsNotificationsLabel)}
                                                 </span>
                                                 <span
                                                     class="settings-option-note"
                                                     id="settings-notifications-hint"
                                                 >
-                                                    "Show a desktop notification when a download finishes or fails."
+                                                    {t(current_language, MessageKey::SettingsNotificationsHint)}
                                                 </span>
                                             </span>
                                         </label>
@@ -1062,24 +1097,26 @@ pub fn SettingsPage() -> impl IntoView {
                             >
                                 <header class="settings-section-head">
                                     <h2 class="settings-section-title" id="settings-engines-heading">
-                                        "Engines"
+                                        {t(current_language, MessageKey::SettingsEnginesTitle)}
                                     </h2>
                                     <p class="settings-section-description">
-                                        "External tools used for downloading: yt-dlp and FFmpeg. Paths are optional; leave them empty to detect on PATH."
+                                        {t(current_language, MessageKey::SettingsEnginesDescription)}
                                     </p>
                                 </header>
                                 <fieldset
                                     class="settings-fieldset"
                                     disabled=move || saving.get()
                                 >
-                                    <legend class="settings-legend">"Engine paths"</legend>
+                                    <legend class="settings-legend">
+                                        {t(current_language, MessageKey::SettingsEnginePathsLegend)}
+                                    </legend>
                                     <p class="settings-hint settings-engine-setup">
-                                        {ENGINE_SETUP_GUIDANCE}
+                                        {t(current_language, ENGINE_SETUP_GUIDANCE)}
                                     </p>
 
                                     <div class="settings-field">
                                         <label class="settings-label" for="settings-yt-dlp-path">
-                                            "yt-dlp executable path (optional)"
+                                            {t(current_language, MessageKey::SettingsYtDlpPathLabel)}
                                         </label>
                                         <div class="settings-field-row">
                                             <input
@@ -1089,7 +1126,7 @@ pub fn SettingsPage() -> impl IntoView {
                                                 name="ytDlpPath"
                                                 autocomplete="off"
                                                 spellcheck="false"
-                                                placeholder="Auto-detect yt-dlp on PATH"
+                                                placeholder=t(current_language, MessageKey::SettingsYtDlpPlaceholder)
                                                 prop:value=move || form.get().yt_dlp_path
                                                 aria-invalid=move || {
                                                     errors.get().yt_dlp_path.is_some().to_string()
@@ -1118,17 +1155,17 @@ pub fn SettingsPage() -> impl IntoView {
                                                 variant=ButtonVariant::Secondary
                                                 on_click=choose_yt_dlp
                                             >
-                                                "Choose file…"
+                                                {t(current_language, MessageKey::SettingsChooseFile)}
                                             </Button>
                                             <Button variant=ButtonVariant::Ghost on_click=clear_yt_dlp>
-                                                "Clear"
+                                                {t(current_language, MessageKey::SettingsClear)}
                                             </Button>
                                         </div>
                                         <p class="settings-hint" id="settings-yt-dlp-hint">
-                                            "Leave empty to search PATH. Enter an absolute path to a specific yt-dlp executable."
+                                            {t(current_language, MessageKey::SettingsYtDlpHint)}
                                         </p>
                                         <p class="settings-saved-value">
-                                            "Saved: "
+                                            {t(current_language, MessageKey::SettingsSavedPrefix)}
                                             <span data-saved-value="ytDlpPath">
                                                 {move || saved_yt_dlp_path.get()}
                                             </span>
@@ -1145,7 +1182,7 @@ pub fn SettingsPage() -> impl IntoView {
                                                             role="alert"
                                                             data-error-key=error.key
                                                         >
-                                                            {error.message}
+                                                            {error.message_in(current_language)}
                                                         </p>
                                                     }
                                                 })
@@ -1154,7 +1191,7 @@ pub fn SettingsPage() -> impl IntoView {
 
                                     <div class="settings-field">
                                         <label class="settings-label" for="settings-ffmpeg-path">
-                                            "FFmpeg executable path (optional)"
+                                            {t(current_language, MessageKey::SettingsFfmpegPathLabel)}
                                         </label>
                                         <div class="settings-field-row">
                                             <input
@@ -1164,7 +1201,7 @@ pub fn SettingsPage() -> impl IntoView {
                                                 name="ffmpegPath"
                                                 autocomplete="off"
                                                 spellcheck="false"
-                                                placeholder="Auto-detect FFmpeg on PATH"
+                                                placeholder=t(current_language, MessageKey::SettingsFfmpegPlaceholder)
                                                 prop:value=move || form.get().ffmpeg_path
                                                 aria-invalid=move || {
                                                     errors.get().ffmpeg_path.is_some().to_string()
@@ -1193,17 +1230,17 @@ pub fn SettingsPage() -> impl IntoView {
                                                 variant=ButtonVariant::Secondary
                                                 on_click=choose_ffmpeg
                                             >
-                                                "Choose file…"
+                                                {t(current_language, MessageKey::SettingsChooseFile)}
                                             </Button>
                                             <Button variant=ButtonVariant::Ghost on_click=clear_ffmpeg>
-                                                "Clear"
+                                                {t(current_language, MessageKey::SettingsClear)}
                                             </Button>
                                         </div>
                                         <p class="settings-hint" id="settings-ffmpeg-hint">
-                                            "Leave empty to search PATH. FFmpeg is required for video downloads; audio-only (M4A) does not need it."
+                                            {t(current_language, MessageKey::SettingsFfmpegHint)}
                                         </p>
                                         <p class="settings-saved-value">
-                                            "Saved: "
+                                            {t(current_language, MessageKey::SettingsSavedPrefix)}
                                             <span data-saved-value="ffmpegPath">
                                                 {move || saved_ffmpeg_path.get()}
                                             </span>
@@ -1220,7 +1257,7 @@ pub fn SettingsPage() -> impl IntoView {
                                                             role="alert"
                                                             data-error-key=error.key
                                                         >
-                                                            {error.message}
+                                                            {error.message_in(current_language)}
                                                         </p>
                                                     }
                                                 })
@@ -1234,7 +1271,7 @@ pub fn SettingsPage() -> impl IntoView {
                                             class="settings-engine-status-title"
                                             id="settings-engine-status-heading"
                                         >
-                                            "Engine status"
+                                            {t(current_language, MessageKey::SettingsEngineStatusTitle)}
                                         </h3>
                                         {move || {
                                             view! {
@@ -1245,13 +1282,13 @@ pub fn SettingsPage() -> impl IntoView {
                                                     loading=engine_panel.get().loading
                                                     on_click=refresh_engines
                                                 >
-                                                    "Refresh engines"
+                                                    {t(current_language, MessageKey::SettingsRefreshEngines)}
                                                 </Button>
                                             }
                                         }}
                                     </div>
                                     <p class="settings-hint">
-                                        {ENGINE_STATUS_SAVED_PATHS_NOTE}
+                                        {t(current_language, ENGINE_STATUS_SAVED_PATHS_NOTE)}
                                     </p>
                                     {move || {
                                         engine_panel
@@ -1269,7 +1306,9 @@ pub fn SettingsPage() -> impl IntoView {
                                                 };
                                                 view! {
                                                     <ErrorBanner
-                                                        title=title
+                                                        title=Signal::derive(move || {
+                                                            t(language.get(), title).to_string()
+                                                        })
                                                         code=error.code
                                                         on_dismiss=dismiss_engine_error
                                                     />
@@ -1279,15 +1318,15 @@ pub fn SettingsPage() -> impl IntoView {
                                     {move || {
                                         let panel = engine_panel.get();
                                         if let Some(status) = panel.status {
-                                            let cards = engine_cards_view(&status);
+                                            let cards = engine_cards_view_in(current_language, &status);
                                             let refreshing = panel.loading;
                                             view! {
                                                 <div
                                                     class="settings-engine-grid"
                                                     aria-busy=refreshing.to_string()
                                                 >
-                                                    <EngineStatusCard card=cards.yt_dlp/>
-                                                    <EngineStatusCard card=cards.ffmpeg/>
+                                                    <EngineStatusCard card=cards.yt_dlp language=current_language/>
+                                                    <EngineStatusCard card=cards.ffmpeg language=current_language/>
                                                 </div>
                                                 {refreshing
                                                     .then(|| {
@@ -1296,7 +1335,7 @@ pub fn SettingsPage() -> impl IntoView {
                                                                 class="settings-engine-refreshing"
                                                                 role="status"
                                                             >
-                                                                "Refreshing engine status…"
+                                                                {t(current_language, MessageKey::SettingsRefreshingEngineStatus)}
                                                             </p>
                                                         }
                                                     })}
@@ -1307,10 +1346,10 @@ pub fn SettingsPage() -> impl IntoView {
                                                 <div
                                                     class="settings-engine-grid"
                                                     aria-busy="true"
-                                                    aria-label="Checking engine status"
+                                                    aria-label=t(current_language, MessageKey::SettingsCheckingEngineStatus)
                                                 >
                                                     <p class="sr-only" role="status">
-                                                        "Checking engine status"
+                                                        {t(current_language, MessageKey::SettingsCheckingEngineStatus)}
                                                     </p>
                                                     {(0..2)
                                                         .map(|_| {
@@ -1340,7 +1379,7 @@ pub fn SettingsPage() -> impl IntoView {
                                                     class="settings-engine-unavailable"
                                                     role="status"
                                                 >
-                                                    "Engine status is unavailable right now. Use Refresh engines to try again."
+                                                    {t(current_language, MessageKey::SettingsEngineUnavailable)}
                                                 </p>
                                             }
                                                 .into_any()
@@ -1357,7 +1396,7 @@ pub fn SettingsPage() -> impl IntoView {
                                             .then(|| {
                                                 view! {
                                                     <p class="settings-unsaved" role="status">
-                                                        "You have unsaved changes."
+                                                        {t(current_language, MessageKey::SettingsUnsavedChanges)}
                                                     </p>
                                                 }
                                             })
@@ -1371,7 +1410,7 @@ pub fn SettingsPage() -> impl IntoView {
                                                 disabled=!dirty.get() || saving.get()
                                                 on_click=discard
                                             >
-                                                "Discard changes"
+                                                {t(current_language, MessageKey::SettingsDiscardChanges)}
                                             </Button>
                                         }
                                     }}
@@ -1383,7 +1422,7 @@ pub fn SettingsPage() -> impl IntoView {
                                                 disabled=!can_save_now.get()
                                                 loading=saving.get()
                                             >
-                                                "Save changes"
+                                                {t(current_language, MessageKey::SettingsSaveChanges)}
                                             </Button>
                                         }
                                     }}
@@ -1393,7 +1432,7 @@ pub fn SettingsPage() -> impl IntoView {
                     }
                         .into_any()
                 }
-            }}
+            }}}
         </div>
     }
 }
@@ -1409,17 +1448,19 @@ mod tests {
                 .iter()
                 .find(|(candidate, ..)| *candidate == theme)
                 .expect("every theme option present");
-            assert!(!option.2.trim().is_empty());
-            assert!(!option.3.trim().is_empty());
+            assert!(!t(Language::En, option.2).trim().is_empty());
+            assert!(!t(Language::En, option.3).trim().is_empty());
+            assert!(!t(Language::Ar, option.2).trim().is_empty());
+            assert!(!t(Language::Ar, option.3).trim().is_empty());
             assert!(!option.1.trim().is_empty());
         }
     }
 
     #[test]
     fn settings_notices_mention_immediate_application_and_never_paths() {
-        assert!(SETTINGS_SAVED_NOTICE.contains("immediately"));
-        assert!(SETTINGS_SAVED_NOTICE.contains("concurrency"));
-        assert!(SETTINGS_SAVED_ENGINE_NOTICE.contains("Engine status"));
+        assert!(t(Language::En, SETTINGS_SAVED_NOTICE).contains("immediately"));
+        assert!(t(Language::En, SETTINGS_SAVED_NOTICE).contains("concurrency"));
+        assert!(t(Language::En, SETTINGS_SAVED_ENGINE_NOTICE).contains("Engine status"));
         for notice in [
             SETTINGS_LOAD_ERROR_TITLE,
             SETTINGS_SAVE_ERROR_TITLE,
@@ -1429,8 +1470,12 @@ mod tests {
             SETTINGS_SAVED_NOTICE,
             SETTINGS_SAVED_ENGINE_NOTICE,
         ] {
-            assert!(!notice.contains("stderr"));
-            assert!(!notice.contains('/'));
+            for language in [Language::En, Language::Ar] {
+                let text = t(language, notice);
+                assert!(!text.trim().is_empty());
+                assert!(!text.contains("stderr"));
+                assert!(!text.contains('/'));
+            }
         }
     }
 }

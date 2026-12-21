@@ -53,9 +53,13 @@ use leptos::task::spawn_local;
 
 use crate::app::router::is_valid_playlist_route_id;
 use crate::components::{Button, ButtonVariant, Icon, IconName, Modal};
-use crate::features::downloads::format::preset_label;
+use crate::features::downloads::format::preset_label_in;
 use crate::features::playlist::selection::{PlaylistDownloadMode, PlaylistDownloadRequest};
-use crate::i18n::{error_action, error_message};
+use crate::i18n::{
+    MessageKey, error_action, error_message, playlist_preview_more_skipped,
+    playlist_preview_quality_line, playlist_scope_selected, playlist_started_status,
+    skip_duplicate_of_index, t,
+};
 use crate::ipc;
 use crate::state::settings::{SettingsStore, language_signal};
 
@@ -64,19 +68,19 @@ use super::download_dialog::{
     playlist_quality_dialog_notes, playlist_quality_options, start_error_copy_in,
 };
 
-/// Dialog title (placeholder English until T-602).
-pub const PLAYLIST_START_DIALOG_TITLE: &str = "Download playlist";
-/// Dialog description shown under the title.
-pub const PLAYLIST_START_DIALOG_DESCRIPTION: &str =
-    "Choose a quality and review what will be downloaded before starting.";
-/// Preview loading status text.
-pub const PLAYLIST_PREVIEW_LOADING_NOTE: &str = "Checking what will be downloaded...";
-/// Shown when the plan has no planned items because every selected entry is
-/// skipped.
-pub const PLAYLIST_ALL_SKIPPED_NOTE: &str =
-    "Nothing will be downloaded: every selected entry will be skipped.";
-/// Success heading after `download_start_playlist` returns a summary.
-pub const PLAYLIST_STARTED_TITLE: &str = "Playlist download started";
+/// Dictionary key for the dialog title.
+pub const PLAYLIST_START_DIALOG_TITLE: MessageKey = MessageKey::PlaylistStartDialogTitle;
+/// Dictionary key for the dialog description shown under the title.
+pub const PLAYLIST_START_DIALOG_DESCRIPTION: MessageKey =
+    MessageKey::PlaylistStartDialogDescription;
+/// Dictionary key for the preview loading status text.
+pub const PLAYLIST_PREVIEW_LOADING_NOTE: MessageKey = MessageKey::PlaylistPreviewLoading;
+/// Dictionary key shown when the plan has no planned items because every
+/// selected entry is skipped.
+pub const PLAYLIST_ALL_SKIPPED_NOTE: MessageKey = MessageKey::PlaylistAllSkippedNote;
+/// Dictionary key for the success heading after `download_start_playlist`
+/// returns a summary.
+pub const PLAYLIST_STARTED_TITLE: MessageKey = MessageKey::PlaylistStartedTitle;
 /// Maximum skipped entries listed individually in the preview.
 pub const MAX_PREVIEW_SKIPPED_ROWS: usize = 5;
 /// Fixed deterministic order used for the skip-reason breakdown.
@@ -103,57 +107,81 @@ pub const fn skip_reason_key(reason: PlaylistSkipReason) -> &'static str {
     }
 }
 
-/// Short human label for a skip reason (placeholder English until T-602).
-pub const fn skip_reason_label(reason: PlaylistSkipReason) -> &'static str {
+/// Dictionary key for a short skip-reason label.
+pub const fn skip_reason_label_key(reason: PlaylistSkipReason) -> MessageKey {
     match reason {
-        PlaylistSkipReason::Unavailable => "Unavailable",
-        PlaylistSkipReason::LiveUnsupported => "Live stream",
-        PlaylistSkipReason::MissingVideoId => "Missing video ID",
-        PlaylistSkipReason::DuplicateInPlaylist => "Duplicate in playlist",
-        PlaylistSkipReason::AlreadyInLibrary => "Already in library",
-        PlaylistSkipReason::ActiveDownload => "Already downloading",
-        PlaylistSkipReason::CompletedDownload => "Already downloaded",
+        PlaylistSkipReason::Unavailable => MessageKey::SkipUnavailable,
+        PlaylistSkipReason::LiveUnsupported => MessageKey::SkipLiveStream,
+        PlaylistSkipReason::MissingVideoId => MessageKey::SkipMissingVideoId,
+        PlaylistSkipReason::DuplicateInPlaylist => MessageKey::SkipDuplicateInPlaylist,
+        PlaylistSkipReason::AlreadyInLibrary => MessageKey::SkipAlreadyInLibrary,
+        PlaylistSkipReason::ActiveDownload => MessageKey::SkipActiveDownload,
+        PlaylistSkipReason::CompletedDownload => MessageKey::SkipCompletedDownload,
     }
 }
 
-/// Concise safe explanation for why one entry is skipped.
+/// Localized short human label for a skip reason.
+pub const fn skip_reason_label_in(language: Language, reason: PlaylistSkipReason) -> &'static str {
+    t(language, skip_reason_label_key(reason))
+}
+
+/// English skip-reason wrapper.
+pub const fn skip_reason_label(reason: PlaylistSkipReason) -> &'static str {
+    skip_reason_label_in(Language::En, reason)
+}
+
+/// Localized concise safe explanation for why one entry is skipped.
 ///
 /// Only known sanitized metadata reasons are expanded; arbitrary strings are
 /// never echoed.
+pub fn skip_reason_detail_in(
+    language: Language,
+    reason: PlaylistSkipReason,
+    unavailable_reason: Option<&str>,
+    duplicate_of_index: Option<u32>,
+) -> String {
+    let key = match reason {
+        PlaylistSkipReason::Unavailable => match unavailable_reason.map(str::trim) {
+            Some("deleted") => MessageKey::SkipUnavailableDeleted,
+            Some("private") => MessageKey::SkipUnavailablePrivate,
+            Some("missing_id") => MessageKey::SkipUnavailableMissingId,
+            _ => MessageKey::SkipUnavailableGeneric,
+        },
+        PlaylistSkipReason::LiveUnsupported => MessageKey::QualityUnavailableLive,
+        PlaylistSkipReason::MissingVideoId => MessageKey::SkipNoValidVideoId,
+        PlaylistSkipReason::DuplicateInPlaylist => match duplicate_of_index {
+            Some(index) => return skip_duplicate_of_index(language, index),
+            None => MessageKey::SkipDuplicateGeneric,
+        },
+        PlaylistSkipReason::AlreadyInLibrary => MessageKey::SkipAlreadySavedLibrary,
+        PlaylistSkipReason::ActiveDownload => MessageKey::SkipActiveDownloadDetail,
+        PlaylistSkipReason::CompletedDownload => MessageKey::SkipCompletedDetail,
+    };
+    t(language, key).to_string()
+}
+
+/// English skip-reason detail wrapper.
 pub fn skip_reason_detail(
     reason: PlaylistSkipReason,
     unavailable_reason: Option<&str>,
     duplicate_of_index: Option<u32>,
 ) -> String {
-    match reason {
-        PlaylistSkipReason::Unavailable => match unavailable_reason.map(str::trim) {
-            Some("deleted") => "Deleted video in the playlist.".to_string(),
-            Some("private") => "Private video in the playlist.".to_string(),
-            Some("missing_id") => "Entry has no video ID.".to_string(),
-            _ => "Unavailable video in the playlist.".to_string(),
-        },
-        PlaylistSkipReason::LiveUnsupported => {
-            "Live streams can't be downloaded in v1.".to_string()
-        }
-        PlaylistSkipReason::MissingVideoId => "Entry has no valid video ID.".to_string(),
-        PlaylistSkipReason::DuplicateInPlaylist => match duplicate_of_index {
-            Some(index) => format!("Duplicate of entry {index} in this selection."),
-            None => "Duplicate of an earlier entry.".to_string(),
-        },
-        PlaylistSkipReason::AlreadyInLibrary => "Already saved in your library.".to_string(),
-        PlaylistSkipReason::ActiveDownload => "Already has an active download.".to_string(),
-        PlaylistSkipReason::CompletedDownload => "Already downloaded and saved.".to_string(),
-    }
+    skip_reason_detail_in(Language::En, reason, unavailable_reason, duplicate_of_index)
 }
 
-/// Playlist title fallback for the dialog header.
-pub fn display_dialog_playlist_title(info: &PlaylistInfo) -> &str {
+/// Localized playlist title fallback for the dialog header.
+pub fn display_dialog_playlist_title_in(info: &PlaylistInfo, language: Language) -> &str {
     let title = info.title.trim();
     if title.is_empty() {
-        "Untitled playlist"
+        t(language, MessageKey::UntitledPlaylist)
     } else {
         title
     }
+}
+
+/// English dialog title wrapper.
+pub fn display_dialog_playlist_title(info: &PlaylistInfo) -> &str {
+    display_dialog_playlist_title_in(info, Language::En)
 }
 
 /// Normalizes an optional selection of original 1-based entry indexes.
@@ -237,18 +265,17 @@ impl PlaylistStartTarget {
         self.selected_indices.as_ref().map(Vec::len)
     }
 
-    /// Short scope description for the dialog header.
-    pub fn scope_label(&self) -> String {
+    /// Localized short scope description for the dialog header.
+    pub fn scope_in(&self, language: Language) -> String {
         match &self.selected_indices {
-            None => "All entries in this playlist".to_string(),
-            Some(indices) if indices.len() == 1 => {
-                "1 selected entry (original numbering kept)".to_string()
-            }
-            Some(indices) => format!(
-                "{} selected entries (original numbering kept)",
-                indices.len()
-            ),
+            None => t(language, MessageKey::PlaylistScopeAll).to_string(),
+            Some(indices) => playlist_scope_selected(language, indices.len()),
         }
+    }
+
+    /// English scope wrapper.
+    pub fn scope_label(&self) -> String {
+        self.scope_in(Language::En)
     }
 }
 
@@ -726,8 +753,8 @@ impl Default for PlaylistStarter {
     }
 }
 
-/// Summary line for a started playlist group.
-pub fn playlist_started_message(summary: &PlaylistSummary) -> String {
+/// Localized summary line for a started playlist group.
+pub fn playlist_started_message_in(language: Language, summary: &PlaylistSummary) -> String {
     let jobs = summary
         .queued
         .saturating_add(summary.running)
@@ -735,14 +762,12 @@ pub fn playlist_started_message(summary: &PlaylistSummary) -> String {
         .saturating_add(summary.completed)
         .saturating_add(summary.failed)
         .saturating_add(summary.canceled);
-    if summary.skipped > 0 {
-        format!(
-            "{jobs} entries added to Downloads; {} skipped during planning.",
-            summary.skipped
-        )
-    } else {
-        format!("{jobs} entries added to Downloads.")
-    }
+    crate::i18n::playlist_started_message(language, jobs, summary.skipped)
+}
+
+/// English started-message wrapper.
+pub fn playlist_started_message(summary: &PlaylistSummary) -> String {
+    playlist_started_message_in(Language::En, summary)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -992,27 +1017,37 @@ pub fn PlaylistStartDialog(
     view! {
         <Modal
             open=open
-            title=PLAYLIST_START_DIALOG_TITLE.to_string()
-            description=PLAYLIST_START_DIALOG_DESCRIPTION.to_string()
+            title=Signal::derive(move || {
+                t(language.get(), PLAYLIST_START_DIALOG_TITLE).to_string()
+            })
+            description=Signal::derive(move || {
+                t(language.get(), PLAYLIST_START_DIALOG_DESCRIPTION).to_string()
+            })
             on_close=request_close
         >
             <div class="download-dialog playlist-start-dialog">
                 {move || {
+                    let current_language = language.get();
                     let Some(current_target) = target.get() else {
                         return view! {
                             <p class="download-dialog-empty" role="alert">
-                                "Playlist information isn't ready yet."
+                                {t(current_language, MessageKey::PlaylistDialogNotReady)}
                             </p>
                         }
                             .into_any();
                     };
-                    let title = display_dialog_playlist_title(&current_target.playlist)
+                    let title = display_dialog_playlist_title_in(
+                        &current_target.playlist,
+                        current_language,
+                    )
                         .to_string();
-                    let scope = current_target.scope_label();
+                    let scope = current_target.scope_in(current_language);
                     view! {
                         <>
                             <div class="download-dialog-video">
-                                <p class="download-dialog-eyebrow">"Playlist"</p>
+                                <p class="download-dialog-eyebrow">
+                                    {t(current_language, MessageKey::NavPlaylist)}
+                                </p>
                                 <h3 class="download-dialog-video-title">{title}</h3>
                                 <p class="download-dialog-channel">{scope}</p>
                             </div>
@@ -1036,7 +1071,9 @@ pub fn PlaylistStartDialog(
                                 radio_name="playlist-download-quality"
                                 id_prefix="playlist-download-quality"
                                 heading_id="playlist-start-quality-heading"
-                                heading="Quality"
+                                heading=Signal::derive(move || {
+                                    t(language.get(), MessageKey::QualityHeading).to_string()
+                                })
                                 on_select=on_quality_select
                             />
                         },
@@ -1059,9 +1096,11 @@ pub fn PlaylistStartDialog(
                                     class="download-dialog-section-title"
                                     id="playlist-preview-heading"
                                 >
-                                    "Download preview"
+                                    {move || t(language.get(), MessageKey::PlaylistPreviewHeading)}
                                 </h3>
-                                {move || match preview_status.get() {
+                                {move || {
+                                    let current_language = language.get();
+                                    match preview_status.get() {
                                     PlaylistPreviewStatus::Idle
                                     | PlaylistPreviewStatus::Loading { .. } => {
                                         view! {
@@ -1072,14 +1111,14 @@ pub fn PlaylistStartDialog(
                                                 aria-busy="true"
                                             >
                                                 <p class="download-dialog-checking">
-                                                    {PLAYLIST_PREVIEW_LOADING_NOTE}
+                                                    {t(current_language, PLAYLIST_PREVIEW_LOADING_NOTE)}
                                                 </p>
                                             </div>
                                         }
                                             .into_any()
                                     }
                                     PlaylistPreviewStatus::Error { error, .. } => {
-                                        let copy = preview_error_copy_in(error.code, language.get());
+                                        let copy = preview_error_copy_in(error.code, current_language);
                                         let message_key = error.message_key.clone();
                                         view! {
                                             <div
@@ -1103,7 +1142,7 @@ pub fn PlaylistStartDialog(
                                                         variant=ButtonVariant::Secondary
                                                         on_click=retry_preview
                                                     >
-                                                        "Retry preview"
+                                                        {t(current_language, MessageKey::PlaylistPreviewRetry)}
                                                     </Button>
                                                     {copy.show_settings_link.then(|| {
                                                         view! {
@@ -1114,7 +1153,7 @@ pub fn PlaylistStartDialog(
                                                                     request_close.run(());
                                                                 }
                                                             >
-                                                                "Open Settings"
+                                                                {t(current_language, MessageKey::CommonOpenSettings)}
                                                             </a>
                                                         }
                                                     })}
@@ -1132,7 +1171,8 @@ pub fn PlaylistStartDialog(
                                         let all_skipped = summary.all_skipped;
                                         let folder_name = plan.folder_name.clone();
                                         let folder_label = if folder_name.trim().is_empty() {
-                                            "Playlist folder".to_string()
+                                            t(current_language, MessageKey::PlaylistPreviewFolderFallback)
+                                                .to_string()
                                         } else {
                                             folder_name
                                         };
@@ -1147,7 +1187,7 @@ pub fn PlaylistStartDialog(
                                                         data-skip-reason=skip_reason_key(reason)
                                                     >
                                                         <span class="playlist-preview-reason-label">
-                                                            {skip_reason_label(reason)}
+                                                            {skip_reason_label_in(current_language, reason)}
                                                         </span>
                                                         <span class="playlist-preview-reason-count">
                                                             {entry.count}
@@ -1162,11 +1202,13 @@ pub fn PlaylistStartDialog(
                                             .map(|item| {
                                                 let reason = item.reason;
                                                 let title = if item.title.trim().is_empty() {
-                                                    "Untitled entry".to_string()
+                                                    t(current_language, MessageKey::UntitledEntry)
+                                                        .to_string()
                                                 } else {
                                                     item.title.trim().to_string()
                                                 };
-                                                let detail = skip_reason_detail(
+                                                let detail = skip_reason_detail_in(
+                                                    current_language,
                                                     reason,
                                                     item.unavailable_reason.as_deref(),
                                                     item.duplicate_of_index,
@@ -1187,7 +1229,7 @@ pub fn PlaylistStartDialog(
                                                             <span class="playlist-preview-skipped-reason">
                                                                 {format!(
                                                                     "{}: {detail}",
-                                                                    skip_reason_label(reason),
+                                                                    skip_reason_label_in(current_language, reason),
                                                                 )}
                                                             </span>
                                                         </span>
@@ -1209,7 +1251,7 @@ pub fn PlaylistStartDialog(
                                                 <div class="playlist-preview-stats">
                                                     <div class="playlist-preview-stat">
                                                         <span class="playlist-preview-stat-label">
-                                                            "Will download"
+                                                            {t(current_language, MessageKey::PlaylistPreviewWillDownload)}
                                                         </span>
                                                         <strong
                                                             class="playlist-preview-stat-value"
@@ -1220,7 +1262,7 @@ pub fn PlaylistStartDialog(
                                                     </div>
                                                     <div class="playlist-preview-stat">
                                                         <span class="playlist-preview-stat-label">
-                                                            "Will skip"
+                                                            {t(current_language, MessageKey::PlaylistPreviewWillSkip)}
                                                         </span>
                                                         <strong
                                                             class="playlist-preview-stat-value"
@@ -1231,17 +1273,21 @@ pub fn PlaylistStartDialog(
                                                     </div>
                                                     <div class="playlist-preview-stat">
                                                         <span class="playlist-preview-stat-label">
-                                                            "Selected"
+                                                            {t(current_language, MessageKey::PlaylistPreviewSelected)}
                                                         </span>
                                                         <strong class="playlist-preview-stat-value">
                                                             {total_selected}
                                                         </strong>
                                                     </div>
                                                 </div>
-                                                <p class="download-dialog-note">{PLAYLIST_QUALITY_NOTE}</p>
+                                                <p class="download-dialog-note">
+                                                    {t(current_language, PLAYLIST_QUALITY_NOTE)}
+                                                </p>
                                                 <dl class="playlist-preview-folder">
                                                     <div>
-                                                        <dt>"Playlist folder"</dt>
+                                                        <dt>
+                                                            {t(current_language, MessageKey::PlaylistPreviewPlaylistFolder)}
+                                                        </dt>
                                                         <dd class="download-destination-file">
                                                             {folder_label}
                                                         </dd>
@@ -1253,7 +1299,7 @@ pub fn PlaylistStartDialog(
                                                             class="playlist-preview-all-skipped"
                                                             role="status"
                                                         >
-                                                            {PLAYLIST_ALL_SKIPPED_NOTE}
+                                                            {t(current_language, PLAYLIST_ALL_SKIPPED_NOTE)}
                                                         </p>
                                                     }
                                                 })}
@@ -1261,7 +1307,7 @@ pub fn PlaylistStartDialog(
                                                     view! {
                                                         <div class="playlist-preview-reasons-block">
                                                             <p class="playlist-preview-subheading">
-                                                                "Skipped reasons"
+                                                                {t(current_language, MessageKey::PlaylistPreviewSkippedReasons)}
                                                             </p>
                                                             <ul class="playlist-preview-reasons">
                                                                 {reason_rows}
@@ -1273,7 +1319,7 @@ pub fn PlaylistStartDialog(
                                                     view! {
                                                         <div class="playlist-preview-skipped-block">
                                                             <p class="playlist-preview-subheading">
-                                                                "Skipped entries"
+                                                                {t(current_language, MessageKey::PlaylistPreviewSkippedEntries)}
                                                             </p>
                                                             <ul class="playlist-preview-skipped">
                                                                 {skipped_rows}
@@ -1281,8 +1327,9 @@ pub fn PlaylistStartDialog(
                                                             {(remaining_skipped > 0).then(|| {
                                                                 view! {
                                                                     <p class="download-dialog-note">
-                                                                        {format!(
-                                                                            "And {remaining_skipped} more skipped entries.",
+                                                                        {playlist_preview_more_skipped(
+                                                                            current_language,
+                                                                            remaining_skipped,
                                                                         )}
                                                                     </p>
                                                                 }
@@ -1291,37 +1338,41 @@ pub fn PlaylistStartDialog(
                                                     }
                                                 })}
                                                 <p class="download-dialog-note">
-                                                    {format!(
-                                                        "Quality: {}. The engine resolves each entry's final title and extension at download time.",
-                                                        preset_label(plan.preset),
+                                                    {playlist_preview_quality_line(
+                                                        current_language,
+                                                        preset_label_in(current_language, plan.preset),
                                                     )}
                                                 </p>
                                             </div>
                                         }
                                             .into_any()
                                     }
-                                }}
+                                }}}
                             </section>
                         },
                     )
                 }}
 
                 {move || {
-                    settings_load_failed.get().then(|| {
-                        view! {
-                            <p
-                                class="download-dialog-note download-dialog-settings-note"
-                                role="status"
-                            >
-                                {SETTINGS_FALLBACK_NOTE}
-                            </p>
-                        }
-                    })
+                    {
+                        let current_language = language.get();
+                        settings_load_failed.get().then(|| {
+                            view! {
+                                <p
+                                    class="download-dialog-note download-dialog-settings-note"
+                                    role="status"
+                                >
+                                    {t(current_language, SETTINGS_FALLBACK_NOTE)}
+                                </p>
+                            }
+                        })
+                    }
                 }}
 
                 {move || match start_state.get() {
                     PlaylistDialogStartState::Failed(error) => {
-                        let copy = start_error_copy_in(error.code, language.get());
+                        let current_language = language.get();
+                        let copy = start_error_copy_in(error.code, current_language);
                         let message_key = error.message_key.clone();
                         Some(
                             view! {
@@ -1345,7 +1396,7 @@ pub fn PlaylistStartDialog(
                                                     href="#/settings"
                                                     on:click=move |_| request_close.run(())
                                                 >
-                                                    "Open Settings"
+                                                    {t(current_language, MessageKey::CommonOpenSettings)}
                                                 </a>
                                             }
                                         })}
@@ -1356,7 +1407,7 @@ pub fn PlaylistStartDialog(
                                                     href="#/downloads"
                                                     on:click=move |_| request_close.run(())
                                                 >
-                                                    "Open Downloads"
+                                                    {t(current_language, MessageKey::CommonOpenDownloads)}
                                                 </a>
                                             }
                                         })}
@@ -1371,10 +1422,17 @@ pub fn PlaylistStartDialog(
 
                 {move || match start_state.get() {
                     PlaylistDialogStartState::Started(summary) => {
+                        let current_language = language.get();
                         let playlist_id = summary.playlist_id.clone();
                         let total = summary.total;
                         let skipped = summary.skipped;
-                        let message = playlist_started_message(&summary);
+                        let status_line = playlist_started_status(
+                            current_language,
+                            summary.queued,
+                            summary.running,
+                            skipped,
+                        );
+                        let message = playlist_started_message_in(current_language, &summary);
                         Some(
                             view! {
                                 <div
@@ -1386,13 +1444,10 @@ pub fn PlaylistStartDialog(
                                     data-skipped=skipped
                                 >
                                     <h3 class="download-dialog-success-title">
-                                        {PLAYLIST_STARTED_TITLE}
+                                        {t(current_language, PLAYLIST_STARTED_TITLE)}
                                     </h3>
                                     <p class="download-dialog-success-status">
-                                        {format!(
-                                            "Queued: {} · Running: {} · Skipped: {}",
-                                            summary.queued, summary.running, skipped,
-                                        )}
+                                        {status_line}
                                     </p>
                                     <p class="download-dialog-success-message">{message}</p>
                                 </div>
@@ -1405,6 +1460,7 @@ pub fn PlaylistStartDialog(
 
                 {move || match start_state.get() {
                     PlaylistDialogStartState::Started(summary) => {
+                        let current_language = language.get();
                         let summary = *summary;
                         let total = summary.total;
                         let skipped = summary.skipped;
@@ -1415,7 +1471,7 @@ pub fn PlaylistStartDialog(
                                         variant=ButtonVariant::Secondary
                                         on_click=request_close
                                     >
-                                        "Close"
+                                        {t(current_language, MessageKey::CommonClose)}
                                     </Button>
                                     <a
                                         class="btn btn-primary download-dialog-link"
@@ -1424,7 +1480,7 @@ pub fn PlaylistStartDialog(
                                         data-started-skipped=skipped
                                         on:click=move |_| request_close.run(())
                                     >
-                                        "Open Downloads"
+                                        {t(current_language, MessageKey::CommonOpenDownloads)}
                                     </a>
                                 </div>
                             }
@@ -1432,6 +1488,7 @@ pub fn PlaylistStartDialog(
                         )
                     }
                     state => {
+                        let current_language = language.get();
                         let starting =
                             matches!(state, PlaylistDialogStartState::Starting);
                         let disabled = !can_start.get();
@@ -1443,7 +1500,7 @@ pub fn PlaylistStartDialog(
                                         disabled=starting
                                         on_click=request_close
                                     >
-                                        "Cancel"
+                                        {t(current_language, MessageKey::CommonCancel)}
                                     </Button>
                                     <Button
                                         variant=ButtonVariant::Primary
@@ -1451,7 +1508,7 @@ pub fn PlaylistStartDialog(
                                         loading=starting
                                         on_click=start_download
                                     >
-                                        "Download"
+                                        {t(current_language, MessageKey::WatchDownloadLabel)}
                                     </Button>
                                 </div>
                             }
@@ -1604,9 +1661,14 @@ mod tests {
             FormatPreset::Best
         );
         let notes = playlist_quality_dialog_notes();
-        assert!(notes.iter().any(|note| note.contains("up to this height")));
-        assert!(notes.iter().any(|note| note.contains("FFmpeg")));
-        assert!(notes.iter().any(|note| note.contains("Skipped entries")));
+        assert!(notes.contains(&crate::features::watch::download_dialog::QUALITY_HEIGHT_CAP_NOTE));
+        assert!(notes.contains(&crate::features::watch::download_dialog::QUALITY_FFMPEG_NOTE));
+        assert!(notes.contains(&crate::features::watch::download_dialog::PLAYLIST_QUALITY_NOTE));
+        assert!(
+            notes
+                .iter()
+                .any(|note| t(Language::Ar, *note).contains("FFmpeg"))
+        );
     }
 
     #[test]

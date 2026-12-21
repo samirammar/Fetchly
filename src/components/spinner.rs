@@ -2,6 +2,9 @@
 
 use leptos::prelude::*;
 
+use crate::i18n::{MessageKey, t};
+use crate::state::settings::language_signal;
+
 /// Spinner diameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SpinnerSize {
@@ -29,20 +32,25 @@ impl SpinnerSize {
 #[component]
 pub fn Spinner(
     #[prop(optional, into)] size: SpinnerSize,
-    /// Accessible status text; defaults to "Loading".
+    /// Accessible status text; defaults to the localized "Loading".
     #[prop(optional, into)]
-    label: String,
+    label: Signal<String>,
 ) -> impl IntoView {
-    let label = if label.trim().is_empty() {
-        "Loading".to_string()
-    } else {
-        label
-    };
+    let language = language_signal();
     let class = format!("spinner {}", size.css_class());
     view! {
         <span class=class role="status" aria-live="polite">
             <span class="spinner-circle" aria-hidden="true"></span>
-            <span class="sr-only">{label}</span>
+            <span class="sr-only">
+                {move || {
+                    let text = label.get();
+                    if text.trim().is_empty() {
+                        t(language.get(), MessageKey::CommonLoading).to_string()
+                    } else {
+                        text
+                    }
+                }}
+            </span>
         </span>
     }
 }

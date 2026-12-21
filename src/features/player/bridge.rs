@@ -18,8 +18,11 @@
 //! - No stream URLs are extracted and no embedding, DRM, age, geo, or login
 //!   restriction is bypassed.
 
+use fetchly_shared::Language;
 use fetchly_shared::media::is_valid_video_id as shared_is_valid_video_id;
 use serde_json::{Value, json};
+
+use crate::i18n::{MessageKey, t};
 
 /// The only accepted YouTube origin for embeds and `postMessage` traffic.
 pub const YOUTUBE_ORIGIN: &str = "https://www.youtube.com";
@@ -256,17 +259,27 @@ impl PlayerState {
         }
     }
 
-    /// Human-readable placeholder label (translated in T-602).
-    pub fn label(self) -> &'static str {
+    /// Dictionary key for the human-readable playback state label.
+    pub fn label_key(self) -> MessageKey {
         match self {
-            Self::Unstarted => "Unstarted",
-            Self::Ended => "Ended",
-            Self::Playing => "Playing",
-            Self::Paused => "Paused",
-            Self::Buffering => "Buffering",
-            Self::VideoCued => "Video cued",
-            Self::Unknown(_) => "Unknown",
+            Self::Unstarted => MessageKey::PlayerStateUnstarted,
+            Self::Ended => MessageKey::PlayerStateEnded,
+            Self::Playing => MessageKey::PlayerStatePlaying,
+            Self::Paused => MessageKey::PlayerStatePaused,
+            Self::Buffering => MessageKey::PlayerStateBuffering,
+            Self::VideoCued => MessageKey::PlayerStateVideoCued,
+            Self::Unknown(_) => MessageKey::PlayerStateUnknown,
         }
+    }
+
+    /// Localized human-readable label.
+    pub fn label_in(self, language: Language) -> &'static str {
+        t(language, self.label_key())
+    }
+
+    /// English playback-state wrapper.
+    pub fn label(self) -> &'static str {
+        self.label_in(Language::En)
     }
 }
 
@@ -366,46 +379,54 @@ impl PlayerError {
         }
     }
 
-    /// User-facing explanation (English placeholder until T-602).
-    pub fn user_message(self) -> &'static str {
+    /// Dictionary key for the user-facing explanation.
+    pub fn user_message_key(self) -> MessageKey {
         match self.code {
-            INVALID_VIDEO_ID_CODE => "This is not a valid YouTube video ID.",
-            2 => "YouTube rejected the player request as invalid.",
-            5 => "YouTube's HTML5 player could not play this video in the app webview.",
-            100 => "This video is unavailable because it was removed, made private, or deleted.",
-            101 | 150 => {
-                "This video cannot be played in an embedded player because embedding is disabled by the owner or the video is unavailable."
-            }
-            153 => {
-                "YouTube rejected the embed because the app origin is not an acceptable HTTP(S) web origin (error 153)."
-            }
-            CONNECTION_TIMEOUT_CODE => "The YouTube player did not respond.",
-            BRIDGE_UNAVAILABLE_CODE => "The YouTube player could not start in this webview.",
-            _ => "YouTube reported an unknown player error.",
+            INVALID_VIDEO_ID_CODE => MessageKey::PlayerErrorInvalidVideoIdTitle,
+            2 => MessageKey::PlayerErrorInvalidRequestTitle,
+            5 => MessageKey::PlayerErrorHtml5PlayerTitle,
+            100 => MessageKey::PlayerErrorVideoNotFoundTitle,
+            101 | 150 => MessageKey::PlayerErrorEmbeddingDisabledTitle,
+            153 => MessageKey::PlayerErrorOriginConfigurationTitle,
+            CONNECTION_TIMEOUT_CODE => MessageKey::PlayerErrorConnectionTimeoutTitle,
+            BRIDGE_UNAVAILABLE_CODE => MessageKey::PlayerErrorBridgeUnavailableTitle,
+            _ => MessageKey::PlayerErrorUnknownTitle,
         }
     }
 
-    /// Suggested next step (English placeholder until T-602).
-    pub fn user_guidance(self) -> &'static str {
+    /// Localized user-facing explanation.
+    pub fn user_message_in(self, language: Language) -> &'static str {
+        t(language, self.user_message_key())
+    }
+
+    /// English explanation wrapper.
+    pub fn user_message(self) -> &'static str {
+        self.user_message_in(Language::En)
+    }
+
+    /// Dictionary key for the suggested next step.
+    pub fn user_guidance_key(self) -> MessageKey {
         match self.code {
-            INVALID_VIDEO_ID_CODE => {
-                "Use an 11-character YouTube video ID (letters, digits, - or _)."
-            }
-            2 => "Reload the player or try another public video.",
-            5 => "Reload the player, check webview media support, or try another video.",
-            100 => "Try another public video.",
-            101 | 150 => {
-                "Fetchly never bypasses embedding restrictions. Open the video on YouTube or download it instead."
-            }
-            153 => {
-                "Playback works in development (http://localhost:1420). Packaged Linux builds need the loopback origin strategy; no origin bypass is attempted."
-            }
-            CONNECTION_TIMEOUT_CODE => {
-                "Check your internet connection, then reload the player or try another video."
-            }
-            BRIDGE_UNAVAILABLE_CODE => "Reload the page or restart Fetchly.",
-            _ => "Reload the player or try another public video.",
+            INVALID_VIDEO_ID_CODE => MessageKey::PlayerErrorInvalidVideoIdGuidance,
+            2 => MessageKey::PlayerErrorInvalidRequestGuidance,
+            5 => MessageKey::PlayerErrorHtml5PlayerGuidance,
+            100 => MessageKey::PlayerErrorVideoNotFoundGuidance,
+            101 | 150 => MessageKey::PlayerErrorEmbeddingDisabledGuidance,
+            153 => MessageKey::PlayerErrorOriginConfigurationGuidance,
+            CONNECTION_TIMEOUT_CODE => MessageKey::PlayerErrorConnectionTimeoutGuidance,
+            BRIDGE_UNAVAILABLE_CODE => MessageKey::PlayerErrorBridgeUnavailableGuidance,
+            _ => MessageKey::PlayerErrorUnknownGuidance,
         }
+    }
+
+    /// Localized suggested next step.
+    pub fn user_guidance_in(self, language: Language) -> &'static str {
+        t(language, self.user_guidance_key())
+    }
+
+    /// English guidance wrapper.
+    pub fn user_guidance(self) -> &'static str {
+        self.user_guidance_in(Language::En)
     }
 
     /// Whether this error means embedding is disabled/unavailable.
@@ -608,15 +629,25 @@ pub enum ConnectionState {
 }
 
 impl ConnectionState {
-    /// Human-readable placeholder label (translated in T-602).
-    pub fn label(self) -> &'static str {
+    /// Dictionary key for the connection lifecycle label.
+    pub const fn label_key(self) -> MessageKey {
         match self {
-            Self::Idle => "Idle",
-            Self::Loading => "Loading embed",
-            Self::Listening => "Connecting",
-            Self::Connected => "Connected",
-            Self::TimedOut => "Player did not respond",
+            Self::Idle => MessageKey::PlayerConnectionIdle,
+            Self::Loading => MessageKey::PlayerConnectionLoadingEmbed,
+            Self::Listening => MessageKey::PlayerConnectionListening,
+            Self::Connected => MessageKey::PlayerConnectionConnected,
+            Self::TimedOut => MessageKey::PlayerConnectionTimedOut,
         }
+    }
+
+    /// Localized connection lifecycle label.
+    pub const fn label_in(self, language: Language) -> &'static str {
+        t(language, self.label_key())
+    }
+
+    /// English connection label wrapper.
+    pub const fn label(self) -> &'static str {
+        self.label_in(Language::En)
     }
 }
 
@@ -1287,6 +1318,23 @@ mod tests {
         let bridge = PlayerError::bridge_unavailable();
         assert_eq!(bridge.kind(), PlayerErrorKind::BridgeUnavailable);
         assert_eq!(bridge.message_key(), "player_error_bridge_unavailable");
+        assert_ne!(
+            PlayerError::from_code(100).user_message_in(Language::En),
+            PlayerError::from_code(100).user_message_in(Language::Ar)
+        );
+        assert!(
+            PlayerError::from_code(101)
+                .user_guidance_in(Language::Ar)
+                .contains("Fetchly")
+        );
+        assert_ne!(
+            ConnectionState::TimedOut.label_in(Language::En),
+            ConnectionState::TimedOut.label_in(Language::Ar)
+        );
+        assert_ne!(
+            PlayerState::Playing.label_in(Language::En),
+            PlayerState::Playing.label_in(Language::Ar)
+        );
 
         assert!(PlayerError::from_code(101).is_embedding_disabled());
         assert!(PlayerError::from_code(150).is_embedding_disabled());

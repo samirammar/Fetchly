@@ -32,7 +32,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use fetchly_shared::{ApiError, LibraryItem};
+use fetchly_shared::{ApiError, Language, LibraryItem};
 use leptos::html::{Div, Video};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -41,23 +41,23 @@ use crate::components::{
     Button, ButtonSize, ButtonVariant, Icon, IconName, Skeleton, SkeletonVariant, Spinner,
     SpinnerSize,
 };
-use crate::i18n::error_message;
+use crate::i18n::{MessageKey, error_message, local_player_video_aria, t, time_of};
 use crate::ipc;
 use crate::state::settings::language_signal;
 
 use super::filter::{
-    display_channel, display_title, format_label, format_video_duration, is_missing,
-    playlist_badge_label, quality_label,
+    display_channel, display_title_in, format_label, format_video_duration, is_missing,
+    playlist_badge_label_in, quality_label_in,
 };
 
 /// Maximum accepted library record ID length (matches T-502).
 pub const MAX_LIBRARY_ID_LEN: usize = 64;
 /// Keyboard seek step in seconds for ArrowLeft/ArrowRight.
 pub const SEEK_STEP_SECONDS: f64 = 5.0;
-/// Label of the action returning to the library grid.
-pub const BACK_TO_LIBRARY_LABEL: &str = "Back to library";
-/// Label of the retry action in recoverable error states.
-pub const RETRY_LABEL: &str = "Retry";
+/// Dictionary key for the action returning to the library grid.
+pub const BACK_TO_LIBRARY_LABEL: MessageKey = MessageKey::LocalPlayerBack;
+/// Dictionary key for the retry action in recoverable error states.
+pub const RETRY_LABEL: MessageKey = MessageKey::CommonRetry;
 
 /// URL form the WebView expects for the local media protocol (T-502).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -310,31 +310,40 @@ pub struct PlayerCopy {
     pub message: &'static str,
 }
 
-/// Stable copy for a player message kind; never contains raw paths, media
-/// URLs, or engine/decoder details.
-pub fn player_copy(kind: PlayerMessageKind) -> PlayerCopy {
-    match kind {
-        PlayerMessageKind::MissingFile => PlayerCopy {
-            title: "File missing",
-            message: "The file for this item is missing on disk, so it can't be played. Return to the library to choose another item or remove this record.",
-        },
-        PlayerMessageKind::NotFound => PlayerCopy {
-            title: "Item not found",
-            message: "This item is no longer in your library. Return to the library and choose another item.",
-        },
-        PlayerMessageKind::InvalidId => PlayerCopy {
-            title: "Can't play this item",
-            message: "This library item can't be played because its identifier isn't valid. Return to the library and choose another item.",
-        },
-        PlayerMessageKind::MediaError => PlayerCopy {
-            title: "Can't play this file",
-            message: "The video couldn't be played. The file may be missing, damaged, or in a format this app can't play. Try again or return to the library.",
-        },
-        PlayerMessageKind::LibraryError => PlayerCopy {
-            title: "Couldn't load item",
-            message: "The library details for this item couldn't be loaded. Try again or return to the library.",
-        },
+/// Localized stable copy for a player message kind; never contains raw paths,
+/// media URLs, or engine/decoder details.
+pub fn player_copy_in(language: Language, kind: PlayerMessageKind) -> PlayerCopy {
+    let (title_key, message_key) = match kind {
+        PlayerMessageKind::MissingFile => (
+            MessageKey::LocalPlayerMissingFileTitle,
+            MessageKey::LocalPlayerMissingFileMessage,
+        ),
+        PlayerMessageKind::NotFound => (
+            MessageKey::LocalPlayerNotFoundTitle,
+            MessageKey::LocalPlayerNotFoundMessage,
+        ),
+        PlayerMessageKind::InvalidId => (
+            MessageKey::LocalPlayerInvalidIdTitle,
+            MessageKey::LocalPlayerInvalidIdMessage,
+        ),
+        PlayerMessageKind::MediaError => (
+            MessageKey::LocalPlayerMediaErrorTitle,
+            MessageKey::LocalPlayerMediaErrorMessage,
+        ),
+        PlayerMessageKind::LibraryError => (
+            MessageKey::LocalPlayerLibraryErrorTitle,
+            MessageKey::LocalPlayerLibraryErrorMessage,
+        ),
+    };
+    PlayerCopy {
+        title: t(language, title_key),
+        message: t(language, message_key),
     }
+}
+
+/// English player-copy wrapper.
+pub fn player_copy(kind: PlayerMessageKind) -> PlayerCopy {
+    player_copy_in(Language::En, kind)
 }
 
 /// Stable wire value for `data-player-message` attributes.
@@ -348,16 +357,22 @@ pub const fn player_message_wire(kind: PlayerMessageKind) -> &'static str {
     }
 }
 
-/// Maps a Web MediaError code to a safe static hint (never the raw browser
-/// message, which may contain URLs or paths).
+/// Maps a Web MediaError code to a localized safe static hint (never the raw
+/// browser message, which may contain URLs or paths).
+pub fn media_error_hint_in(language: Language, code: Option<u16>) -> &'static str {
+    let key = match code {
+        Some(1) => MessageKey::LocalPlayerMediaErrorInterrupted,
+        Some(2) => MessageKey::LocalPlayerMediaErrorRead,
+        Some(3) => MessageKey::LocalPlayerMediaErrorDamaged,
+        Some(4) => MessageKey::LocalPlayerMediaErrorUnsupported,
+        _ => MessageKey::LocalPlayerMediaErrorGeneric,
+    };
+    t(language, key)
+}
+
+/// English media-hint wrapper.
 pub fn media_error_hint(code: Option<u16>) -> &'static str {
-    match code {
-        Some(1) => "Playback was interrupted before the file could load.",
-        Some(2) => "The file couldn't be read from local storage.",
-        Some(3) => "The file is damaged or uses a format this app can't decode.",
-        Some(4) => "This file format isn't supported by the built-in player.",
-        _ => "The file couldn't be played.",
-    }
+    media_error_hint_in(Language::En, code)
 }
 
 /// Pure playback state reducer updated by media element events.
@@ -831,11 +846,11 @@ fn attach_fullscreen_listener(
     RuntimeListenerGuard {}
 }
 
-fn item_info_view(item: &LibraryItem) -> Option<AnyView> {
+fn item_info_view(item: &LibraryItem, language: Language) -> Option<AnyView> {
     let duration = format_video_duration(item.duration_seconds);
-    let quality = quality_label(item.quality.as_deref());
+    let quality = quality_label_in(language, item.quality.as_deref());
     let format = format_label(item.format.as_deref());
-    let playlist = playlist_badge_label(item);
+    let playlist = playlist_badge_label_in(language, item);
     if duration.is_none() && quality.is_none() && format.is_none() && playlist.is_none() {
         return None;
     }
@@ -844,7 +859,7 @@ fn item_info_view(item: &LibraryItem) -> Option<AnyView> {
             <div
                 class="local-player-item-info"
                 role="group"
-                aria-label="Item details"
+                aria-label=t(language, MessageKey::LocalPlayerItemDetailsAria)
             >
                 {duration
                     .map(|text| {
@@ -875,8 +890,9 @@ fn message_panel(
     retry: Option<UnsyncCallback<()>>,
     back: UnsyncCallback<()>,
     back_disabled: bool,
+    language: Language,
 ) -> AnyView {
-    let copy = player_copy(kind);
+    let copy = player_copy_in(language, kind);
     let wire = player_message_wire(kind);
     view! {
         <div
@@ -903,7 +919,7 @@ fn message_panel(
                                 size=ButtonSize::Small
                                 on_click=on_retry
                             >
-                                {RETRY_LABEL}
+                                {t(language, RETRY_LABEL)}
                             </Button>
                         }
                     })}
@@ -913,7 +929,7 @@ fn message_panel(
                     disabled=back_disabled
                     on_click=back
                 >
-                    {BACK_TO_LIBRARY_LABEL}
+                    {t(language, BACK_TO_LIBRARY_LABEL)}
                 </Button>
             </div>
         </div>
@@ -1127,22 +1143,34 @@ pub fn LocalPlayer(
         <div class=root_class node_ref=container_ref>
             <div class="library-player-head">
                 <div class="library-player-heading">
-                    <p class="eyebrow">"Local player"</p>
+                    <p class="eyebrow">
+                        {move || t(language.get(), MessageKey::LocalPlayerEyebrow)}
+                    </p>
                     <h2 class="library-player-title">
                         {move || {
+                            let current_language = language.get();
                             match load_state.get() {
                                 PlayerItemState::Ready(item) | PlayerItemState::Missing(item) => {
-                                    display_title(&item).to_string()
+                                    display_title_in(&item, current_language).to_string()
                                 }
-                                PlayerItemState::Loading => "Loading item…".to_string(),
+                                PlayerItemState::Loading => {
+                                    t(current_language, MessageKey::LocalPlayerLoadingItem)
+                                        .to_string()
+                                }
                                 PlayerItemState::NotFound => {
-                                    player_copy(PlayerMessageKind::NotFound).title.to_string()
+                                    player_copy_in(current_language, PlayerMessageKind::NotFound)
+                                        .title
+                                        .to_string()
                                 }
                                 PlayerItemState::InvalidId => {
-                                    player_copy(PlayerMessageKind::InvalidId).title.to_string()
+                                    player_copy_in(current_language, PlayerMessageKind::InvalidId)
+                                        .title
+                                        .to_string()
                                 }
                                 PlayerItemState::Error(_) => {
-                                    player_copy(PlayerMessageKind::LibraryError).title.to_string()
+                                    player_copy_in(current_language, PlayerMessageKind::LibraryError)
+                                        .title
+                                        .to_string()
                                 }
                             }
                         }}
@@ -1150,9 +1178,11 @@ pub fn LocalPlayer(
                     {move || {
                         match load_state.get() {
                             PlayerItemState::Ready(item) | PlayerItemState::Missing(item) => {
-                                display_channel(&item).map(str::to_string).map(|channel| {
-                                    view! { <p class="library-player-channel">{channel}</p> }
-                                })
+                                display_channel(&item)
+                                    .map(str::to_string)
+                                    .map(|channel| {
+                                        view! { <p class="library-player-channel">{channel}</p> }
+                                    })
                             }
                             _ => None,
                         }
@@ -1164,22 +1194,29 @@ pub fn LocalPlayer(
                     disabled=back_disabled
                     on_click=back_callback
                 >
-                    "Close player"
+                    {move || t(language.get(), MessageKey::LocalPlayerClose)}
                 </Button>
             </div>
 
             {move || {
+                let current_language = language.get();
                 match load_state.get() {
                     PlayerItemState::Loading => {
                         view! {
                             <div
                                 class="local-player-panel local-player-loading"
                                 aria-busy="true"
-                                aria-label="Loading player"
+                                aria-label=t(current_language, MessageKey::LocalPlayerLoadingAria)
                             >
-                                <Spinner size=SpinnerSize::Medium label="Loading player"/>
+                                <Spinner
+                                    size=SpinnerSize::Medium
+                                    label=Signal::derive(move || {
+                                        t(language.get(), MessageKey::LocalPlayerLoadingAria)
+                                            .to_string()
+                                    })
+                                />
                                 <p class="local-player-panel-message" role="status">
-                                    "Loading item details…"
+                                    {t(current_language, MessageKey::LocalPlayerLoadingDetails)}
                                 </p>
                                 <Skeleton
                                     variant=SkeletonVariant::Rect
@@ -1197,6 +1234,7 @@ pub fn LocalPlayer(
                             None,
                             back_callback,
                             back_disabled,
+                            current_language,
                         )
                     }
                     PlayerItemState::NotFound => {
@@ -1207,11 +1245,12 @@ pub fn LocalPlayer(
                             Some(retry_item),
                             back_callback,
                             back_disabled,
+                            current_language,
                         )
                     }
                     PlayerItemState::Missing(item) => {
                         view! {
-                            {item_info_view(&item)}
+                            {item_info_view(&item, current_language)}
                             {message_panel(
                                 PlayerMessageKind::MissingFile,
                                 None,
@@ -1219,12 +1258,13 @@ pub fn LocalPlayer(
                                 None,
                                 back_callback,
                                 back_disabled,
+                                current_language,
                             )}
                         }
                             .into_any()
                     }
                     PlayerItemState::Error(error) => {
-                        let detail = error_message(error.code, language.get()).to_string();
+                        let detail = error_message(error.code, current_language).to_string();
                         message_panel(
                             PlayerMessageKind::LibraryError,
                             None,
@@ -1232,6 +1272,7 @@ pub fn LocalPlayer(
                             Some(retry_item),
                             back_callback,
                             back_disabled,
+                            current_language,
                         )
                     }
                     PlayerItemState::Ready(item) => {
@@ -1244,22 +1285,28 @@ pub fn LocalPlayer(
                                     None,
                                     back_callback,
                                     back_disabled,
+                                    current_language,
                                 )
                             }
                             Some(media_url) => {
-                                let video_label = format!("Video player for {}", display_title(&item));
-                                let item_info = item_info_view(&item);
+                                let video_label = local_player_video_aria(
+                                    current_language,
+                                    display_title_in(&item, current_language),
+                                );
+                                let item_info = item_info_view(&item, current_language);
                                 view! {
                                     {item_info}
                                     {move || {
+                                        let media_language = language.get();
                                         if let Some(code) = video_error.get() {
                                             return message_panel(
                                                 PlayerMessageKind::MediaError,
-                                                Some(media_error_hint(Some(code))),
+                                                Some(media_error_hint_in(media_language, Some(code))),
                                                 None,
                                                 Some(retry_video),
                                                 back_callback,
                                                 back_disabled,
+                                                media_language,
                                             );
                                         }
                                         let media_url = media_url.clone();
@@ -1343,10 +1390,13 @@ pub fn LocalPlayer(
                                                                 >
                                                                     <Spinner
                                                                         size=SpinnerSize::Medium
-                                                                        label="Loading video"
+                                                                        label=Signal::derive(move || {
+                                                                            t(language.get(), MessageKey::LocalPlayerLoadingVideo)
+                                                                                .to_string()
+                                                                        })
                                                                     />
                                                                     <p class="local-player-loading-text">
-                                                                        "Loading video…"
+                                                                        {t(media_language, MessageKey::LocalPlayerLoadingVideoText)}
                                                                     </p>
                                                                 </div>
                                                             }
@@ -1356,33 +1406,49 @@ pub fn LocalPlayer(
                                             <div
                                                 class="local-player-controls"
                                                 role="group"
-                                                aria-label="Playback controls"
+                                                aria-label=t(media_language, MessageKey::LocalPlayerControlsAria)
                                             >
                                                 <button
                                                     type="button"
                                                     class="btn btn-primary btn-sm local-player-play"
                                                     disabled=move || !can_play.get()
                                                     aria-label=move || {
-                                                        if playing.get() { "Pause" } else { "Play" }
+                                                        if playing.get() {
+                                                            t(language.get(), MessageKey::DownloadActionPause)
+                                                        } else {
+                                                            t(language.get(), MessageKey::LibraryPlay)
+                                                        }
                                                     }
                                                     on:click=move |_| toggle_play.run(())
                                                 >
                                                     {move || {
-                                                        if playing.get() { "Pause" } else { "Play" }
+                                                        if playing.get() {
+                                                            t(language.get(), MessageKey::DownloadActionPause)
+                                                        } else {
+                                                            t(language.get(), MessageKey::LibraryPlay)
+                                                        }
                                                     }}
                                                 </button>
                                                 <button
                                                     type="button"
                                                     class="btn btn-secondary btn-sm"
                                                     aria-label=move || {
-                                                        if muted.get() { "Unmute" } else { "Mute" }
+                                                        if muted.get() {
+                                                            t(language.get(), MessageKey::LocalPlayerUnmute)
+                                                        } else {
+                                                            t(language.get(), MessageKey::LocalPlayerMute)
+                                                        }
                                                     }
                                                     aria-pressed=move || muted.get().to_string()
                                                     disabled=move || video_failed.get()
                                                     on:click=move |_| toggle_mute.run(())
                                                 >
                                                     {move || {
-                                                        if muted.get() { "Unmute" } else { "Mute" }
+                                                        if muted.get() {
+                                                            t(language.get(), MessageKey::LocalPlayerUnmute)
+                                                        } else {
+                                                            t(language.get(), MessageKey::LocalPlayerMute)
+                                                        }
                                                     }}
                                                 </button>
                                                 <input
@@ -1393,16 +1459,14 @@ pub fn LocalPlayer(
                                                     step="0.1"
                                                     prop:value=move || current_time.get().to_string()
                                                     disabled=move || !can_seek.get()
-                                                    aria-label="Seek"
+                                                    aria-label=t(media_language, MessageKey::LocalPlayerSeek)
                                                     aria-valuemin="0"
                                                     aria-valuemax=move || duration.get().to_string()
                                                     aria-valuenow=move || current_time.get().to_string()
                                                     aria-valuetext=move || {
-                                                        format!(
-                                                            "{} of {}",
-                                                            format_playback_time(current_time.get()),
-                                                            format_playback_time(duration.get()),
-                                                        )
+                                                        let current = format_playback_time(current_time.get());
+                                                        let total = format_playback_time(duration.get());
+                                                        time_of(language.get(), &current, &total)
                                                     }
                                                     on:input=move |event| {
                                                         if let Ok(seconds) = event_target_value(&event)
@@ -1412,7 +1476,10 @@ pub fn LocalPlayer(
                                                         }
                                                     }
                                                 />
-                                                <span class="local-player-time" aria-label="Playback time">
+                                                <span
+                                                    class="local-player-time"
+                                                    aria-label=t(media_language, MessageKey::LocalPlayerPlaybackTimeAria)
+                                                >
                                                     {move || {
                                                         format!(
                                                             "{} / {}",
@@ -1422,7 +1489,9 @@ pub fn LocalPlayer(
                                                     }}
                                                 </span>
                                                 <label class="local-player-volume-group">
-                                                    <span class="local-player-volume-label">"Volume"</span>
+                                                    <span class="local-player-volume-label">
+                                                        {t(media_language, MessageKey::LocalPlayerVolume)}
+                                                    </span>
                                                     <input
                                                         type="range"
                                                         class="local-player-volume"
@@ -1433,7 +1502,7 @@ pub fn LocalPlayer(
                                                             format!("{:.0}", volume_percent.get())
                                                         }
                                                         disabled=move || video_failed.get()
-                                                        aria-label="Volume"
+                                                        aria-label=t(media_language, MessageKey::LocalPlayerVolume)
                                                         aria-valuemin="0"
                                                         aria-valuemax="100"
                                                         aria-valuenow=move || {
@@ -1459,9 +1528,9 @@ pub fn LocalPlayer(
                                                                 class="btn btn-secondary btn-sm local-player-fullscreen"
                                                                 aria-label=move || {
                                                                     if is_fullscreen.get() {
-                                                                        "Exit fullscreen"
+                                                                        t(language.get(), MessageKey::LocalPlayerExitFullscreen)
                                                                     } else {
-                                                                        "Fullscreen"
+                                                                        t(language.get(), MessageKey::LocalPlayerFullscreen)
                                                                     }
                                                                 }
                                                                 disabled=move || video_failed.get()
@@ -1469,9 +1538,9 @@ pub fn LocalPlayer(
                                                             >
                                                                 {move || {
                                                                     if is_fullscreen.get() {
-                                                                        "Exit fullscreen"
+                                                                        t(language.get(), MessageKey::LocalPlayerExitFullscreen)
                                                                     } else {
-                                                                        "Fullscreen"
+                                                                        t(language.get(), MessageKey::LocalPlayerFullscreen)
                                                                     }
                                                                 }}
                                                             </button>
@@ -1481,9 +1550,15 @@ pub fn LocalPlayer(
                                             <p class="local-player-status" role="status" aria-live="polite">
                                                 {move || {
                                                     if play_rejected.get() {
-                                                        Some("Playback couldn't start. Press Play again.")
+                                                        Some(t(
+                                                            language.get(),
+                                                            MessageKey::LocalPlayerPlayRejected,
+                                                        ))
                                                     } else if waiting.get() {
-                                                        Some("Buffering…")
+                                                        Some(t(
+                                                            language.get(),
+                                                            MessageKey::LocalPlayerBuffering,
+                                                        ))
                                                     } else {
                                                         None
                                                     }
@@ -1808,7 +1883,11 @@ mod tests {
             assert!(!hint.contains('/'));
             assert!(!hint.contains("http"));
             assert!(!hint.contains("fetchly-media"));
+            assert!(!media_error_hint_in(Language::Ar, code).contains("http"));
         }
+        let arabic = player_copy_in(Language::Ar, PlayerMessageKind::MissingFile);
+        assert!(arabic.message.contains("المكتبة"));
+        assert!(!arabic.title.is_empty());
     }
 
     #[test]

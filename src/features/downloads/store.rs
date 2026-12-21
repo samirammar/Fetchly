@@ -24,10 +24,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fetchly_shared::{
     ApiError, DownloadJob, DownloadProgressEvent, DownloadStage, DownloadStateEvent,
-    DownloadStatus, ErrorCode, PlaylistSummary,
+    DownloadStatus, ErrorCode, Language, PlaylistSummary,
 };
 use leptos::prelude::*;
 
+use crate::i18n::{MessageKey, t};
 use crate::ipc::{DownloadEvent, DownloadEventSubscription};
 
 use super::playlist_group::group_action_availability;
@@ -52,14 +53,24 @@ pub enum JobAction {
 }
 
 impl JobAction {
-    /// Visible button label (placeholder until T-602).
-    pub const fn label(self) -> &'static str {
+    /// Dictionary key for the visible button label.
+    pub const fn label_key(self) -> MessageKey {
         match self {
-            Self::Pause => "Pause",
-            Self::Resume => "Resume",
-            Self::Cancel => "Cancel",
-            Self::Retry => "Retry",
+            Self::Pause => MessageKey::DownloadActionPause,
+            Self::Resume => MessageKey::DownloadActionResume,
+            Self::Cancel => MessageKey::CommonCancel,
+            Self::Retry => MessageKey::CommonRetry,
         }
+    }
+
+    /// Localized visible button label.
+    pub const fn label_in(self, language: Language) -> &'static str {
+        t(language, self.label_key())
+    }
+
+    /// English button label wrapper.
+    pub const fn label(self) -> &'static str {
+        self.label_in(Language::En)
     }
 
     /// Only `Cancel` opens an explicit confirmation dialog.
@@ -83,14 +94,24 @@ pub enum PlaylistGroupAction {
 }
 
 impl PlaylistGroupAction {
-    /// Visible button label (placeholder until T-602).
-    pub const fn label(self) -> &'static str {
+    /// Dictionary key for the visible button label.
+    pub const fn label_key(self) -> MessageKey {
         match self {
-            Self::Pause => "Pause",
-            Self::Resume => "Resume",
-            Self::Cancel => "Cancel",
-            Self::RetryFailed => "Retry failed",
+            Self::Pause => MessageKey::DownloadActionPause,
+            Self::Resume => MessageKey::DownloadActionResume,
+            Self::Cancel => MessageKey::CommonCancel,
+            Self::RetryFailed => MessageKey::DownloadActionRetryFailed,
         }
+    }
+
+    /// Localized visible button label.
+    pub const fn label_in(self, language: Language) -> &'static str {
+        t(language, self.label_key())
+    }
+
+    /// English button label wrapper.
+    pub const fn label(self) -> &'static str {
+        self.label_in(Language::En)
     }
 
     /// Only `Cancel` opens an explicit confirmation dialog.
@@ -169,14 +190,24 @@ impl DownloadFilter {
     /// Tabs in display order.
     pub const ALL: [Self; 4] = [Self::All, Self::Active, Self::Completed, Self::Failed];
 
-    /// Tab label (placeholder until T-602).
-    pub const fn label(self) -> &'static str {
+    /// Dictionary key for the tab label.
+    pub const fn label_key(self) -> MessageKey {
         match self {
-            Self::All => "All",
-            Self::Active => "Active",
-            Self::Completed => "Completed",
-            Self::Failed => "Failed",
+            Self::All => MessageKey::DownloadFilterAll,
+            Self::Active => MessageKey::DownloadFilterActive,
+            Self::Completed => MessageKey::DownloadFilterCompleted,
+            Self::Failed => MessageKey::DownloadFilterFailed,
         }
+    }
+
+    /// Localized tab label.
+    pub const fn label_in(self, language: Language) -> &'static str {
+        t(language, self.label_key())
+    }
+
+    /// English tab label wrapper.
+    pub const fn label(self) -> &'static str {
+        self.label_in(Language::En)
     }
 
     /// Next tab in display order (ArrowRight / ArrowDown).
@@ -204,26 +235,44 @@ impl DownloadFilter {
         }
     }
 
-    /// Empty-state title for this filter.
-    pub const fn empty_title(self) -> &'static str {
+    /// Dictionary key for the empty-state title of this filter.
+    pub const fn empty_title_key(self) -> MessageKey {
         match self {
-            Self::All => "No downloads yet",
-            Self::Active => "No active downloads",
-            Self::Completed => "No completed downloads",
-            Self::Failed => "No failed downloads",
+            Self::All => MessageKey::DownloadsEmptyAllTitle,
+            Self::Active => MessageKey::DownloadsEmptyActiveTitle,
+            Self::Completed => MessageKey::DownloadsEmptyCompletedTitle,
+            Self::Failed => MessageKey::DownloadsEmptyFailedTitle,
         }
     }
 
-    /// Empty-state description for this filter.
-    pub const fn empty_description(self) -> &'static str {
+    /// Localized empty-state title for this filter.
+    pub const fn empty_title_in(self, language: Language) -> &'static str {
+        t(language, self.empty_title_key())
+    }
+
+    /// English empty-state title wrapper.
+    pub const fn empty_title(self) -> &'static str {
+        self.empty_title_in(Language::En)
+    }
+
+    /// Dictionary key for the empty-state description of this filter.
+    pub const fn empty_description_key(self) -> MessageKey {
         match self {
-            Self::All => {
-                "Start a download from a video on the Watch page. Active, completed, and failed jobs appear here."
-            }
-            Self::Active => "Queued, downloading, and paused jobs appear here.",
-            Self::Completed => "Completed downloads appear here once a download finishes.",
-            Self::Failed => "Failed and canceled downloads appear here.",
+            Self::All => MessageKey::DownloadsEmptyAllDescription,
+            Self::Active => MessageKey::DownloadsEmptyActiveDescription,
+            Self::Completed => MessageKey::DownloadsEmptyCompletedDescription,
+            Self::Failed => MessageKey::DownloadsEmptyFailedDescription,
         }
+    }
+
+    /// Localized empty-state description for this filter.
+    pub const fn empty_description_in(self, language: Language) -> &'static str {
+        t(language, self.empty_description_key())
+    }
+
+    /// English empty-state description wrapper.
+    pub const fn empty_description(self) -> &'static str {
+        self.empty_description_in(Language::En)
     }
 }
 

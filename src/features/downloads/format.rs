@@ -13,56 +13,48 @@ use fetchly_shared::{
 };
 
 use crate::components::progress_bar::progress_percent;
-use crate::i18n::{error_action, error_message, generic_failure_message};
+use crate::i18n::{
+    MessageKey, error_action, error_message, format_bytes as localized_bytes,
+    format_eta as localized_eta, format_speed as localized_speed, generic_failure_message,
+    retries_count, t, transferred_of,
+};
 
-/// Minimum and maximum bytes for the binary unit thresholds.
-const KIB: u64 = 1024;
-/// One mebibyte in bytes.
-const MIB: u64 = 1024 * 1024;
-/// One gibibyte in bytes.
-const GIB: u64 = 1024 * 1024 * 1024;
-
-/// Formats a byte count using binary units (`B`, `KB`, `MB`, `GB`) with
-/// locale-neutral digits and one decimal place for KB and above.
+/// Localized byte-size formatting using binary units (T-602).
 ///
-/// `1024` is `"1.0 KB"`, `1536` is `"1.5 KB"`, and values below 1024 stay
-/// whole bytes (`"0 B"`, `"512 B"`).
-pub fn format_bytes(bytes: u64) -> String {
-    if bytes < KIB {
-        format!("{bytes} B")
-    } else if bytes < MIB {
-        format!("{:.1} KB", bytes as f64 / KIB as f64)
-    } else if bytes < GIB {
-        format!("{:.1} MB", bytes as f64 / MIB as f64)
-    } else {
-        format!("{:.1} GB", bytes as f64 / GIB as f64)
-    }
+/// `1024` is `"1.0 KB"` in English and `"1.0 ك.ب"` in Arabic; values below 1024
+/// stay whole bytes with localized units.
+pub fn format_bytes_in(language: Language, bytes: u64) -> String {
+    localized_bytes(language, bytes)
 }
 
-/// Formats a transfer speed in bytes/second, or `None` when unknown/idle.
+/// English byte-size wrapper.
+pub fn format_bytes(bytes: u64) -> String {
+    format_bytes_in(Language::En, bytes)
+}
+
+/// Localized transfer speed in bytes/second, or `None` when unknown/idle.
 ///
 /// A zero speed is treated as unknown so cards hide the speed line instead of
 /// showing `"0 B/s"`.
-pub fn format_speed(speed_bps: Option<u64>) -> Option<String> {
+pub fn format_speed_in(language: Language, speed_bps: Option<u64>) -> Option<String> {
     let speed = speed_bps.filter(|speed| *speed > 0)?;
-    Some(format!("{}/s", format_bytes(speed)))
+    Some(localized_speed(language, speed))
 }
 
-/// Formats an estimated remaining time in seconds as `Ns`, `Nm SSs`, or
-/// `Nh MMm`. Returns `None` when the ETA is unknown.
-pub fn format_eta(eta_seconds: Option<u64>) -> Option<String> {
+/// English speed wrapper.
+pub fn format_speed(speed_bps: Option<u64>) -> Option<String> {
+    format_speed_in(Language::En, speed_bps)
+}
+
+/// Localized estimated remaining time, or `None` when the ETA is unknown.
+pub fn format_eta_in(language: Language, eta_seconds: Option<u64>) -> Option<String> {
     let total = eta_seconds?;
-    if total < 60 {
-        Some(format!("{total}s"))
-    } else if total < 3600 {
-        let minutes = total / 60;
-        let seconds = total % 60;
-        Some(format!("{minutes}m {seconds:02}s"))
-    } else {
-        let hours = total / 3600;
-        let minutes = (total % 3600) / 60;
-        Some(format!("{hours}h {minutes:02}m"))
-    }
+    Some(localized_eta(language, total))
+}
+
+/// English ETA wrapper.
+pub fn format_eta(eta_seconds: Option<u64>) -> Option<String> {
+    format_eta_in(Language::En, eta_seconds)
 }
 
 /// Formats a video's duration in whole seconds as `m:ss` or `h:mm:ss`.
@@ -89,42 +81,71 @@ pub fn format_percent(progress: Option<f64>) -> Option<String> {
     progress_percent(progress).map(|percent| format!("{percent}%"))
 }
 
-/// Formats transferred/total byte counts, omitting any unknown side.
-pub fn format_transferred(downloaded: Option<u64>, total: Option<u64>) -> Option<String> {
+/// Localized transferred/total byte counts, omitting any unknown side.
+pub fn format_transferred_in(
+    language: Language,
+    downloaded: Option<u64>,
+    total: Option<u64>,
+) -> Option<String> {
     match (downloaded, total) {
         (Some(downloaded), Some(total)) => Some(format!(
             "{} / {}",
-            format_bytes(downloaded),
-            format_bytes(total)
+            format_bytes_in(language, downloaded),
+            format_bytes_in(language, total)
         )),
-        (Some(downloaded), None) => Some(format_bytes(downloaded)),
-        (None, Some(total)) => Some(format!("of {}", format_bytes(total))),
+        (Some(downloaded), None) => Some(format_bytes_in(language, downloaded)),
+        (None, Some(total)) => Some(transferred_of(language, &format_bytes_in(language, total))),
         (None, None) => None,
     }
 }
 
-/// Concise display label for a quality preset (placeholder until T-602).
-pub const fn preset_label(preset: FormatPreset) -> &'static str {
+/// English transferred-bytes wrapper.
+pub fn format_transferred(downloaded: Option<u64>, total: Option<u64>) -> Option<String> {
+    format_transferred_in(Language::En, downloaded, total)
+}
+
+/// Dictionary key for a quality preset display label.
+pub const fn preset_label_key(preset: FormatPreset) -> MessageKey {
     match preset {
-        FormatPreset::Best => "Best available",
-        FormatPreset::P1080 => "Up to 1080p",
-        FormatPreset::P720 => "Up to 720p",
-        FormatPreset::P480 => "Up to 480p",
-        FormatPreset::P360 => "Up to 360p",
-        FormatPreset::AudioM4a => "Audio only (M4A)",
+        FormatPreset::Best => MessageKey::PresetBest,
+        FormatPreset::P1080 => MessageKey::PresetUpTo1080,
+        FormatPreset::P720 => MessageKey::PresetUpTo720,
+        FormatPreset::P480 => MessageKey::PresetUpTo480,
+        FormatPreset::P360 => MessageKey::PresetUpTo360,
+        FormatPreset::AudioM4a => MessageKey::PresetAudioOnly,
     }
 }
 
-/// Human-readable label for a download job status.
-pub const fn status_label(status: DownloadStatus) -> &'static str {
+/// Localized concise display label for a quality preset.
+pub const fn preset_label_in(language: Language, preset: FormatPreset) -> &'static str {
+    t(language, preset_label_key(preset))
+}
+
+/// English preset label wrapper.
+pub const fn preset_label(preset: FormatPreset) -> &'static str {
+    preset_label_in(Language::En, preset)
+}
+
+/// Dictionary key for a download job status label.
+pub const fn status_label_key(status: DownloadStatus) -> MessageKey {
     match status {
-        DownloadStatus::Queued => "Queued",
-        DownloadStatus::Running => "Downloading",
-        DownloadStatus::Completed => "Completed",
-        DownloadStatus::Failed => "Failed",
-        DownloadStatus::Paused => "Paused",
-        DownloadStatus::Canceled => "Canceled",
+        DownloadStatus::Queued => MessageKey::DownloadStatusQueued,
+        DownloadStatus::Running => MessageKey::DownloadStatusDownloading,
+        DownloadStatus::Completed => MessageKey::DownloadStatusCompleted,
+        DownloadStatus::Failed => MessageKey::DownloadStatusFailed,
+        DownloadStatus::Paused => MessageKey::DownloadStatusPaused,
+        DownloadStatus::Canceled => MessageKey::DownloadStatusCanceled,
     }
+}
+
+/// Localized human-readable label for a download job status.
+pub const fn status_label_in(language: Language, status: DownloadStatus) -> &'static str {
+    t(language, status_label_key(status))
+}
+
+/// English status label wrapper.
+pub const fn status_label(status: DownloadStatus) -> &'static str {
+    status_label_in(Language::En, status)
 }
 
 /// Stable camelCase wire string for a status (used for data attributes/tests).
@@ -151,28 +172,54 @@ pub const fn status_css_class(status: DownloadStatus) -> &'static str {
     }
 }
 
-/// Human-readable label for a progress stage.
-pub const fn stage_label(stage: DownloadStage) -> &'static str {
+/// Dictionary key for a progress stage label.
+pub const fn stage_label_key(stage: DownloadStage) -> MessageKey {
     match stage {
-        DownloadStage::Downloading => "Downloading",
-        DownloadStage::Muxing => "Muxing",
-        DownloadStage::Processing => "Processing",
+        DownloadStage::Downloading => MessageKey::DownloadStatusDownloading,
+        DownloadStage::Muxing => MessageKey::DownloadStageMuxing,
+        DownloadStage::Processing => MessageKey::DownloadStageProcessing,
     }
 }
 
-/// Stage badge label shown only for post-download phases (`Muxing` /
-/// `Processing`); regular downloads and missing stages show no badge.
-pub const fn active_stage_label(stage: Option<DownloadStage>) -> Option<&'static str> {
+/// Localized human-readable label for a progress stage.
+pub const fn stage_label_in(language: Language, stage: DownloadStage) -> &'static str {
+    t(language, stage_label_key(stage))
+}
+
+/// English stage label wrapper.
+pub const fn stage_label(stage: DownloadStage) -> &'static str {
+    stage_label_in(Language::En, stage)
+}
+
+/// Post-download stage key (`Muxing`/`Processing`), or `None` for regular
+/// downloads and missing stages.
+pub const fn active_stage_key(stage: Option<DownloadStage>) -> Option<MessageKey> {
     match stage {
-        Some(DownloadStage::Muxing) => Some("Muxing"),
-        Some(DownloadStage::Processing) => Some("Processing"),
+        Some(DownloadStage::Muxing) => Some(MessageKey::DownloadStageMuxing),
+        Some(DownloadStage::Processing) => Some(MessageKey::DownloadStageProcessing),
         Some(DownloadStage::Downloading) | None => None,
     }
 }
 
-/// Title for a job card with a deterministic fallback when the title has not
-/// been populated yet.
-pub fn display_job_title(job: &DownloadJob) -> &str {
+/// Localized stage badge label shown only for post-download phases (`Muxing` /
+/// `Processing`); regular downloads and missing stages show no badge.
+pub const fn active_stage_label_in(
+    language: Language,
+    stage: Option<DownloadStage>,
+) -> Option<&'static str> {
+    match active_stage_key(stage) {
+        Some(key) => Some(t(language, key)),
+        None => None,
+    }
+}
+
+/// English active-stage wrapper.
+pub const fn active_stage_label(stage: Option<DownloadStage>) -> Option<&'static str> {
+    active_stage_label_in(Language::En, stage)
+}
+
+/// Title for a job card with a localized deterministic fallback.
+pub fn display_job_title_in(job: &DownloadJob, language: Language) -> &str {
     let title = job.title.trim();
     if !title.is_empty() {
         title
@@ -181,9 +228,14 @@ pub fn display_job_title(job: &DownloadJob) -> &str {
         if !video_id.is_empty() {
             video_id
         } else {
-            "Untitled download"
+            t(language, MessageKey::DownloadUntitled)
         }
     }
+}
+
+/// English title wrapper.
+pub fn display_job_title(job: &DownloadJob) -> &str {
+    display_job_title_in(job, Language::En)
 }
 
 /// Optional channel name for a job card (trimmed, empty values hidden).
@@ -194,10 +246,14 @@ pub fn display_job_channel(job: &DownloadJob) -> Option<&str> {
         .filter(|channel| !channel.is_empty())
 }
 
-/// Optional retry counter label (`"Retries: 2"`), hidden when no retry has
-/// happened.
+/// Localized optional retry counter label, hidden when no retry has happened.
+pub fn retry_count_label_in(language: Language, retry_count: u32) -> Option<String> {
+    (retry_count > 0).then(|| retries_count(language, retry_count))
+}
+
+/// English retry counter wrapper.
 pub fn retry_count_label(retry_count: u32) -> Option<String> {
-    (retry_count > 0).then(|| format!("Retries: {retry_count}"))
+    retry_count_label_in(Language::En, retry_count)
 }
 
 /// Concise, safe error title for a failed job card or command error banner
@@ -316,6 +372,37 @@ mod tests {
                 "no grouping separators: {formatted}"
             );
         }
+    }
+
+    #[test]
+    fn formatting_helpers_are_locale_aware_for_arabic() {
+        assert_eq!(format_bytes_in(Language::Ar, 1536), "1.5 ك.ب");
+        assert_eq!(format_bytes_in(Language::Ar, 1_048_576), "1.0 م.ب");
+        assert_eq!(
+            format_speed_in(Language::Ar, Some(512)).as_deref(),
+            Some("512 بايت/ث")
+        );
+        assert_eq!(
+            format_eta_in(Language::Ar, Some(65)).as_deref(),
+            Some("1د 05ث")
+        );
+        assert_eq!(
+            format_transferred_in(Language::Ar, None, Some(2048)).as_deref(),
+            Some("من 2.0 ك.ب")
+        );
+        assert_eq!(
+            preset_label_in(Language::Ar, FormatPreset::P720),
+            "حتى 720p"
+        );
+        assert_eq!(
+            status_label_in(Language::Ar, DownloadStatus::Running),
+            "جارٍ التنزيل"
+        );
+        assert_eq!(stage_label_in(Language::Ar, DownloadStage::Muxing), "دمج");
+        assert_eq!(
+            retry_count_label_in(Language::Ar, 2).as_deref(),
+            Some("مرات إعادة المحاولة: 2")
+        );
     }
 
     #[test]

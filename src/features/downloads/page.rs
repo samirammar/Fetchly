@@ -35,15 +35,18 @@ use crate::components::{
     Button, ButtonSize, ButtonVariant, EmptyState, ErrorBanner, Icon, IconName, Modal, ProgressBar,
     Skeleton, SkeletonVariant,
 };
-use crate::i18n::{error_action, error_message};
+use crate::i18n::{
+    MessageKey, cancel_named, download_actions_aria, error_action, error_message,
+    group_cancel_scope, t,
+};
 use crate::ipc::{self, DownloadEvent, DownloadEventSubscription};
 use crate::state::settings::language_signal;
 
 use super::format::{
-    active_stage_label, display_job_channel, display_job_title, format_eta, format_speed,
-    format_transferred, format_video_duration, job_error_action_in, job_error_key,
-    job_error_message_in, preset_label, retry_count_label, status_css_class, status_label,
-    status_wire,
+    active_stage_label_in, display_job_channel, display_job_title_in, format_eta_in,
+    format_speed_in, format_transferred_in, format_video_duration, job_error_action_in,
+    job_error_key, job_error_message_in, preset_label_in, retry_count_label_in, status_css_class,
+    status_label_in, status_wire,
 };
 use super::playlist_group::{
     DownloadRow, PlaylistGroupActionRequest, PlaylistGroupCard, build_download_rows,
@@ -53,23 +56,22 @@ use super::store::{
     PlaylistGroupAction, actions_for_job, retry_available,
 };
 
-/// Title of the cancel confirmation dialog.
-pub const CANCEL_CONFIRM_TITLE: &str = "Cancel download?";
-/// Description of what canceling does.
-pub const CANCEL_CONFIRM_DESCRIPTION: &str =
-    "This stops the download and removes its partial files. Completed files aren't affected.";
-/// Label of the dialog button that keeps the download running.
-pub const CANCEL_KEEP_LABEL: &str = "Keep downloading";
-/// Label of the dialog button that confirms cancellation.
-pub const CANCEL_CONFIRM_LABEL: &str = "Cancel download";
-/// Title of the playlist group cancel confirmation dialog.
-pub const GROUP_CANCEL_CONFIRM_TITLE: &str = "Cancel playlist download?";
-/// Description of what canceling a playlist group does.
-pub const GROUP_CANCEL_CONFIRM_DESCRIPTION: &str = "This stops every queued, downloading, and paused entry in this playlist and removes their partial files. Completed and failed entries aren't affected.";
-/// Label of the group cancel dialog button that keeps the group running.
-pub const GROUP_CANCEL_KEEP_LABEL: &str = "Keep downloading";
-/// Label of the group cancel dialog button that confirms cancellation.
-pub const GROUP_CANCEL_CONFIRM_LABEL: &str = "Cancel playlist download";
+/// Dictionary key for the title of the cancel confirmation dialog.
+pub const CANCEL_CONFIRM_TITLE: MessageKey = MessageKey::CancelDialogTitle;
+/// Dictionary key for the description of what canceling does.
+pub const CANCEL_CONFIRM_DESCRIPTION: MessageKey = MessageKey::CancelDialogDescription;
+/// Dictionary key for the dialog button that keeps the download running.
+pub const CANCEL_KEEP_LABEL: MessageKey = MessageKey::CancelDialogKeep;
+/// Dictionary key for the dialog button that confirms cancellation.
+pub const CANCEL_CONFIRM_LABEL: MessageKey = MessageKey::CancelDialogConfirm;
+/// Dictionary key for the title of the playlist group cancel confirmation.
+pub const GROUP_CANCEL_CONFIRM_TITLE: MessageKey = MessageKey::GroupCancelDialogTitle;
+/// Dictionary key for the description of what canceling a playlist group does.
+pub const GROUP_CANCEL_CONFIRM_DESCRIPTION: MessageKey = MessageKey::GroupCancelDialogDescription;
+/// Dictionary key for the group cancel button that keeps the group running.
+pub const GROUP_CANCEL_KEEP_LABEL: MessageKey = MessageKey::CancelDialogKeep;
+/// Dictionary key for the group cancel button that confirms cancellation.
+pub const GROUP_CANCEL_CONFIRM_LABEL: MessageKey = MessageKey::GroupCancelConfirm;
 
 type SubscriptionSlot = StoredValue<EventSubscriptionSlot<DownloadEventSubscription>, LocalStorage>;
 
@@ -281,7 +283,7 @@ fn JobCard(
     let title = Memo::new(move |_| {
         entry
             .get()
-            .map(|entry| display_job_title(&entry.job).to_string())
+            .map(|entry| display_job_title_in(&entry.job, language.get()).to_string())
             .unwrap_or_default()
     });
     let channel = Memo::new(move |_| {
@@ -297,7 +299,7 @@ fn JobCard(
     let retry_count = Memo::new(move |_| {
         entry
             .get()
-            .and_then(|entry| retry_count_label(entry.job.retry_count))
+            .and_then(|entry| retry_count_label_in(language.get(), entry.job.retry_count))
     });
     let preset = Memo::new(move |_| {
         entry
@@ -315,7 +317,7 @@ fn JobCard(
     let stage = Memo::new(move |_| {
         entry
             .get()
-            .and_then(|entry| active_stage_label(entry.stage))
+            .and_then(|entry| active_stage_label_in(language.get(), entry.stage))
     });
     let show_progress = Memo::new(move |_| match entry.get() {
         Some(entry) => match entry.job.status {
@@ -333,7 +335,11 @@ fn JobCard(
             entry.job.status,
             DownloadStatus::Running | DownloadStatus::Paused
         ) {
-            format_transferred(entry.job.downloaded_bytes, entry.job.total_bytes)
+            format_transferred_in(
+                language.get(),
+                entry.job.downloaded_bytes,
+                entry.job.total_bytes,
+            )
         } else {
             None
         }
@@ -341,7 +347,7 @@ fn JobCard(
     let speed = Memo::new(move |_| {
         let entry = entry.get()?;
         if entry.job.status == DownloadStatus::Running {
-            format_speed(entry.job.speed_bps)
+            format_speed_in(language.get(), entry.job.speed_bps)
         } else {
             None
         }
@@ -349,19 +355,20 @@ fn JobCard(
     let eta = Memo::new(move |_| {
         let entry = entry.get()?;
         if entry.job.status == DownloadStatus::Running {
-            format_eta(entry.job.eta_seconds)
+            format_eta_in(language.get(), entry.job.eta_seconds)
         } else {
             None
         }
     });
-    let status_note = Memo::new(move |_| match status.get() {
-        DownloadStatus::Queued => Some("Waiting in queue."),
-        DownloadStatus::Paused => Some("Paused. Resume to continue."),
-        DownloadStatus::Canceled => Some("Canceled. Partial files were removed."),
-        DownloadStatus::Completed => {
-            Some("Completed and saved to your library. Library browsing arrives in T-503.")
-        }
-        DownloadStatus::Running | DownloadStatus::Failed => None,
+    let status_note = Memo::new(move |_| {
+        let key = match status.get() {
+            DownloadStatus::Queued => MessageKey::DownloadNoteQueued,
+            DownloadStatus::Paused => MessageKey::DownloadNotePaused,
+            DownloadStatus::Canceled => MessageKey::DownloadNoteCanceled,
+            DownloadStatus::Completed => MessageKey::DownloadNoteCompleted,
+            DownloadStatus::Running | DownloadStatus::Failed => return None,
+        };
+        Some(t(language.get(), key))
     });
     let failure_message = Memo::new(move |_| {
         let entry = entry.get()?;
@@ -448,12 +455,12 @@ fn JobCard(
                 </div>
                 <div class="download-card-badges">
                     <span class="download-preset-badge">
-                        {move || preset_label(preset.get())}
+                        {move || preset_label_in(language.get(), preset.get())}
                     </span>
                     <span class=move || {
                         format!("download-status-badge {}", status_css_class(status.get()))
                     }>
-                        {move || status_label(status.get())}
+                        {move || status_label_in(language.get(), status.get())}
                     </span>
                 </div>
             </div>
@@ -464,7 +471,13 @@ fn JobCard(
                     .then(|| {
                         view! {
                             <div class="download-progress">
-                                <ProgressBar label="Progress" value=progress show_percent=true/>
+                                <ProgressBar
+                                    label=Signal::derive(move || {
+                                        t(language.get(), MessageKey::CommonProgress).to_string()
+                                    })
+                                    value=progress
+                                    show_percent=true
+                                />
                                 <div class="download-stats">
                                     {move || {
                                         transferred
@@ -472,7 +485,8 @@ fn JobCard(
                                             .map(|text| {
                                                 view! {
                                                     <span class="download-stat">
-                                                        "Transferred "
+                                                        {move || t(language.get(), MessageKey::DownloadStatsTransferred)}
+                                                        " "
                                                         <strong class="download-stat-value">
                                                             {text}
                                                         </strong>
@@ -486,7 +500,8 @@ fn JobCard(
                                             .map(|text| {
                                                 view! {
                                                     <span class="download-stat">
-                                                        "Speed "
+                                                        {move || t(language.get(), MessageKey::DownloadStatsSpeed)}
+                                                        " "
                                                         <strong class="download-stat-value">
                                                             {text}
                                                         </strong>
@@ -500,7 +515,8 @@ fn JobCard(
                                             .map(|text| {
                                                 view! {
                                                     <span class="download-stat">
-                                                        "ETA "
+                                                        {move || t(language.get(), MessageKey::DownloadStatsEta)}
+                                                        " "
                                                         <strong class="download-stat-value">
                                                             {text}
                                                         </strong>
@@ -568,7 +584,7 @@ fn JobCard(
                     .then(|| {
                         view! {
                             <p class="download-card-note download-card-limit">
-                                "Retry limit reached. Start a new download from the video page."
+                                {move || t(language.get(), MessageKey::DownloadRetryLimitReached)}
                             </p>
                         }
                     })
@@ -585,7 +601,9 @@ fn JobCard(
                     <div
                         class="download-card-actions"
                         role="group"
-                        aria-label=move || format!("Actions for {}", title_for_actions.get())
+                        aria-label=move || {
+                            download_actions_aria(language.get(), &title_for_actions.get())
+                        }
                     >
                         {action_list
                             .iter()
@@ -615,7 +633,7 @@ fn JobCard(
                                         loading=is_pending
                                         on_click=callback
                                     >
-                                        {action.label()}
+                                        {move || action.label_in(language.get())}
                                     </Button>
                                 }
                             })
@@ -759,10 +777,12 @@ pub fn DownloadsPage() -> impl IntoView {
     view! {
         <div class="page downloads-page">
             <header class="page-header">
-                <p class="eyebrow">"Downloads"</p>
-                <h1 class="page-title">"Download queue"</h1>
+                <p class="eyebrow">{move || t(language.get(), MessageKey::NavDownloads)}</p>
+                <h1 class="page-title">
+                    {move || t(language.get(), MessageKey::DownloadsPageTitle)}
+                </h1>
                 <p class="page-description">
-                    "Follow active downloads, pause or resume jobs, cancel transfers, and retry failures."
+                    {move || t(language.get(), MessageKey::RouteDownloadsDescription)}
                 </p>
             </header>
 
@@ -772,7 +792,9 @@ pub fn DownloadsPage() -> impl IntoView {
                     .map(|error| {
                         view! {
                             <ErrorBanner
-                                title="Download action failed"
+                                title=Signal::derive(move || {
+                                    t(language.get(), MessageKey::DownloadsActionFailed).to_string()
+                                })
                                 code=error.code
                                 details=error.message_key
                                 on_dismiss=action_error_dismiss
@@ -789,9 +811,11 @@ pub fn DownloadsPage() -> impl IntoView {
                         <section
                             class="downloads-skeleton"
                             aria-busy="true"
-                            aria-label="Loading downloads"
+                            aria-label=t(current_language, MessageKey::DownloadsLoadingAria)
                         >
-                            <p class="sr-only" role="status">"Loading downloads"</p>
+                            <p class="sr-only" role="status">
+                                {t(current_language, MessageKey::DownloadsLoadingAria)}
+                            </p>
                             {(0..3)
                                 .map(|_| {
                                     view! {
@@ -843,7 +867,7 @@ pub fn DownloadsPage() -> impl IntoView {
                             <p class="downloads-error-key">{message_key.clone()}</p>
                             <div class="downloads-error-actions">
                                 <Button variant=ButtonVariant::Primary on_click=retry_load>
-                                    "Retry"
+                                    {t(current_language, MessageKey::CommonRetry)}
                                 </Button>
                             </div>
                         </section>
@@ -852,11 +876,14 @@ pub fn DownloadsPage() -> impl IntoView {
                 }
                 DownloadsViewState::Empty => {
                     view! {
-                        <section class="card downloads-empty-card" aria-label="No downloads">
+                        <section
+                            class="card downloads-empty-card"
+                            aria-label=t(current_language, MessageKey::DownloadsEmptySectionAria)
+                        >
                             <EmptyState
                                 icon=IconName::Downloads
-                                title=DownloadFilter::All.empty_title()
-                                description=DownloadFilter::All.empty_description()
+                                title=DownloadFilter::All.empty_title_in(current_language).to_string()
+                                description=DownloadFilter::All.empty_description_in(current_language).to_string()
                             />
                         </section>
                     }
@@ -868,7 +895,7 @@ pub fn DownloadsPage() -> impl IntoView {
                             <div
                                 class="downloads-tabs"
                                 role="tablist"
-                                aria-label="Download filters"
+                                aria-label=t(current_language, MessageKey::DownloadsTabsAria)
                                 on:keydown=move |event| handle_tabs_keydown(event, store)
                             >
                                 {DownloadFilter::ALL
@@ -893,7 +920,7 @@ pub fn DownloadsPage() -> impl IntoView {
                                                 on:click=move |_| store.set_filter(filter)
                                             >
                                                 <span class="downloads-tab-label">
-                                                    {filter.label()}
+                                                    {filter.label_in(current_language)}
                                                 </span>
                                                 <span class="downloads-tab-count">
                                                     {move || counts.get().for_filter(filter)}
@@ -958,8 +985,8 @@ pub fn DownloadsPage() -> impl IntoView {
                                             <div class="card downloads-empty-card">
                                                 <EmptyState
                                                     icon=IconName::Downloads
-                                                    title=filter.empty_title()
-                                                    description=filter.empty_description()
+                                                    title=filter.empty_title_in(current_language).to_string()
+                                                    description=filter.empty_description_in(current_language).to_string()
                                                 />
                                             </div>
                                         }
@@ -969,8 +996,8 @@ pub fn DownloadsPage() -> impl IntoView {
                                             <div class="card downloads-empty-card">
                                                 <EmptyState
                                                     icon=IconName::Downloads
-                                                    title=filter.empty_title()
-                                                    description=filter.empty_description()
+                                                    title=filter.empty_title_in(current_language).to_string()
+                                                    description=filter.empty_description_in(current_language).to_string()
                                                 >
                                                     <Button
                                                         variant=ButtonVariant::Secondary
@@ -979,7 +1006,7 @@ pub fn DownloadsPage() -> impl IntoView {
                                                                 .set_filter(DownloadFilter::All)
                                                         }
                                                     >
-                                                        "Show all downloads"
+                                                        {t(current_language, MessageKey::DownloadsShowAll)}
                                                     </Button>
                                                 </EmptyState>
                                             </div>
@@ -997,11 +1024,16 @@ pub fn DownloadsPage() -> impl IntoView {
 
             <Modal
                 open=modal_open
-                title=CANCEL_CONFIRM_TITLE.to_string()
-                description=CANCEL_CONFIRM_DESCRIPTION.to_string()
+                title=Signal::derive(move || {
+                    t(language.get(), CANCEL_CONFIRM_TITLE).to_string()
+                })
+                description=Signal::derive(move || {
+                    t(language.get(), CANCEL_CONFIRM_DESCRIPTION).to_string()
+                })
                 on_close=close_modal
             >
                 {move || {
+                    let current_language = language.get();
                     cancel_target
                         .get()
                         .map(|target| {
@@ -1009,14 +1041,14 @@ pub fn DownloadsPage() -> impl IntoView {
                             view! {
                                 <div class="download-cancel-dialog">
                                     <p class="download-cancel-target">
-                                        {format!("Cancel \"{title}\"?")}
+                                        {cancel_named(current_language, &title)}
                                     </p>
                                     <div class="download-cancel-actions">
                                         <Button
                                             variant=ButtonVariant::Secondary
                                             on_click=close_modal
                                         >
-                                            {CANCEL_KEEP_LABEL}
+                                            {t(current_language, CANCEL_KEEP_LABEL)}
                                         </Button>
                                         <Button
                                             variant=ButtonVariant::Danger
@@ -1025,7 +1057,7 @@ pub fn DownloadsPage() -> impl IntoView {
                                                 run_cancel_action.run(target.job_id.clone());
                                             }
                                         >
-                                            {CANCEL_CONFIRM_LABEL}
+                                            {t(current_language, CANCEL_CONFIRM_LABEL)}
                                         </Button>
                                     </div>
                                 </div>
@@ -1036,38 +1068,36 @@ pub fn DownloadsPage() -> impl IntoView {
 
             <Modal
                 open=group_modal_open
-                title=GROUP_CANCEL_CONFIRM_TITLE.to_string()
-                description=GROUP_CANCEL_CONFIRM_DESCRIPTION.to_string()
+                title=Signal::derive(move || {
+                    t(language.get(), GROUP_CANCEL_CONFIRM_TITLE).to_string()
+                })
+                description=Signal::derive(move || {
+                    t(language.get(), GROUP_CANCEL_CONFIRM_DESCRIPTION).to_string()
+                })
                 on_close=close_group_modal
             >
                 {move || {
+                    let current_language = language.get();
                     group_cancel_target
                         .get()
                         .map(|target| {
                             let title = target.title.clone();
                             let active = target.active_entries;
-                            let scope = if active == 1 {
-                                "1 active entry".to_string()
-                            } else {
-                                format!("{active} active entries")
-                            };
                             let playlist_id = target.playlist_id.clone();
                             view! {
                                 <div class="download-cancel-dialog">
                                     <p class="download-cancel-target">
-                                        {format!("Cancel \"{title}\"?")}
+                                        {cancel_named(current_language, &title)}
                                     </p>
                                     <p class="download-cancel-scope">
-                                        {format!(
-                                            "This will cancel {scope} in this playlist. Completed and failed entries stay in place.",
-                                        )}
+                                        {group_cancel_scope(current_language, active)}
                                     </p>
                                     <div class="download-cancel-actions">
                                         <Button
                                             variant=ButtonVariant::Secondary
                                             on_click=close_group_modal
                                         >
-                                            {GROUP_CANCEL_KEEP_LABEL}
+                                            {t(current_language, GROUP_CANCEL_KEEP_LABEL)}
                                         </Button>
                                         <Button
                                             variant=ButtonVariant::Danger
@@ -1076,7 +1106,7 @@ pub fn DownloadsPage() -> impl IntoView {
                                                 run_group_cancel.run(playlist_id.clone());
                                             }
                                         >
-                                            {GROUP_CANCEL_CONFIRM_LABEL}
+                                            {t(current_language, GROUP_CANCEL_CONFIRM_LABEL)}
                                         </Button>
                                     </div>
                                 </div>

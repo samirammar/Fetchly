@@ -48,49 +48,47 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::components::{Button, ButtonVariant, Icon, IconName, Modal};
-use crate::features::downloads::format::{status_label, status_wire};
-use crate::i18n::{error_action, error_message};
+use crate::features::downloads::format::{status_label_in, status_wire};
+use crate::i18n::{
+    MessageKey, download_status_line, error_action, error_message, existing_lookup_error_note,
+    quality_detail_best_height, quality_detail_cap, quality_detail_fallback,
+    quality_detail_ffmpeg_suffix, quality_detail_offered, t,
+};
 use crate::ipc;
 use crate::state::settings::{SettingsStore, language_signal};
 
-use super::video_info::{display_channel, display_title};
+use super::video_info::{display_channel_in, display_title_in};
 
-/// Dialog title (placeholder English until T-602).
-pub const DOWNLOAD_DIALOG_TITLE: &str = "Download video";
-/// Dialog description shown under the title.
-pub const DOWNLOAD_DIALOG_DESCRIPTION: &str =
-    "Choose a quality and review the destination before starting the download.";
+/// Dictionary key for the dialog title.
+pub const DOWNLOAD_DIALOG_TITLE: MessageKey = MessageKey::DownloadDialogTitle;
+/// Dictionary key for the dialog description shown under the title.
+pub const DOWNLOAD_DIALOG_DESCRIPTION: MessageKey = MessageKey::DownloadDialogDescription;
 /// Localization-safe key for the "up to this height" explanation.
 pub const QUALITY_HEIGHT_CAP_NOTE_KEY: &str = "quality_height_cap_note";
 /// Localization-safe key for the audio-only M4A explanation.
 pub const QUALITY_AUDIO_ONLY_NOTE_KEY: &str = "quality_audio_only_note";
-/// Explanation that capped video presets mean "up to this height".
-pub const QUALITY_HEIGHT_CAP_NOTE: &str = "Video qualities mean \"up to this height\": if that resolution isn't offered, the closest lower one is used.";
-/// Explanation that video presets merge streams with FFmpeg and audio-only
-/// does not need it.
-pub const QUALITY_FFMPEG_NOTE: &str =
-    "Video downloads use FFmpeg to merge video and audio. Audio only (M4A) doesn't need FFmpeg.";
-/// Extra note shown when the video reports separate video/audio streams.
-pub const QUALITY_MUXING_NOTE: &str =
-    "This video offers separate video and audio streams that are merged with FFmpeg.";
-/// Extra note shown in the playlist quality dialog: the chosen quality applies
-/// to every planned entry, while skipped entries are never downloaded.
-pub const PLAYLIST_QUALITY_NOTE: &str =
-    "Quality applies to every entry that will be downloaded. Skipped entries aren't downloaded.";
+/// Dictionary key for the "up to this height" explanation.
+pub const QUALITY_HEIGHT_CAP_NOTE: MessageKey = MessageKey::QualityHeightCapNote;
+/// Dictionary key for the FFmpeg/muxing explanation.
+pub const QUALITY_FFMPEG_NOTE: MessageKey = MessageKey::QualityFfmpegNote;
+/// Dictionary key for the separate video/audio streams note.
+pub const QUALITY_MUXING_NOTE: MessageKey = MessageKey::QualityMuxingNote;
+/// Dictionary key for the playlist quality scope note.
+pub const PLAYLIST_QUALITY_NOTE: MessageKey = MessageKey::PlaylistQualityNote;
 /// Fallback download folder name when settings use the platform default or
-/// no usable folder name can be derived.
+/// no usable folder name can be derived (brand name, untranslated).
 pub const DEFAULT_DESTINATION_FOLDER: &str = "Fetchly";
 /// Maximum displayed characters of a custom folder basename.
 pub const MAX_DESTINATION_FOLDER_CHARS: usize = 64;
-/// Hint explaining that existing files are never overwritten.
-pub const EXISTING_FILES_NOTE: &str = "Existing files are never overwritten. If a file with this name already exists, Fetchly adds a number like (2).";
-/// Non-blocking note shown when `downloads_list` fails while opening.
-pub const EXISTING_DOWNLOADS_LOOKUP_ERROR_NOTE: &str = "Couldn't check for existing downloads. You can still start a download; Fetchly checks duplicates before starting.";
-/// Non-blocking note shown when settings could not be loaded.
-pub const SETTINGS_FALLBACK_NOTE: &str =
-    "Saved settings couldn't be loaded, so default options are used for this download.";
-/// Status text for a successful start with an unexpected post-create status.
-pub const DOWNLOAD_STARTED_TITLE: &str = "Download started";
+/// Dictionary key for the "existing files are never overwritten" hint.
+pub const EXISTING_FILES_NOTE: MessageKey = MessageKey::ExistingFilesNote;
+/// Dictionary key for the non-blocking `downloads_list` lookup failure note.
+pub const EXISTING_DOWNLOADS_LOOKUP_ERROR_NOTE: MessageKey =
+    MessageKey::ExistingDownloadsLookupErrorNote;
+/// Dictionary key for the non-blocking settings load fallback note.
+pub const SETTINGS_FALLBACK_NOTE: MessageKey = MessageKey::SettingsFallbackNote;
+/// Dictionary key for the successful-start heading.
+pub const DOWNLOAD_STARTED_TITLE: MessageKey = MessageKey::DownloadStartedTitle;
 
 /// Returns the localization-safe display label key for a preset (mirrors
 /// T-304 `domain::quality::display_label_key`).
@@ -105,16 +103,26 @@ pub const fn quality_label_key(preset: FormatPreset) -> &'static str {
     }
 }
 
-/// English fallback label for a preset (mirrors T-304 `display_label`).
-pub const fn quality_label(preset: FormatPreset) -> &'static str {
+/// Dictionary key for a preset display label.
+pub const fn quality_label_message_key(preset: FormatPreset) -> MessageKey {
     match preset {
-        FormatPreset::Best => "Best available",
-        FormatPreset::P1080 => "1080p",
-        FormatPreset::P720 => "720p",
-        FormatPreset::P480 => "480p",
-        FormatPreset::P360 => "360p",
-        FormatPreset::AudioM4a => "Audio only (M4A)",
+        FormatPreset::Best => MessageKey::QualityLabelBest,
+        FormatPreset::P1080 => MessageKey::QualityLabel1080,
+        FormatPreset::P720 => MessageKey::QualityLabel720,
+        FormatPreset::P480 => MessageKey::QualityLabel480,
+        FormatPreset::P360 => MessageKey::QualityLabel360,
+        FormatPreset::AudioM4a => MessageKey::QualityLabelAudio,
     }
+}
+
+/// Localized display label for a preset.
+pub const fn quality_label_in(language: Language, preset: FormatPreset) -> &'static str {
+    t(language, quality_label_message_key(preset))
+}
+
+/// English label wrapper.
+pub const fn quality_label(preset: FormatPreset) -> &'static str {
+    quality_label_in(Language::En, preset)
 }
 
 /// Optional localization-safe explanation key for a preset (mirrors T-304
@@ -165,20 +173,26 @@ impl QualityUnavailableReason {
         }
     }
 
-    /// Brief English disabled explanation (placeholder until T-602).
-    pub const fn message(self) -> &'static str {
+    /// Dictionary key for the disabled explanation.
+    pub const fn message_key(self) -> MessageKey {
         match self {
-            Self::LiveUnsupported => "Live streams can't be downloaded in v1.",
-            Self::ScheduledUnavailable => {
-                "Scheduled premieres can't be downloaded until they become available."
-            }
-            Self::VideoUnavailable => "This video is unavailable and can't be downloaded.",
-            Self::NoVideoFormats => "This video has no downloadable video formats.",
-            Self::HeightCapUnavailable => {
-                "This video has no quality at or below the selected height limit."
-            }
-            Self::AudioOnlyUnavailable => "This video has no audio-only M4A stream.",
+            Self::LiveUnsupported => MessageKey::QualityUnavailableLive,
+            Self::ScheduledUnavailable => MessageKey::QualityUnavailableScheduled,
+            Self::VideoUnavailable => MessageKey::QualityUnavailableVideo,
+            Self::NoVideoFormats => MessageKey::QualityUnavailableNoFormats,
+            Self::HeightCapUnavailable => MessageKey::QualityUnavailableHeightCap,
+            Self::AudioOnlyUnavailable => MessageKey::QualityUnavailableAudioOnly,
         }
+    }
+
+    /// Localized disabled explanation.
+    pub const fn message_in(self, language: Language) -> &'static str {
+        t(language, self.message_key())
+    }
+
+    /// English disabled explanation wrapper.
+    pub const fn message(self) -> &'static str {
+        self.message_in(Language::En)
     }
 
     /// Stable shared error code when this unavailable preset is requested.
@@ -346,35 +360,40 @@ pub fn has_available_quality(info: &VideoInfo) -> bool {
     default_preset(FormatPreset::Best, info).is_some()
 }
 
-/// Concise explanation shown under one option row.
-pub fn option_detail(option: &QualityDialogOption) -> String {
+/// Localized concise explanation shown under one option row.
+pub fn option_detail_in(language: Language, option: &QualityDialogOption) -> String {
     if let Some(reason) = option.availability.unavailable_reason() {
-        return reason.message().to_string();
+        return reason.message_in(language).to_string();
     }
     if option.preset.is_audio_only() {
-        return "Audio only, saved as M4A. No FFmpeg needed.".to_string();
+        return t(language, MessageKey::QualityDetailAudio).to_string();
     }
     let base = match (
         option.preset.max_height(),
         option.availability.effective_height(),
     ) {
         (Some(cap), Some(effective)) if effective < cap => {
-            format!("Up to {cap}p - this video offers up to {effective}p")
+            quality_detail_fallback(language, cap, effective)
         }
-        (Some(cap), Some(effective)) => format!("Up to {cap}p - {effective}p offered"),
-        (Some(cap), None) => format!("Up to {cap}p"),
-        (None, Some(effective)) => format!("Best offered height: {effective}p"),
-        (None, None) => "Best available video quality".to_string(),
+        (Some(cap), Some(effective)) => quality_detail_offered(language, cap, effective),
+        (Some(cap), None) => quality_detail_cap(language, cap),
+        (None, Some(effective)) => quality_detail_best_height(language, effective),
+        (None, None) => t(language, MessageKey::QualityDetailBest).to_string(),
     };
     if option.requires_ffmpeg {
-        format!("{base} - requires FFmpeg")
+        quality_detail_ffmpeg_suffix(language, &base)
     } else {
         base
     }
 }
 
-/// General notes shown under the quality list.
-pub fn quality_dialog_notes(info: &VideoInfo) -> Vec<&'static str> {
+/// English option-detail wrapper.
+pub fn option_detail(option: &QualityDialogOption) -> String {
+    option_detail_in(Language::En, option)
+}
+
+/// General notes shown under the quality list, as dictionary keys.
+pub fn quality_dialog_notes(info: &VideoInfo) -> Vec<MessageKey> {
     let mut notes = vec![QUALITY_HEIGHT_CAP_NOTE, QUALITY_FFMPEG_NOTE];
     if info.requires_muxing {
         notes.push(QUALITY_MUXING_NOTE);
@@ -421,7 +440,7 @@ pub fn default_playlist_preset(preferred: FormatPreset) -> FormatPreset {
 
 /// Notes shown under the playlist quality list: reuses the single-video
 /// "up to this height"/FFmpeg explanations and adds the playlist scope note.
-pub fn playlist_quality_dialog_notes() -> Vec<&'static str> {
+pub fn playlist_quality_dialog_notes() -> Vec<MessageKey> {
     vec![
         QUALITY_HEIGHT_CAP_NOTE,
         QUALITY_FFMPEG_NOTE,
@@ -732,29 +751,31 @@ impl DuplicateWarning {
         matches!(self.kind, DuplicateWarningKind::Active)
     }
 
-    /// Clear warning text for the dialog (placeholder until T-602).
-    pub fn message(&self) -> String {
+    /// Dictionary key for the clear warning text.
+    pub const fn message_key(&self) -> MessageKey {
         match (self.kind, self.status) {
             (DuplicateWarningKind::Active, DownloadStatus::Running) => {
-                "This video is already downloading. Fetchly won't start a second copy.".to_string()
+                MessageKey::DuplicateActiveRunning
             }
             (DuplicateWarningKind::Active, DownloadStatus::Queued) => {
-                "This video is already queued for download. Fetchly won't start a second copy."
-                    .to_string()
+                MessageKey::DuplicateActiveQueued
             }
             (DuplicateWarningKind::Active, DownloadStatus::Paused) => {
-                "This video has a paused download. Resume or cancel it in Downloads before starting another."
-                    .to_string()
+                MessageKey::DuplicateActivePaused
             }
-            (DuplicateWarningKind::Active, _) => {
-                "This video already has an active download. Fetchly won't start a second copy."
-                    .to_string()
-            }
-            (DuplicateWarningKind::Completed, _) => {
-                "This video is already in your downloads. Starting it again is blocked if the existing file is still there."
-                    .to_string()
-            }
+            (DuplicateWarningKind::Active, _) => MessageKey::DuplicateActiveGeneric,
+            (DuplicateWarningKind::Completed, _) => MessageKey::DuplicateCompleted,
         }
+    }
+
+    /// Localized clear warning text for the dialog.
+    pub fn message_in(&self, language: Language) -> String {
+        t(language, self.message_key()).to_string()
+    }
+
+    /// English warning wrapper.
+    pub fn message(&self) -> String {
+        self.message_in(Language::En)
     }
 }
 
@@ -826,30 +847,27 @@ pub fn start_error_copy(code: ErrorCode) -> DialogStartErrorCopy {
     start_error_copy_in(code, Language::En)
 }
 
-/// Confirmation text after the core created a job snapshot.
+/// Localized confirmation text after the core created a job snapshot.
+pub fn start_success_message_in(language: Language, status: DownloadStatus) -> String {
+    let key = match status {
+        DownloadStatus::Queued => MessageKey::DownloadStartQueuedMessage,
+        DownloadStatus::Running => MessageKey::DownloadStartRunningMessage,
+        DownloadStatus::Completed => MessageKey::DownloadStartCompletedMessage,
+        DownloadStatus::Paused => MessageKey::DownloadStartPausedMessage,
+        DownloadStatus::Failed => MessageKey::DownloadStartFailedMessage,
+        DownloadStatus::Canceled => MessageKey::DownloadStartCanceledMessage,
+    };
+    t(language, key).to_string()
+}
+
+/// English success-message wrapper.
 pub fn start_success_message(status: DownloadStatus) -> String {
-    match status {
-        DownloadStatus::Queued => {
-            "Download queued. This video was added to your Downloads queue.".to_string()
-        }
-        DownloadStatus::Running => {
-            "Download started. Follow its progress in Downloads.".to_string()
-        }
-        DownloadStatus::Completed => "Download completed.".to_string(),
-        DownloadStatus::Paused => "Download added and paused. Resume it in Downloads.".to_string(),
-        DownloadStatus::Failed => {
-            "The download was added but failed. Check Downloads for details.".to_string()
-        }
-        DownloadStatus::Canceled => "The download was added and canceled.".to_string(),
-    }
+    start_success_message_in(Language::En, status)
 }
 
 /// Safe, localized non-blocking note when checking existing downloads fails.
 pub fn existing_downloads_lookup_error_note_in(code: ErrorCode, language: Language) -> String {
-    format!(
-        "{EXISTING_DOWNLOADS_LOOKUP_ERROR_NOTE} ({})",
-        error_message(code, language)
-    )
+    existing_lookup_error_note(language, error_message(code, language))
 }
 
 /// English view of [`existing_downloads_lookup_error_note_in`].
@@ -928,11 +946,12 @@ fn QualityOptionRow(
     #[prop(into)] id_prefix: String,
     on_select: UnsyncCallback<FormatPreset>,
 ) -> impl IntoView {
+    let language = language_signal();
     let preset = option.preset;
     let available = option.availability.is_available();
     let input_id = format!("{id_prefix}-{}", preset.as_str());
     let detail_id = format!("{id_prefix}-{}-detail", preset.as_str());
-    let detail = option_detail(&option);
+    let detail = Signal::derive(move || option_detail_in(language.get(), &option));
     let reason_key = option
         .availability
         .unavailable_reason()
@@ -970,9 +989,11 @@ fn QualityOptionRow(
                 on:change=on_change
             />
             <span class="download-quality-text">
-                <span class="download-quality-label">{option.label}</span>
+                <span class="download-quality-label">
+                    {move || quality_label_in(language.get(), preset)}
+                </span>
                 <span class="download-quality-detail" id=detail_for_span data-reason=reason_key>
-                    {detail}
+                    {move || detail.get()}
                 </span>
             </span>
         </label>
@@ -984,14 +1005,15 @@ fn QualityOptionRow(
 #[component]
 pub fn QualityOptionList(
     #[prop(into)] options: Signal<Vec<QualityDialogOption>>,
-    #[prop(into)] notes: Signal<Vec<&'static str>>,
+    #[prop(into)] notes: Signal<Vec<MessageKey>>,
     selected_preset: RwSignal<Option<FormatPreset>>,
     #[prop(into)] radio_name: String,
     #[prop(into)] id_prefix: String,
     #[prop(into)] heading_id: String,
-    #[prop(into)] heading: String,
+    #[prop(into)] heading: Signal<String>,
     on_select: UnsyncCallback<FormatPreset>,
 ) -> impl IntoView {
+    let language = language_signal();
     let heading_for_heading = heading_id.clone();
     let heading_for_list = heading_id.clone();
     let radio_name_for_rows = radio_name;
@@ -999,7 +1021,7 @@ pub fn QualityOptionList(
     view! {
         <section class="download-quality-section" aria-labelledby=heading_for_heading.clone()>
             <h3 class="download-dialog-section-title" id=heading_for_heading.clone()>
-                {heading}
+                {move || heading.get()}
             </h3>
             <div
                 class="download-quality-list"
@@ -1026,11 +1048,14 @@ pub fn QualityOptionList(
             </div>
             <div class="download-dialog-notes">
                 {move || {
+                    let current_language = language.get();
                     notes
                         .get()
                         .into_iter()
                         .map(|note| {
-                            view! { <p class="download-dialog-note">{note}</p> }
+                            view! {
+                                <p class="download-dialog-note">{t(current_language, note)}</p>
+                            }
                         })
                         .collect_view()
                 }}
@@ -1234,25 +1259,30 @@ pub fn DownloadDialog(
     view! {
         <Modal
             open=open
-            title=DOWNLOAD_DIALOG_TITLE.to_string()
-            description=DOWNLOAD_DIALOG_DESCRIPTION.to_string()
+            title=Signal::derive(move || t(language.get(), DOWNLOAD_DIALOG_TITLE).to_string())
+            description=Signal::derive(move || {
+                t(language.get(), DOWNLOAD_DIALOG_DESCRIPTION).to_string()
+            })
             on_close=request_close
         >
             <div class="download-dialog">
                 {move || {
+                    let current_language = language.get();
                     let Some(info) = video.get() else {
                         return view! {
                             <p class="download-dialog-empty" role="alert">
-                                "Video information isn't ready yet."
+                                {t(current_language, MessageKey::DownloadDialogNotReady)}
                             </p>
                         }
                             .into_any();
                     };
-                    let title = display_title(&info).to_string();
-                    let channel = display_channel(&info).to_string();
+                    let title = display_title_in(&info, current_language).to_string();
+                    let channel = display_channel_in(&info, current_language).to_string();
                     view! {
                         <div class="download-dialog-video">
-                            <p class="download-dialog-eyebrow">"Video"</p>
+                            <p class="download-dialog-eyebrow">
+                                {t(current_language, MessageKey::DownloadDialogVideoEyebrow)}
+                            </p>
                             <h3 class="download-dialog-video-title">{title}</h3>
                             <p class="download-dialog-channel">{channel}</p>
                         </div>
@@ -1274,7 +1304,9 @@ pub fn DownloadDialog(
                                 radio_name="download-quality"
                                 id_prefix="download-quality"
                                 heading_id="download-dialog-quality-heading"
-                                heading="Quality"
+                                heading=Signal::derive(move || {
+                                    t(language.get(), MessageKey::QualityHeading).to_string()
+                                })
                                 on_select=on_quality_select
                             />
                         },
@@ -1286,6 +1318,7 @@ pub fn DownloadDialog(
                     if started {
                         return None;
                     }
+                    let current_language = language.get();
                     Some(
                         view! {
                             <section
@@ -1296,11 +1329,11 @@ pub fn DownloadDialog(
                                     class="download-dialog-section-title"
                                     id="download-dialog-destination-heading"
                                 >
-                                    "Destination"
+                                    {t(current_language, MessageKey::DownloadDialogDestinationHeading)}
                                 </h3>
                                 <dl class="download-destination-list">
                                     <div>
-                                        <dt>"Folder"</dt>
+                                        <dt>{t(current_language, MessageKey::DownloadDialogFolderLabel)}</dt>
                                         <dd
                                             class="download-destination-folder"
                                             data-destination-folder=move || folder_name.get()
@@ -1309,7 +1342,7 @@ pub fn DownloadDialog(
                                         </dd>
                                     </div>
                                     <div>
-                                        <dt>"File name"</dt>
+                                        <dt>{t(current_language, MessageKey::DownloadDialogFileNameLabel)}</dt>
                                         <dd
                                             class="download-destination-file"
                                             data-file-preview=move || {
@@ -1319,12 +1352,17 @@ pub fn DownloadDialog(
                                             {move || {
                                                 file_preview
                                                     .get()
-                                                    .unwrap_or_else(|| "Unavailable".to_string())
+                                                    .unwrap_or_else(|| {
+                                                        t(current_language, MessageKey::DownloadDialogUnavailable)
+                                                            .to_string()
+                                                    })
                                             }}
                                         </dd>
                                     </div>
                                 </dl>
-                                <p class="download-dialog-note">{EXISTING_FILES_NOTE}</p>
+                                <p class="download-dialog-note">
+                                    {t(current_language, EXISTING_FILES_NOTE)}
+                                </p>
                             </section>
                         },
                     )
@@ -1335,6 +1373,7 @@ pub fn DownloadDialog(
                     if started {
                         return None;
                     }
+                    let current_language = language.get();
                     Some(
                         view! {
                             <div class="download-dialog-status-area">
@@ -1349,7 +1388,7 @@ pub fn DownloadDialog(
                                                     role="status"
                                                     aria-live="polite"
                                                 >
-                                                    "Checking for existing downloads..."
+                                                    {t(current_language, MessageKey::DownloadDialogCheckingExisting)}
                                                 </p>
                                             }
                                         })
@@ -1378,17 +1417,18 @@ pub fn DownloadDialog(
                                                 class="download-dialog-note download-dialog-settings-note"
                                                 role="status"
                                             >
-                                                {SETTINGS_FALLBACK_NOTE}
+                                                {t(current_language, SETTINGS_FALLBACK_NOTE)}
                                             </p>
                                         }
                                     })
                                 }}
                                 {move || {
+                                    let warning_language = language.get();
                                     duplicate_warning
                                         .get()
                                         .map(|warning| {
                                             let kind = warning.kind.data_kind();
-                                            let message = warning.message();
+                                            let message = warning.message_in(warning_language);
                                             let blocking = warning.blocks_download();
                                             view! {
                                                 <div
@@ -1409,12 +1449,12 @@ pub fn DownloadDialog(
                                                         href="#/downloads"
                                                         on:click=move |_| request_close.run(())
                                                     >
-                                                        "Open Downloads"
+                                                        {t(warning_language, MessageKey::CommonOpenDownloads)}
                                                     </a>
                                                     {blocking.then(|| {
                                                         view! {
                                                             <p class="download-dialog-warning-note">
-                                                                "Starting another download is unavailable until this job finishes, fails, or is canceled."
+                                                                {t(warning_language, MessageKey::DownloadDialogBlockedNote)}
                                                             </p>
                                                         }
                                                     })}
@@ -1429,7 +1469,8 @@ pub fn DownloadDialog(
 
                 {move || match start_state.get() {
                     DialogStartState::Failed(error) => {
-                        let copy = start_error_copy_in(error.code, language.get());
+                        let current_language = language.get();
+                        let copy = start_error_copy_in(error.code, current_language);
                         let message_key = error.message_key.clone();
                         Some(
                             view! {
@@ -1453,7 +1494,7 @@ pub fn DownloadDialog(
                                                     href="#/settings"
                                                     on:click=move |_| request_close.run(())
                                                 >
-                                                    "Open Settings"
+                                                    {t(current_language, MessageKey::CommonOpenSettings)}
                                                 </a>
                                             }
                                         })}
@@ -1464,7 +1505,7 @@ pub fn DownloadDialog(
                                                     href="#/downloads"
                                                     on:click=move |_| request_close.run(())
                                                 >
-                                                    "Open Downloads"
+                                                    {t(current_language, MessageKey::CommonOpenDownloads)}
                                                 </a>
                                             }
                                         })}
@@ -1479,11 +1520,13 @@ pub fn DownloadDialog(
 
                 {move || match start_state.get() {
                     DialogStartState::Started(job) => {
+                        let current_language = language.get();
                         let job_id = job.id.clone();
                         let job_status = job.status;
-                        let status_text = status_label(job_status);
+                        let status_text = status_label_in(current_language, job_status);
                         let status_wire_value = status_wire(job_status);
-                        let message = start_success_message(job_status);
+                        let status_line = download_status_line(current_language, status_text);
+                        let message = start_success_message_in(current_language, job_status);
                         Some(
                             view! {
                                 <div
@@ -1494,10 +1537,10 @@ pub fn DownloadDialog(
                                     data-status=status_wire_value
                                 >
                                     <h3 class="download-dialog-success-title">
-                                        {DOWNLOAD_STARTED_TITLE}
+                                        {t(current_language, DOWNLOAD_STARTED_TITLE)}
                                     </h3>
                                     <p class="download-dialog-success-status">
-                                        {format!("Status: {status_text}")}
+                                        {status_line}
                                     </p>
                                     <p class="download-dialog-success-message">{message}</p>
                                 </div>
@@ -1510,26 +1553,28 @@ pub fn DownloadDialog(
 
                 {move || match start_state.get() {
                     DialogStartState::Started(_) => {
+                        let current_language = language.get();
                         view! {
                             <div class="download-dialog-actions">
                                 <Button
                                     variant=ButtonVariant::Secondary
                                     on_click=request_close
                                 >
-                                    "Close"
+                                    {t(current_language, MessageKey::CommonClose)}
                                 </Button>
                                 <a
                                     class="btn btn-primary download-dialog-link"
                                     href="#/downloads"
                                     on:click=move |_| request_close.run(())
                                 >
-                                    "Open Downloads"
+                                    {t(current_language, MessageKey::CommonOpenDownloads)}
                                 </a>
                             </div>
                         }
                             .into_any()
                     }
                     state => {
+                        let current_language = language.get();
                         let starting = matches!(state, DialogStartState::Starting);
                         let disabled = !can_download.get();
                         view! {
@@ -1539,7 +1584,7 @@ pub fn DownloadDialog(
                                     disabled=starting
                                     on_click=request_close
                                 >
-                                    "Cancel"
+                                    {t(current_language, MessageKey::CommonCancel)}
                                 </Button>
                                 <Button
                                     variant=ButtonVariant::Primary
@@ -1547,7 +1592,7 @@ pub fn DownloadDialog(
                                     loading=starting
                                     on_click=start_download
                                 >
-                                    "Download"
+                                    {t(current_language, MessageKey::WatchDownloadLabel)}
                                 </Button>
                             </div>
                         }
@@ -1872,19 +1917,20 @@ mod tests {
         let info = sample_info("dQw4w9WgXcQ");
         let notes = quality_dialog_notes(&info);
         assert_eq!(notes.len(), 3);
-        assert!(notes.iter().any(|note| note.contains("up to this height")));
-        assert!(notes.iter().any(|note| note.contains("FFmpeg")));
+        assert!(notes.contains(&QUALITY_HEIGHT_CAP_NOTE));
+        assert!(notes.contains(&QUALITY_FFMPEG_NOTE));
+        assert!(notes.contains(&QUALITY_MUXING_NOTE));
         assert!(
             notes
                 .iter()
-                .any(|note| note.contains("separate video and audio streams"))
+                .any(|note| t(Language::Ar, *note).contains("FFmpeg"))
         );
 
         let mut simple = info;
         simple.requires_muxing = false;
         let notes = quality_dialog_notes(&simple);
         assert_eq!(notes.len(), 2);
-        assert!(!notes.iter().any(|note| note.contains("separate video")));
+        assert!(!notes.contains(&QUALITY_MUXING_NOTE));
         assert_eq!(quality_note_key(FormatPreset::Best), None);
     }
 

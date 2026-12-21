@@ -52,24 +52,27 @@ use crate::components::{
     SkeletonVariant,
 };
 use crate::features::downloads::store::EventSubscriptionSlot;
-use crate::i18n::{error_action, error_message};
+use crate::i18n::{
+    MessageKey, delete_aria, deleted_notice, download_actions_aria, error_action, error_message,
+    open_folder_aria, opened_folder_notice, play_aria, removed_notice, t,
+};
 use crate::ipc::{self, DownloadEvent, DownloadEventSubscription};
 use crate::state::settings::language_signal;
 
 use super::filter::{
-    PendingActions, RefreshFinish, RefreshStart, RefreshState, count_label, delete_dialog_copy,
-    display_channel, display_file_size, display_title, download_date_label, filter_items,
-    format_label, format_video_duration, has_active_filters, is_missing, playlist_badge_label,
-    playlist_options, quality_label, status_wire,
+    PendingActions, RefreshFinish, RefreshStart, RefreshState, count_label_in,
+    delete_dialog_copy_in, display_channel, display_file_size_in, display_title_in,
+    download_date_label_in, filter_items, format_label, format_video_duration, has_active_filters,
+    is_missing, playlist_badge_label_in, playlist_options, quality_label_in, status_wire,
 };
 use super::player::LocalPlayer;
 
-/// Heading of the delete/remove confirmation dialog.
-pub const DELETE_MODAL_TITLE: &str = "Remove from library?";
-/// Title of the dismissible error banner for a failed reveal/delete action.
-pub const LIBRARY_ACTION_ERROR_TITLE: &str = "Library action failed";
-/// Title of the dismissible error banner for a failed refresh/reload.
-pub const LIBRARY_REFRESH_ERROR_TITLE: &str = "Library refresh failed";
+/// Dictionary key for the heading of the delete/remove confirmation dialog.
+pub const DELETE_MODAL_TITLE: MessageKey = MessageKey::LibraryDeleteModalTitle;
+/// Dictionary key for the error banner title of a failed reveal/delete action.
+pub const LIBRARY_ACTION_ERROR_TITLE: MessageKey = MessageKey::LibraryActionErrorTitle;
+/// Dictionary key for the error banner title of a failed refresh/reload.
+pub const LIBRARY_REFRESH_ERROR_TITLE: MessageKey = MessageKey::LibraryRefreshErrorTitle;
 
 type SubscriptionSlot = StoredValue<EventSubscriptionSlot<DownloadEventSubscription>, LocalStorage>;
 
@@ -84,11 +87,32 @@ enum LibraryLoadState {
     Error(ApiError),
 }
 
-/// Dismissible banner error with a safe static title.
+/// Dismissible banner error with a safe title key.
 #[derive(Debug, Clone, PartialEq)]
 struct LibraryBannerError {
-    title: &'static str,
+    title: MessageKey,
     error: ApiError,
+}
+
+/// Dismissible success notice stored structurally so it re-renders on language
+/// switches. Titles hold the user's title/video ID only; the untitled fallback
+/// is resolved in the current UI language at render time.
+#[derive(Debug, Clone, PartialEq)]
+enum LibraryNotice {
+    OpenedFolder(Option<String>),
+    Removed(Option<String>),
+    Deleted(Option<String>),
+}
+
+/// Returns the raw title identity for a notice (trimmed title, else trimmed
+/// video ID), or `None` when both are blank.
+fn notice_title(item: &LibraryItem) -> Option<String> {
+    let title = item.title.trim();
+    if !title.is_empty() {
+        return Some(title.to_string());
+    }
+    let video_id = item.video_id.trim();
+    (!video_id.is_empty()).then(|| video_id.to_string())
 }
 
 /// Which IPC shape a reload uses.
@@ -111,7 +135,7 @@ struct LibraryContext {
     pending: RwSignal<PendingActions>,
     delete_target: RwSignal<Option<LibraryItem>>,
     banner_error: RwSignal<Option<LibraryBannerError>>,
-    action_notice: RwSignal<Option<String>>,
+    action_notice: RwSignal<Option<LibraryNotice>>,
     selected_play_id: RwSignal<Option<String>>,
 }
 
@@ -290,6 +314,7 @@ fn LibraryItemCard(
     on_reveal: UnsyncCallback<String>,
     on_request_delete: UnsyncCallback<String>,
 ) -> impl IntoView {
+    let language = language_signal();
     let current_item = {
         let item_id = item_id.clone();
         Signal::derive(move || {
@@ -300,7 +325,7 @@ fn LibraryItemCard(
     let title = Memo::new(move |_| {
         current_item
             .get()
-            .map(|item| display_title(&item).to_string())
+            .map(|item| display_title_in(&item, language.get()).to_string())
             .unwrap_or_default()
     });
     let channel = Memo::new(move |_| {
@@ -316,23 +341,27 @@ fn LibraryItemCard(
     let quality = Memo::new(move |_| {
         current_item
             .get()
-            .and_then(|item| quality_label(item.quality.as_deref()))
+            .and_then(|item| quality_label_in(language.get(), item.quality.as_deref()))
     });
     let format = Memo::new(move |_| {
         current_item
             .get()
             .and_then(|item| format_label(item.format.as_deref()))
     });
-    let size = Memo::new(move |_| current_item.get().and_then(|item| display_file_size(&item)));
+    let size = Memo::new(move |_| {
+        current_item
+            .get()
+            .and_then(|item| display_file_size_in(language.get(), &item))
+    });
     let date = Memo::new(move |_| {
         current_item
             .get()
-            .and_then(|item| download_date_label(&item.downloaded_at))
+            .and_then(|item| download_date_label_in(language.get(), &item.downloaded_at))
     });
     let playlist = Memo::new(move |_| {
         current_item
             .get()
-            .and_then(|item| playlist_badge_label(&item))
+            .and_then(|item| playlist_badge_label_in(language.get(), &item))
     });
     let missing = Memo::new(move |_| current_item.get().is_some_and(|item| is_missing(&item)));
     let status = Memo::new(move |_| {
@@ -397,7 +426,9 @@ fn LibraryItemCard(
                             .get()
                             .then(|| {
                                 view! {
-                                    <span class="library-badge library-missing-badge">"Missing"</span>
+                                    <span class="library-badge library-missing-badge">
+                                        {t(language.get(), MessageKey::LibraryStatusMissing)}
+                                    </span>
                                 }
                             })
                     }}
@@ -443,7 +474,7 @@ fn LibraryItemCard(
                                         .map(|size| {
                                             view! {
                                                 <div class="library-fact">
-                                                    <dt>"Size"</dt>
+                                                    <dt>{move || t(language.get(), MessageKey::LibrarySizeLabel)}</dt>
                                                     <dd>{size}</dd>
                                                 </div>
                                             }
@@ -455,7 +486,7 @@ fn LibraryItemCard(
                                         .map(|date| {
                                             view! {
                                                 <div class="library-fact">
-                                                    <dt>"Downloaded"</dt>
+                                                    <dt>{move || t(language.get(), MessageKey::LibraryDownloadedLabel)}</dt>
                                                     <dd>{date}</dd>
                                                 </div>
                                             }
@@ -472,13 +503,14 @@ fn LibraryItemCard(
                     .then(|| {
                         view! {
                             <p class="library-missing-note" role="status">
-                                "The file for this item is missing on disk. Play and Open folder are disabled; you can still remove the library record."
+                                {move || t(language.get(), MessageKey::LibraryMissingNote)}
                             </p>
                         }
                     })
             }}
 
             {move || {
+                let current_language = language.get();
                 let current = current_item.get()?;
                 let current_id = current.id.clone();
                 let pending_state = pending.get();
@@ -486,55 +518,59 @@ fn LibraryItemCard(
                 let revealing = pending_state.is_reveal_pending(&current_id);
                 let deleting = pending_state.is_delete_pending(&current_id);
                 let missing_now = is_missing(&current);
-                let title_now = display_title(&current).to_string();
-                let play_label = if missing_now {
-                    format!("Play {title_now} (file missing)")
+                let title_now = display_title_in(&current, current_language).to_string();
+                let play_label = play_aria(current_language, &title_now, missing_now);
+                let reveal_label = open_folder_aria(current_language, &title_now, missing_now);
+                let delete_label = delete_aria(current_language, &title_now, missing_now);
+                let delete_text = if missing_now {
+                    t(current_language, MessageKey::LibraryRemove)
                 } else {
-                    format!("Play {title_now}")
+                    t(current_language, MessageKey::LibraryDelete)
                 };
-                let reveal_label = if missing_now {
-                    format!("Open folder for {title_now} (file missing)")
-                } else {
-                    format!("Open folder for {title_now}")
-                };
-                let delete_label = if missing_now {
-                    format!("Remove {title_now} from library")
-                } else {
-                    format!("Delete {title_now}")
-                };
-                let delete_text = if missing_now { "Remove" } else { "Delete" };
+                let play_signal = Signal::derive({
+                    let play_label = play_label.clone();
+                    move || play_label.clone()
+                });
+                let reveal_signal = Signal::derive({
+                    let reveal_label = reveal_label.clone();
+                    move || reveal_label.clone()
+                });
+                let delete_signal = Signal::derive({
+                    let delete_label = delete_label.clone();
+                    move || delete_label.clone()
+                });
                 Some(
                     view! {
                         <div
                             class="library-card-actions"
                             role="group"
-                            aria-label=format!("Actions for {title_now}")
+                            aria-label=download_actions_aria(current_language, &title_now)
                         >
                             <Button
                                 variant=ButtonVariant::Primary
                                 size=ButtonSize::Small
                                 disabled=missing_now || busy
-                                aria_label=play_label
+                                aria_label=play_signal
                                 on_click=play_click
                             >
-                                "Play"
+                                {t(current_language, MessageKey::LibraryPlay)}
                             </Button>
                             <Button
                                 variant=ButtonVariant::Secondary
                                 size=ButtonSize::Small
                                 disabled=missing_now || busy
                                 loading=revealing
-                                aria_label=reveal_label
+                                aria_label=reveal_signal
                                 on_click=reveal_click
                             >
-                                "Open folder"
+                                {t(current_language, MessageKey::LibraryOpenFolder)}
                             </Button>
                             <Button
                                 variant=ButtonVariant::Danger
                                 size=ButtonSize::Small
                                 disabled=busy
                                 loading=deleting
-                                aria_label=delete_label
+                                aria_label=delete_signal
                                 on_click=delete_click
                             >
                                 {delete_text}
@@ -558,7 +594,7 @@ pub fn LibraryPage() -> impl IntoView {
     let pending = RwSignal::new(PendingActions::new());
     let delete_target = RwSignal::new(Option::<LibraryItem>::None);
     let banner_error = RwSignal::new(Option::<LibraryBannerError>::None);
-    let action_notice = RwSignal::new(Option::<String>::None);
+    let action_notice = RwSignal::new(Option::<LibraryNotice>::None);
     let selected_play_id = RwSignal::new(Option::<String>::None);
     let query = RwSignal::new(String::new());
     let selected_playlist = RwSignal::new(Option::<String>::None);
@@ -643,7 +679,7 @@ pub fn LibraryPage() -> impl IntoView {
             .get_untracked()
             .into_iter()
             .find(|item| item.id == item_id)
-            .map(|item| display_title(&item).to_string());
+            .and_then(|item| notice_title(&item));
         let mounted = Arc::clone(&reveal_mounted);
         spawn_local(async move {
             let result = ipc::library_reveal(&item_id).await;
@@ -656,11 +692,8 @@ pub fn LibraryPage() -> impl IntoView {
             match result {
                 Ok(()) => {
                     ctx.banner_error.set(None);
-                    let message = match title {
-                        Some(title) => format!("Opened folder for \"{title}\"."),
-                        None => "Opened folder.".to_string(),
-                    };
-                    ctx.action_notice.set(Some(message));
+                    ctx.action_notice
+                        .set(Some(LibraryNotice::OpenedFolder(title)));
                 }
                 Err(error) => {
                     ctx.action_notice.set(None);
@@ -717,7 +750,7 @@ pub fn LibraryPage() -> impl IntoView {
             return;
         }
         let was_missing = target.status == LibraryItemStatus::Missing;
-        let target_title = display_title(&target).to_string();
+        let target_title = notice_title(&target);
         let mounted = Arc::clone(&confirm_mounted);
         spawn_local(async move {
             let result = ipc::library_delete(&target_id, true).await;
@@ -736,12 +769,11 @@ pub fn LibraryPage() -> impl IntoView {
                         ctx.selected_play_id.set(None);
                     }
                     ctx.banner_error.set(None);
-                    let message = if was_missing {
-                        format!("Removed \"{target_title}\" from your library.")
+                    ctx.action_notice.set(Some(if was_missing {
+                        LibraryNotice::Removed(target_title)
                     } else {
-                        format!("Deleted \"{target_title}\" from your library.")
-                    };
-                    ctx.action_notice.set(Some(message));
+                        LibraryNotice::Deleted(target_title)
+                    }));
                 }
                 Err(error) => {
                     ctx.action_notice.set(None);
@@ -791,10 +823,12 @@ pub fn LibraryPage() -> impl IntoView {
     view! {
         <div class="page library-page">
             <header class="page-header">
-                <p class="eyebrow">"Library"</p>
-                <h1 class="page-title">"Your library"</h1>
+                <p class="eyebrow">{move || t(language.get(), MessageKey::NavLibrary)}</p>
+                <h1 class="page-title">
+                    {move || t(language.get(), MessageKey::LibraryPageTitle)}
+                </h1>
                 <p class="page-description">
-                    "Browse completed downloads, play them locally, open their folder, or delete downloaded files safely."
+                    {move || t(language.get(), MessageKey::LibraryPageDescription)}
                 </p>
             </header>
 
@@ -802,9 +836,12 @@ pub fn LibraryPage() -> impl IntoView {
                 banner_error
                     .get()
                     .map(|banner| {
+                        let banner_title = banner.title;
                         view! {
                             <ErrorBanner
-                                title=banner.title
+                                title=Signal::derive(move || {
+                                    t(language.get(), banner_title).to_string()
+                                })
                                 code=banner.error.code
                                 on_dismiss=dismiss_banner
                             />
@@ -813,19 +850,40 @@ pub fn LibraryPage() -> impl IntoView {
             }}
 
             {move || {
+                let current_language = language.get();
                 action_notice
                     .get()
-                    .map(|message| {
+                    .map(|notice| {
+                        let message = match notice {
+                            LibraryNotice::OpenedFolder(title) => {
+                                opened_folder_notice(current_language, title.as_deref())
+                            }
+                            LibraryNotice::Removed(title) => {
+                                let resolved = title.unwrap_or_else(|| {
+                                    t(current_language, MessageKey::UntitledVideo).to_string()
+                                });
+                                removed_notice(current_language, &resolved)
+                            }
+                            LibraryNotice::Deleted(title) => {
+                                let resolved = title.unwrap_or_else(|| {
+                                    t(current_language, MessageKey::UntitledVideo).to_string()
+                                });
+                                deleted_notice(current_language, &resolved)
+                            }
+                        };
                         view! {
                             <div class="library-notice" role="status">
                                 <p class="library-notice-text">{message}</p>
                                 <Button
                                     variant=ButtonVariant::Ghost
                                     size=ButtonSize::Small
-                                    aria_label="Dismiss notice"
+                                    aria_label=Signal::derive(move || {
+                                        t(current_language, MessageKey::LibraryDismissNoticeAria)
+                                            .to_string()
+                                    })
                                     on_click=dismiss_notice
                                 >
-                                    "Dismiss"
+                                    {t(current_language, MessageKey::CommonDismiss)}
                                 </Button>
                             </div>
                         }
@@ -840,9 +898,11 @@ pub fn LibraryPage() -> impl IntoView {
                             <section
                                 class="library-skeleton"
                                 aria-busy="true"
-                                aria-label="Loading library"
+                                aria-label=t(current_language, MessageKey::LibraryLoadingAria)
                             >
-                                <p class="sr-only" role="status">"Loading library"</p>
+                                <p class="sr-only" role="status">
+                                    {t(current_language, MessageKey::LibraryLoadingAria)}
+                                </p>
                                 {(0..4)
                                     .map(|_| {
                                         view! {
@@ -901,7 +961,7 @@ pub fn LibraryPage() -> impl IntoView {
                                         variant=ButtonVariant::Primary
                                         on_click=retry_initial
                                     >
-                                        "Retry"
+                                        {t(current_language, MessageKey::CommonRetry)}
                                     </Button>
                                 </div>
                             </section>
@@ -912,20 +972,20 @@ pub fn LibraryPage() -> impl IntoView {
                         view! {
                             <section
                                 class="card library-controls"
-                                aria-label="Library search and filters"
+                                aria-label=t(current_language, MessageKey::LibraryControlsAria)
                             >
                                 <div class="library-toolbar">
                                     <div
                                         class="library-filters"
                                         role="search"
-                                        aria-label="Search and filter library"
+                                        aria-label=t(current_language, MessageKey::LibrarySearchFilterAria)
                                     >
                                         <div class="library-field library-search-field">
                                             <label
                                                 class="library-filter-label"
                                                 for="library-search-input"
                                             >
-                                                "Search"
+                                                {t(current_language, MessageKey::LibrarySearchLabel)}
                                             </label>
                                             <div class="library-search-row">
                                                 <input
@@ -935,7 +995,7 @@ pub fn LibraryPage() -> impl IntoView {
                                                     name="library-search"
                                                     autocomplete="off"
                                                     spellcheck="false"
-                                                    placeholder="Search by title or channel"
+                                                    placeholder=t(current_language, MessageKey::LibrarySearchPlaceholder)
                                                     prop:value=move || query.get()
                                                     on:input=move |event| {
                                                         query.set(event_target_value(&event))
@@ -949,7 +1009,10 @@ pub fn LibraryPage() -> impl IntoView {
                                                                     variant=ButtonVariant::Ghost
                                                                     size=ButtonSize::Small
                                                                     class="library-clear-search"
-                                                                    aria_label="Clear search"
+                                                                    aria_label=Signal::derive(move || {
+                                                                        t(current_language, MessageKey::LibraryClearSearchAria)
+                                                                            .to_string()
+                                                                    })
                                                                     on_click=clear_query
                                                                 >
                                                                     <Icon name=IconName::Close/>
@@ -964,7 +1027,7 @@ pub fn LibraryPage() -> impl IntoView {
                                                 class="library-filter-label"
                                                 for="library-playlist-filter"
                                             >
-                                                "Playlist"
+                                                {t(current_language, MessageKey::NavPlaylist)}
                                             </label>
                                             <select
                                                 id="library-playlist-filter"
@@ -986,7 +1049,7 @@ pub fn LibraryPage() -> impl IntoView {
                                                         selected_playlist.get().is_none()
                                                     }
                                                 >
-                                                    "All playlists"
+                                                    {t(current_language, MessageKey::LibraryAllPlaylists)}
                                                 </option>
                                                 {move || {
                                                     options
@@ -1023,7 +1086,7 @@ pub fn LibraryPage() -> impl IntoView {
                                                             size=ButtonSize::Small
                                                             on_click=clear_filters
                                                         >
-                                                            "Clear filters"
+                                                            {t(current_language, MessageKey::LibraryClearFilters)}
                                                         </Button>
                                                     }
                                                 })
@@ -1037,10 +1100,13 @@ pub fn LibraryPage() -> impl IntoView {
                                                     variant=ButtonVariant::Secondary
                                                     size=ButtonSize::Small
                                                     loading=is_refreshing
-                                                    aria_label="Refresh library"
+                                                    aria_label=Signal::derive(move || {
+                                                        t(current_language, MessageKey::LibraryRefreshAria)
+                                                            .to_string()
+                                                    })
                                                     on_click=refresh_library
                                                 >
-                                                    "Refresh"
+                                                    {t(current_language, MessageKey::LibraryRefreshLabel)}
                                                 </Button>
                                                 {is_refreshing
                                                     .then(|| {
@@ -1049,7 +1115,7 @@ pub fn LibraryPage() -> impl IntoView {
                                                                 class="library-refreshing"
                                                                 role="status"
                                                             >
-                                                                "Refreshing library…"
+                                                                {t(current_language, MessageKey::LibraryRefreshing)}
                                                             </span>
                                                         }
                                                     })}
@@ -1060,7 +1126,8 @@ pub fn LibraryPage() -> impl IntoView {
                                 <div class="library-toolbar-meta">
                                     <p class="library-status" role="status">
                                         {move || {
-                                            count_label(
+                                            count_label_in(
+                                                current_language,
                                                 total_count.get(),
                                                 filtered_count.get(),
                                                 active_filters.get(),
@@ -1073,7 +1140,7 @@ pub fn LibraryPage() -> impl IntoView {
                                             .then(|| {
                                                 view! {
                                                     <p class="library-live-note" role="status">
-                                                        "Live updates are unavailable. Use Refresh to update the library after a download completes."
+                                                        {t(current_language, MessageKey::LibraryLiveUnavailable)}
                                                     </p>
                                                 }
                                             })
@@ -1095,7 +1162,7 @@ pub fn LibraryPage() -> impl IntoView {
                                                 data-item-id=move || {
                                                     selected_playable_id.get().unwrap_or_default()
                                                 }
-                                                aria-label="Local player"
+                                                aria-label=t(current_language, MessageKey::LibraryLocalPlayerAria)
                                             >
                                                 <LocalPlayer
                                                     library_item_id=player_item_id
@@ -1112,14 +1179,14 @@ pub fn LibraryPage() -> impl IntoView {
                                         <div class="card library-empty-card">
                                             <EmptyState
                                                 icon=IconName::Library
-                                                title="Your library is empty"
-                                                description="Completed downloads appear here automatically. Start a download from a video on the Watch page."
+                                                title=t(current_language, MessageKey::LibraryEmptyTitle).to_string()
+                                                description=t(current_language, MessageKey::LibraryEmptyDescription).to_string()
                                             >
                                                 <a
                                                     class="btn btn-secondary"
                                                     href=Route::Watch.hash()
                                                 >
-                                                    "Open Watch"
+                                                    {t(current_language, MessageKey::CommonOpenWatch)}
                                                 </a>
                                             </EmptyState>
                                         </div>
@@ -1130,14 +1197,14 @@ pub fn LibraryPage() -> impl IntoView {
                                         <div class="card library-empty-card">
                                             <EmptyState
                                                 icon=IconName::Library
-                                                title="No matching items"
-                                                description="No library items match your search or playlist filter."
+                                                title=t(current_language, MessageKey::LibraryNoMatchesTitle).to_string()
+                                                description=t(current_language, MessageKey::LibraryNoMatchesDescription).to_string()
                                             >
                                                 <Button
                                                     variant=ButtonVariant::Secondary
                                                     on_click=clear_filters
                                                 >
-                                                    "Clear filters"
+                                                    {t(current_language, MessageKey::LibraryClearFilters)}
                                                 </Button>
                                             </EmptyState>
                                         </div>
@@ -1148,7 +1215,7 @@ pub fn LibraryPage() -> impl IntoView {
                                         <div
                                             class="library-grid"
                                             role="list"
-                                            aria-label="Library items"
+                                            aria-label=t(current_language, MessageKey::LibraryItemsAria)
                                         >
                                             <For
                                                 each=move || filtered_ids.get()
@@ -1180,14 +1247,15 @@ pub fn LibraryPage() -> impl IntoView {
 
             <Modal
                 open=Signal::derive(move || delete_target.get().is_some())
-                title=DELETE_MODAL_TITLE.to_string()
+                title=Signal::derive(move || t(language.get(), DELETE_MODAL_TITLE).to_string())
                 on_close=close_delete_modal
             >
                 {move || {
+                    let current_language = language.get();
                     delete_target
                         .get()
                         .map(|target| {
-                            let copy = delete_dialog_copy(&target);
+                            let copy = delete_dialog_copy_in(current_language, &target);
                             let target_id = target.id.clone();
                             let pending_now = pending
                                 .with(|pending| pending.is_delete_pending(&target_id));
@@ -1200,14 +1268,16 @@ pub fn LibraryPage() -> impl IntoView {
                             view! {
                                 <div class="library-delete-dialog">
                                     <p class="library-delete-target">
-                                        <span class="library-delete-target-label">"Item"</span>
+                                        <span class="library-delete-target-label">
+                                            {t(current_language, MessageKey::LibraryDeleteTargetLabel)}
+                                        </span>
                                         <strong class="library-delete-target-title">
                                             {item_title}
                                         </strong>
                                     </p>
                                     <p class=warning_class>{copy.description}</p>
                                     <p class="library-delete-pending-note" role="status">
-                                        {pending_now.then_some("Working…")}
+                                        {pending_now.then_some(t(current_language, MessageKey::LibraryDeleteWorking))}
                                     </p>
                                     <div class="library-delete-actions">
                                         <Button

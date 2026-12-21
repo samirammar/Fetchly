@@ -31,8 +31,11 @@
 //! - Unknown/empty initial hashes are normalized to `#/` with
 //!   `history.replaceState`; valid deep links keep their hash.
 
+use fetchly_shared::Language;
 use fetchly_shared::media::{is_valid_playlist_id, is_valid_video_id};
 use leptos::prelude::*;
+
+use crate::i18n::{MessageKey, t};
 
 /// Minimum accepted playlist ID length for route parameters (matches T-201).
 pub const MIN_PLAYLIST_ID_LENGTH: usize = 10;
@@ -94,40 +97,40 @@ impl Route {
         format!("#{}", self.path())
     }
 
-    /// Placeholder English navigation title (localized in T-602).
-    pub const fn title(self) -> &'static str {
+    /// Dictionary key for the navigation title.
+    pub const fn title_key(self) -> MessageKey {
         match self {
-            Self::Home => "Home",
-            Self::Watch => "Watch",
-            Self::Playlist => "Playlist",
-            Self::Downloads => "Downloads",
-            Self::Library => "Library",
-            Self::Settings => "Settings",
-            Self::About => "About",
+            Self::Home => MessageKey::NavHome,
+            Self::Watch => MessageKey::NavWatch,
+            Self::Playlist => MessageKey::NavPlaylist,
+            Self::Downloads => MessageKey::NavDownloads,
+            Self::Library => MessageKey::NavLibrary,
+            Self::Settings => MessageKey::NavSettings,
+            Self::About => MessageKey::NavAbout,
         }
     }
 
-    /// Placeholder English page description (localized in T-602).
-    pub const fn description(self) -> &'static str {
+    /// Localized navigation title.
+    pub const fn title_in(self, language: Language) -> &'static str {
+        t(language, self.title_key())
+    }
+
+    /// Dictionary key for the page description.
+    pub const fn description_key(self) -> MessageKey {
         match self {
-            Self::Home => "Search YouTube or open a pasted YouTube link.",
-            Self::Watch => {
-                "Watch a YouTube video with the official embedded player and download it at a chosen quality."
-            }
-            Self::Playlist => {
-                "Browse playlist entries, select items, preview what will download, and start playlist downloads."
-            }
-            Self::Downloads => {
-                "Follow active downloads, pause or resume jobs, cancel transfers, and retry failures."
-            }
-            Self::Library => {
-                "Browse completed downloads, search and filter by playlist, and use safe file actions."
-            }
-            Self::Settings => {
-                "Configure downloads, default quality, concurrency, notifications, external engine paths, language, and theme."
-            }
-            Self::About => "Version, engine status, and diagnostics arrive in T-605.",
+            Self::Home => MessageKey::RouteHomeDescription,
+            Self::Watch => MessageKey::RouteWatchDescription,
+            Self::Playlist => MessageKey::RoutePlaylistDescription,
+            Self::Downloads => MessageKey::RouteDownloadsDescription,
+            Self::Library => MessageKey::RouteLibraryDescription,
+            Self::Settings => MessageKey::RouteSettingsDescription,
+            Self::About => MessageKey::RouteAboutDescription,
         }
+    }
+
+    /// Localized page description.
+    pub const fn description_in(self, language: Language) -> &'static str {
+        t(language, self.description_key())
     }
 
     /// Parses a location hash (with or without a leading `#`) into a route.
@@ -522,15 +525,21 @@ mod tests {
     #[test]
     fn hashes_and_titles_are_unique_and_complete() {
         let hashes: HashSet<String> = Route::ALL.iter().map(|route| route.hash()).collect();
-        let titles: HashSet<&str> = Route::ALL.iter().map(|route| route.title()).collect();
+        let titles: HashSet<&str> = Route::ALL
+            .iter()
+            .map(|route| route.title_in(Language::En))
+            .collect();
+        let keys: HashSet<MessageKey> = Route::ALL.iter().map(|route| route.title_key()).collect();
         assert_eq!(hashes.len(), Route::ALL.len());
         assert_eq!(titles.len(), Route::ALL.len());
+        assert_eq!(keys.len(), Route::ALL.len());
         assert_eq!(Route::ALL.len(), 7);
-        assert!(
-            Route::ALL
-                .iter()
-                .all(|route| !route.description().is_empty())
-        );
+        for route in Route::ALL {
+            for language in [Language::En, Language::Ar] {
+                assert!(!route.description_in(language).is_empty());
+                assert!(!route.title_in(language).is_empty());
+            }
+        }
     }
 
     #[test]

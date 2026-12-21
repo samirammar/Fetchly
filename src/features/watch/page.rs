@@ -36,17 +36,27 @@ use crate::components::{
 };
 use crate::features::player::{PlayerStateStore, YouTubePlayer};
 use crate::features::playlist::PlaylistPanel;
-use crate::i18n::{error_action, error_message};
+use crate::i18n::{
+    MessageKey, download_unavailable_aria, error_action, error_message, t, watch_thumbnail_alt,
+};
 use crate::ipc;
 use crate::state::settings::language_signal;
 
 use super::download_dialog::DownloadDialog;
 use super::video_info::{
-    UrlDestination, WatchLoadState, WatchRequest, WatchStateMachine, audio_only_label,
-    destination_from_parsed, display_channel, display_title, download_disabled_reason,
-    format_available_heights, format_duration, muxing_note, normalize_url_input,
-    sanitized_thumbnail_url, status_css_class, status_label, status_notice,
+    UrlDestination, WatchLoadState, WatchRequest, WatchStateMachine, audio_only_label_in,
+    destination_from_parsed, display_channel_in, display_title_in, download_disabled_reason,
+    format_available_heights_in, format_duration_in, muxing_note_in, normalize_url_input,
+    sanitized_thumbnail_url, status_css_class, status_label_in, status_notice_in,
 };
+
+/// Inline URL-bar error stored structurally so it re-renders on language
+/// switches.
+#[derive(Debug, Clone, PartialEq)]
+enum UrlError {
+    Key(MessageKey),
+    Api(ApiError),
+}
 
 fn spawn_video_info_request(
     request: WatchRequest,
@@ -140,7 +150,7 @@ pub fn WatchPage() -> impl IntoView {
 
     // URL bar state and authoritative validation through `parse_youtube_url`.
     let url_input = RwSignal::new(String::new());
-    let url_error = RwSignal::new(Option::<String>::None);
+    let url_error = RwSignal::new(Option::<UrlError>::None);
     let url_submitting = RwSignal::new(false);
     let url_mounted = Arc::clone(&mounted);
     let on_url_submit = move |event: web_sys::SubmitEvent| {
@@ -148,8 +158,8 @@ pub fn WatchPage() -> impl IntoView {
         let input = url_input.get_untracked();
         let normalized = match normalize_url_input(&input) {
             Ok(value) => value,
-            Err(message) => {
-                url_error.set(Some(message.to_string()));
+            Err(key) => {
+                url_error.set(Some(UrlError::Key(key)));
                 return;
             }
         };
@@ -159,7 +169,6 @@ pub fn WatchPage() -> impl IntoView {
         url_submitting.set(true);
         url_error.set(None);
         let mounted = Arc::clone(&url_mounted);
-        let current_language = language.get_untracked();
         spawn_local(async move {
             let result = ipc::parse_youtube_url(&normalized).await;
             if !mounted.load(Ordering::Relaxed) {
@@ -175,31 +184,24 @@ pub fn WatchPage() -> impl IntoView {
                         if navigate_to_watch(&video_id, playlist_id.as_deref()) {
                             url_input.set(String::new());
                         } else {
-                            url_error.set(Some(
-                                "That link doesn't point to a valid YouTube video.".to_string(),
-                            ));
+                            url_error
+                                .set(Some(UrlError::Key(MessageKey::WatchInvalidVideoLinkError)));
                         }
                     }
                     Ok(UrlDestination::Playlist { playlist_id }) => {
                         if navigate_to_playlist(&playlist_id) {
                             url_input.set(String::new());
                         } else {
-                            url_error.set(Some(
-                                "That link doesn't point to a valid YouTube playlist.".to_string(),
-                            ));
+                            url_error.set(Some(UrlError::Key(
+                                MessageKey::WatchInvalidPlaylistLinkError,
+                            )));
                         }
                     }
-                    Err(code) => url_error.set(Some(format!(
-                        "{} {}",
-                        error_message(code, current_language),
-                        error_action(code, current_language)
-                    ))),
+                    Err(code) => {
+                        url_error.set(Some(UrlError::Api(ApiError::new(code))));
+                    }
                 },
-                Err(error) => url_error.set(Some(format!(
-                    "{} {}",
-                    error_message(error.code, current_language),
-                    error_action(error.code, current_language)
-                ))),
+                Err(error) => url_error.set(Some(UrlError::Api(error))),
             }
         });
     };
@@ -225,11 +227,14 @@ pub fn WatchPage() -> impl IntoView {
 
     let render_info_mounted = Arc::clone(&mounted);
     let render_info = UnsyncCallback::<(), AnyView>::new(move |()| {
+        let current_language = language.get();
         let state = machine.with(|machine| machine.state().clone());
         match state {
             WatchLoadState::NoVideo | WatchLoadState::Loading { .. } => view! {
                 <div class="watch-info-skeleton" aria-busy="true">
-                    <p class="sr-only" role="status">"Loading video information"</p>
+                    <p class="sr-only" role="status">
+                        {t(current_language, MessageKey::WatchLoadingInfo)}
+                    </p>
                     <Skeleton variant=SkeletonVariant::Rect class="watch-skeleton-thumb"/>
                     <Skeleton variant=SkeletonVariant::Text class="skeleton-line-lg"/>
                     <Skeleton variant=SkeletonVariant::Text class="skeleton-line-md"/>
@@ -238,15 +243,17 @@ pub fn WatchPage() -> impl IntoView {
             }
             .into_any(),
             WatchLoadState::Ready { info, .. } => {
-                let title = display_title(&info).to_string();
-                let channel = display_channel(&info).to_string();
+                let title = display_title_in(&info, current_language).to_string();
+                let channel = display_channel_in(&info, current_language).to_string();
                 let thumbnail = sanitized_thumbnail_url(&info.id, info.thumbnail_url.as_deref());
                 let status = info.status;
-                let duration = format_duration(info.duration_seconds);
-                let heights = format_available_heights(&info.available_heights);
-                let audio = audio_only_label(&info).to_string();
-                let muxing = muxing_note(&info).map(str::to_string);
-                let notice = status_notice(status);
+                let duration = format_duration_in(current_language, info.duration_seconds);
+                let heights =
+                    format_available_heights_in(current_language, &info.available_heights);
+                let audio = audio_only_label_in(current_language, &info).to_string();
+                let muxing = muxing_note_in(current_language, &info).map(str::to_string);
+                let notice = status_notice_in(current_language, status);
+                let status_text = status_label_in(current_language, status);
                 let video_id = info.id.clone();
                 view! {
                     <div class="watch-info" data-video-id=video_id>
@@ -255,7 +262,7 @@ pub fn WatchPage() -> impl IntoView {
                                 <img
                                     class="watch-thumbnail"
                                     src=url
-                                    alt=format!("Thumbnail for {title}")
+                                    alt=watch_thumbnail_alt(current_language, &title)
                                     loading="lazy"
                                     decoding="async"
                                 />
@@ -264,7 +271,7 @@ pub fn WatchPage() -> impl IntoView {
                         <div class="watch-info-body">
                             <div class="watch-status-row">
                                 <span class=format!("watch-status-badge {}", status_css_class(status))>
-                                    {status_label(status)}
+                                    {status_text}
                                 </span>
                                 <span class="watch-duration">{duration.clone()}</span>
                             </div>
@@ -275,15 +282,15 @@ pub fn WatchPage() -> impl IntoView {
                             })}
                             <dl class="watch-meta">
                                 <div>
-                                    <dt>"Duration"</dt>
+                                    <dt>{t(current_language, MessageKey::WatchDurationLabel)}</dt>
                                     <dd>{duration}</dd>
                                 </div>
                                 <div>
-                                    <dt>"Video qualities"</dt>
+                                    <dt>{t(current_language, MessageKey::WatchQualitiesLabel)}</dt>
                                     <dd>{heights}</dd>
                                 </div>
                                 <div>
-                                    <dt>"Audio"</dt>
+                                    <dt>{t(current_language, MessageKey::WatchAudioLabel)}</dt>
                                     <dd>{audio}</dd>
                                 </div>
                             </dl>
@@ -312,11 +319,11 @@ pub fn WatchPage() -> impl IntoView {
                         <div class="watch-error-head">
                             <Icon name=IconName::Alert/>
                             <h2 class="watch-error-title">
-                                {move || error_message(code, language.get())}
+                                {error_message(code, current_language)}
                             </h2>
                         </div>
                         <p class="watch-error-guidance">
-                            {move || error_action(code, language.get())}
+                            {error_action(code, current_language)}
                         </p>
                         {details.map(|details| {
                             view! { <p class="watch-error-details">{details}</p> }
@@ -338,7 +345,7 @@ pub fn WatchPage() -> impl IntoView {
                                     }
                                 }
                             >
-                                "Retry"
+                                {t(current_language, MessageKey::CommonRetry)}
                             </Button>
                         </div>
                     </div>
@@ -351,17 +358,20 @@ pub fn WatchPage() -> impl IntoView {
     view! {
         <div class="page watch-page">
             <header class="page-header">
-                <p class="eyebrow">"Watch"</p>
-                <h1 class="page-title">"Watch a video"</h1>
+                <p class="eyebrow">{move || t(language.get(), MessageKey::NavWatch)}</p>
+                <h1 class="page-title">{move || t(language.get(), MessageKey::WatchPageTitle)}</h1>
                 <p class="page-description">
-                    "Paste a YouTube link to watch a video and download it at a chosen quality."
+                    {move || t(language.get(), MessageKey::WatchPageDescription)}
                 </p>
             </header>
 
-            <section class="card watch-url-card" aria-label="Open a YouTube link">
+            <section
+                class="card watch-url-card"
+                aria-label=move || t(language.get(), MessageKey::WatchUrlSectionAria)
+            >
                 <form class="watch-url-form" on:submit=on_url_submit>
                     <label class="watch-url-label" for="watch-url-input">
-                        "YouTube video or playlist link"
+                        {move || t(language.get(), MessageKey::WatchUrlLabel)}
                     </label>
                     <div class="watch-url-row">
                         <input
@@ -387,14 +397,29 @@ pub fn WatchPage() -> impl IntoView {
                             class="btn btn-primary watch-url-submit"
                             disabled=move || url_submitting.get()
                         >
-                            {move || if url_submitting.get() { "Checking..." } else { "Open" }}
+                            {move || {
+                                if url_submitting.get() {
+                                    t(language.get(), MessageKey::HomeSubmitChecking)
+                                } else {
+                                    t(language.get(), MessageKey::CommonOpen)
+                                }
+                            }}
                         </button>
                     </div>
                     <p class="watch-url-hint" id="watch-url-hint">
-                        "Paste a link from youtube.com or youtu.be. Playlist links keep their list context."
+                        {move || t(language.get(), MessageKey::WatchUrlHint)}
                     </p>
                     {move || {
-                        url_error.get().map(|message| {
+                        let current_language = language.get();
+                        url_error.get().map(|error| {
+                            let message = match error {
+                                UrlError::Key(key) => t(current_language, key).to_string(),
+                                UrlError::Api(error) => format!(
+                                    "{} {}",
+                                    error_message(error.code, current_language),
+                                    error_action(error.code, current_language)
+                                ),
+                            };
                             view! {
                                 <p class="field-error watch-url-error" id="watch-url-error" role="alert">
                                     {message}
@@ -409,7 +434,9 @@ pub fn WatchPage() -> impl IntoView {
                 open_error.get().map(|error| {
                     view! {
                         <ErrorBanner
-                            title="Couldn't open YouTube"
+                            title=Signal::derive(move || {
+                                t(language.get(), MessageKey::WatchCouldntOpenYouTube).to_string()
+                            })
                             code=error.code
                             details=error.message_key.clone()
                             on_dismiss=move || open_error.set(None)
@@ -421,19 +448,26 @@ pub fn WatchPage() -> impl IntoView {
             <Show
                 when=move || has_video.get()
                 fallback=move || {
+                    let current_language = language.get();
                     view! {
-                        <section class="card watch-empty-card" aria-label="No video selected">
+                        <section
+                            class="card watch-empty-card"
+                            aria-label=t(current_language, MessageKey::WatchEmptySectionAria)
+                        >
                             <EmptyState
                                 icon=IconName::Watch
-                                title="Open a YouTube video"
-                                description="Paste a YouTube link above to start watching. The official embedded player and video details will appear here."
+                                title=t(current_language, MessageKey::WatchEmptyTitle).to_string()
+                                description=t(current_language, MessageKey::WatchEmptyDescription).to_string()
                             />
                         </section>
                     }
                 }
             >
                 <div class="watch-layout">
-                    <section class="card watch-player-card" aria-label="Video player">
+                    <section
+                        class="card watch-player-card"
+                        aria-label=move || t(language.get(), MessageKey::WatchPlayerSectionAria)
+                    >
                         <YouTubePlayer
                             video_id=video_id_signal
                             state=player_state
@@ -445,13 +479,16 @@ pub fn WatchPage() -> impl IntoView {
                     <div class="watch-details">
                         <section
                             class="card watch-info-card"
-                            aria-label="Video information"
+                            aria-label=move || t(language.get(), MessageKey::WatchInfoSectionAria)
                             aria-live="polite"
                         >
                             {move || render_info.run(())}
                         </section>
 
-                        <section class="card watch-actions-card" aria-label="Video actions">
+                        <section
+                            class="card watch-actions-card"
+                            aria-label=move || t(language.get(), MessageKey::WatchActionsSectionAria)
+                        >
                             <div class="watch-actions-row">
                                 <Button
                                     variant=ButtonVariant::Primary
@@ -462,15 +499,20 @@ pub fn WatchPage() -> impl IntoView {
                                         }
                                     }
                                 >
-                                    "Open on YouTube"
+                                    {move || t(language.get(), MessageKey::WatchOpenOnYouTube)}
                                 </Button>
                                 {move || {
+                                    let current_language = language.get();
                                     let state = machine.with(|machine| machine.state().clone());
                                     let (disabled, explanation, callback) = match &state {
                                         WatchLoadState::Ready { video_id, info, .. } => {
                                             match download_disabled_reason(info, true) {
                                                 Some(reason) => {
-                                                    (true, Some(reason.message().to_string()), None)
+                                                    (
+                                                        true,
+                                                        Some(reason.message_in(current_language).to_string()),
+                                                        None,
+                                                    )
                                                 }
                                                 None => {
                                                     let video_id = video_id.clone();
@@ -488,7 +530,7 @@ pub fn WatchPage() -> impl IntoView {
                                         | WatchLoadState::Error { .. } => (
                                             true,
                                             Some(
-                                                "Download is unavailable until the video information loads."
+                                                t(current_language, MessageKey::WatchDownloadUnavailableUntilLoaded)
                                                     .to_string(),
                                             ),
                                             None,
@@ -496,34 +538,46 @@ pub fn WatchPage() -> impl IntoView {
                                     };
                                     let aria_label = explanation
                                         .clone()
-                                        .map(|reason| format!("Download unavailable: {reason}"))
-                                        .unwrap_or_else(|| "Download".to_string());
+                                        .map(|reason| download_unavailable_aria(current_language, &reason))
+                                        .unwrap_or_else(|| {
+                                            t(current_language, MessageKey::WatchDownloadLabel).to_string()
+                                        });
+                                    let aria_label_signal = Signal::derive({
+                                        let aria_label = aria_label.clone();
+                                        move || aria_label.clone()
+                                    });
                                     let on_click = callback
                                         .unwrap_or_else(|| UnsyncCallback::new(|()| {}));
                                     view! {
                                         <Button
                                             variant=ButtonVariant::Secondary
                                             disabled=disabled
-                                            aria_label=aria_label
+                                            aria_label=aria_label_signal
                                             on_click=on_click
                                         >
-                                            "Download"
+                                            {t(current_language, MessageKey::WatchDownloadLabel)}
                                         </Button>
                                     }
                                 }}
                             </div>
                             {move || {
+                                let current_language = language.get();
                                 let state = machine.with(|machine| machine.state().clone());
                                 let explanation = match &state {
                                     WatchLoadState::Ready { info, .. } => {
                                         download_disabled_reason(info, true)
-                                            .map(|reason| reason.message().to_string())
+                                            .map(|reason| {
+                                                reason.message_in(current_language).to_string()
+                                            })
                                     }
                                     WatchLoadState::NoVideo
                                     | WatchLoadState::Loading { .. }
                                     | WatchLoadState::Error { .. } => Some(
-                                        "Download is unavailable until the video information loads."
-                                            .to_string(),
+                                        t(
+                                            current_language,
+                                            MessageKey::WatchDownloadUnavailableUntilLoaded,
+                                        )
+                                        .to_string(),
                                     ),
                                 };
                                 explanation.map(|explanation| {

@@ -9,7 +9,7 @@ use fetchly_shared::media::{VideoInfo, VideoStatus, is_valid_video_id};
 use fetchly_shared::{ApiError, ErrorCode, Language, ParsedYouTubeUrl};
 
 use crate::app::router::is_valid_playlist_route_id;
-use crate::i18n::{error_action, error_message};
+use crate::i18n::{MessageKey, error_action, error_message, t};
 
 /// Returns `true` when a playlist ID from route/query state matches the T-201
 /// playlist ID contract (10–64 `[A-Za-z0-9_-]`).
@@ -243,23 +243,24 @@ pub fn destination_from_parsed(parsed: &ParsedYouTubeUrl) -> Result<UrlDestinati
     Err(ErrorCode::InvalidUrl)
 }
 
-/// Message shown when the URL bar is submitted with no input.
-pub const EMPTY_URL_MESSAGE: &str = "Enter a YouTube video or playlist link first.";
+/// Dictionary key shown when the URL bar is submitted with no input.
+pub const EMPTY_URL_KEY: MessageKey = MessageKey::WatchEmptyInputError;
 
 /// Trims an URL-bar input and rejects empty submissions.
-pub fn normalize_url_input(raw: &str) -> Result<String, &'static str> {
+pub fn normalize_url_input(raw: &str) -> Result<String, MessageKey> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        Err(EMPTY_URL_MESSAGE)
+        Err(EMPTY_URL_KEY)
     } else {
         Ok(trimmed.to_string())
     }
 }
 
-/// Formats a duration in seconds as `m:ss` or `h:mm:ss`.
-pub fn format_duration(seconds: Option<u32>) -> String {
+/// Formats a duration in seconds as `m:ss` or `h:mm:ss`, localized when
+/// unknown.
+pub fn format_duration_in(language: Language, seconds: Option<u32>) -> String {
     match seconds {
-        None => "Not available".to_string(),
+        None => t(language, MessageKey::WatchDurationNotAvailable).to_string(),
         Some(total) => {
             let hours = total / 3600;
             let minutes = (total % 3600) / 60;
@@ -273,30 +274,44 @@ pub fn format_duration(seconds: Option<u32>) -> String {
     }
 }
 
-/// Short label for a video's lifecycle status.
-pub const fn status_label(status: VideoStatus) -> &'static str {
+/// English duration formatting wrapper (dictionary-backed).
+pub fn format_duration(seconds: Option<u32>) -> String {
+    format_duration_in(Language::En, seconds)
+}
+
+/// Dictionary key for a video's lifecycle status label.
+pub const fn status_label_key(status: VideoStatus) -> MessageKey {
     match status {
-        VideoStatus::Available => "Available",
-        VideoStatus::Live => "Live now",
-        VideoStatus::Scheduled => "Scheduled",
-        VideoStatus::Unavailable => "Unavailable",
+        VideoStatus::Available => MessageKey::WatchStatusAvailable,
+        VideoStatus::Live => MessageKey::WatchStatusLiveNow,
+        VideoStatus::Scheduled => MessageKey::WatchStatusScheduled,
+        VideoStatus::Unavailable => MessageKey::WatchStatusUnavailable,
     }
 }
 
+/// Localized short label for a video's lifecycle status.
+pub const fn status_label_in(language: Language, status: VideoStatus) -> &'static str {
+    t(language, status_label_key(status))
+}
+
+/// English status label wrapper.
+pub const fn status_label(status: VideoStatus) -> &'static str {
+    status_label_in(Language::En, status)
+}
+
 /// Clear explanation for non-available video statuses.
-pub const fn status_notice(status: VideoStatus) -> Option<&'static str> {
+pub const fn status_notice_in(language: Language, status: VideoStatus) -> Option<&'static str> {
     match status {
         VideoStatus::Available => None,
-        VideoStatus::Live => Some(
-            "This stream is live. You can watch it here, but live streams can't be downloaded in v1.",
-        ),
-        VideoStatus::Scheduled => {
-            Some("This premiere or live event hasn't started yet. Check back when it's available.")
-        }
-        VideoStatus::Unavailable => Some(
-            "This video is private, deleted, or otherwise unavailable. Fetchly doesn't bypass restrictions.",
-        ),
+        VideoStatus::Live => Some(t(language, MessageKey::WatchNoticeLive)),
+        VideoStatus::Scheduled => Some(t(language, MessageKey::WatchNoticeScheduled)),
+        VideoStatus::Unavailable => Some(t(language, MessageKey::WatchNoticeUnavailable)),
     }
+}
+
+/// English status notice wrapper.
+pub const fn status_notice(status: VideoStatus) -> Option<&'static str> {
+    status_notice_in(Language::En, status)
 }
 
 /// CSS modifier class for the status badge.
@@ -325,19 +340,27 @@ pub enum DownloadDisabledReason {
 }
 
 impl DownloadDisabledReason {
-    /// Visible explanation shown next to the disabled Download button.
-    pub const fn message(self) -> &'static str {
+    /// Dictionary key for the visible explanation shown next to the disabled
+    /// Download button.
+    pub const fn key(self) -> MessageKey {
         match self {
-            Self::Live => "Live streams can't be downloaded in v1.",
-            Self::Scheduled => {
-                "Scheduled premieres can't be downloaded until they become available."
-            }
-            Self::Unavailable => "This video is unavailable and can't be downloaded.",
-            Self::NoFormats => "No downloadable formats were reported for this video.",
-            Self::NotWired => {
-                "Quality selection and downloads are connected in T-307, so downloading is disabled for now."
-            }
+            Self::Live => MessageKey::QualityUnavailableLive,
+            Self::Scheduled => MessageKey::QualityUnavailableScheduled,
+            Self::Unavailable => MessageKey::QualityUnavailableVideo,
+            Self::NoFormats => MessageKey::WatchDownloadDisabledNoFormats,
+            Self::NotWired => MessageKey::WatchDownloadDisabledNotWired,
         }
+    }
+
+    /// Localized visible explanation shown next to the disabled Download
+    /// button.
+    pub const fn message_in(self, language: Language) -> &'static str {
+        t(language, self.key())
+    }
+
+    /// English explanation wrapper.
+    pub const fn message(self) -> &'static str {
+        self.message_in(Language::En)
     }
 }
 
@@ -373,9 +396,9 @@ pub fn download_enabled(info: &VideoInfo, has_handler: bool) -> bool {
 }
 
 /// Formats the available video heights for the information panel.
-pub fn format_available_heights(heights: &[u16]) -> String {
+pub fn format_available_heights_in(language: Language, heights: &[u16]) -> String {
     if heights.is_empty() {
-        "No video qualities reported".to_string()
+        t(language, MessageKey::WatchNoQualitiesReported).to_string()
     } else {
         heights
             .iter()
@@ -385,41 +408,66 @@ pub fn format_available_heights(heights: &[u16]) -> String {
     }
 }
 
-/// Label for audio-only availability.
-pub const fn audio_only_label(info: &VideoInfo) -> &'static str {
+/// English height list wrapper.
+pub fn format_available_heights(heights: &[u16]) -> String {
+    format_available_heights_in(Language::En, heights)
+}
+
+/// Localized label for audio-only availability.
+pub const fn audio_only_label_in(language: Language, info: &VideoInfo) -> &'static str {
     if info.audio_only_available {
-        "Audio-only M4A available"
+        t(language, MessageKey::WatchAudioOnlyAvailable)
     } else {
-        "Audio-only M4A unavailable"
+        t(language, MessageKey::WatchAudioOnlyUnavailable)
     }
 }
 
-/// Note about muxing when at least one quality requires FFmpeg.
-pub const fn muxing_note(info: &VideoInfo) -> Option<&'static str> {
+/// English audio-only label wrapper.
+pub const fn audio_only_label(info: &VideoInfo) -> &'static str {
+    audio_only_label_in(Language::En, info)
+}
+
+/// Localized note about muxing when at least one quality requires FFmpeg.
+pub const fn muxing_note_in(language: Language, info: &VideoInfo) -> Option<&'static str> {
     if info.requires_muxing {
-        Some("Some video qualities mux separate video and audio streams with FFmpeg.")
+        Some(t(language, MessageKey::WatchMuxingNote))
     } else {
         None
     }
 }
 
-/// Human-readable title with a fallback for empty metadata.
-pub fn display_title(info: &VideoInfo) -> &str {
+/// English muxing note wrapper.
+pub const fn muxing_note(info: &VideoInfo) -> Option<&'static str> {
+    muxing_note_in(Language::En, info)
+}
+
+/// Human-readable title with a localized fallback for empty metadata.
+pub fn display_title_in(info: &VideoInfo, language: Language) -> &str {
     let trimmed = info.title.trim();
     if trimmed.is_empty() {
-        "Untitled video"
+        t(language, MessageKey::UntitledVideo)
     } else {
         trimmed
     }
 }
 
-/// Human-readable channel name with a fallback.
-pub fn display_channel(info: &VideoInfo) -> &str {
+/// English title wrapper.
+pub fn display_title(info: &VideoInfo) -> &str {
+    display_title_in(info, Language::En)
+}
+
+/// Human-readable channel name with a localized fallback.
+pub fn display_channel_in(info: &VideoInfo, language: Language) -> &str {
     info.channel
         .as_deref()
         .map(str::trim)
         .filter(|channel| !channel.is_empty())
-        .unwrap_or("Unknown channel")
+        .unwrap_or(t(language, MessageKey::UnknownChannel))
+}
+
+/// English channel wrapper.
+pub fn display_channel(info: &VideoInfo) -> &str {
+    display_channel_in(info, Language::En)
 }
 
 /// Accepts only `https://i.ytimg.com/vi/<videoId>/<safe filename>` thumbnails
@@ -648,8 +696,8 @@ mod tests {
             normalize_url_input("  https://youtu.be/dQw4w9WgXcQ \n"),
             Ok("https://youtu.be/dQw4w9WgXcQ".to_string())
         );
-        assert_eq!(normalize_url_input("  \t "), Err(EMPTY_URL_MESSAGE));
-        assert_eq!(normalize_url_input(""), Err(EMPTY_URL_MESSAGE));
+        assert_eq!(normalize_url_input("  \t "), Err(EMPTY_URL_KEY));
+        assert_eq!(normalize_url_input(""), Err(EMPTY_URL_KEY));
     }
 
     #[test]

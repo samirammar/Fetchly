@@ -4,6 +4,9 @@
 use leptos::prelude::*;
 use web_sys::MouseEvent;
 
+use crate::i18n::{MessageKey, t};
+use crate::state::settings::language_signal;
+
 use super::spinner::{Spinner, SpinnerSize};
 
 /// Visual button variant.
@@ -81,19 +84,22 @@ pub fn Button(
     #[prop(optional, into)] disabled: bool,
     #[prop(optional, into)] loading: bool,
     #[prop(optional, into)] submit: bool,
-    #[prop(optional, into)] aria_label: Option<String>,
+    #[prop(optional, into)] aria_label: Option<Signal<String>>,
     #[prop(optional, into)] class: Option<String>,
     #[prop(optional, into)] on_click: Option<UnsyncCallback<()>>,
     children: Children,
 ) -> impl IntoView {
     let class = button_class(variant, size, class.as_deref());
     let is_disabled = button_disabled(disabled, loading);
+    let language = language_signal();
+    let working_label =
+        Signal::derive(move || t(language.get(), MessageKey::CommonWorking).to_string());
     view! {
         <button
             type=move || if submit { "submit" } else { "button" }
             class=class
             disabled=is_disabled
-            aria-label=aria_label
+            aria-label=move || aria_label.as_ref().map(|label| label.get())
             aria-busy=move || loading.to_string()
             on:click=move |_ev: MouseEvent| {
                 if !is_disabled
@@ -103,7 +109,7 @@ pub fn Button(
                 }
             }
         >
-            {loading.then(|| view! { <Spinner size=SpinnerSize::Small label="Working"/> })}
+            {loading.then(|| view! { <Spinner size=SpinnerSize::Small label=working_label/> })}
             <span class="btn-content">{children()}</span>
         </button>
     }

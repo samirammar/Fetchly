@@ -51,6 +51,8 @@ use leptos::prelude::*;
 use web_sys::HtmlDivElement;
 
 use crate::components::{Button, ButtonVariant, Icon, IconName};
+use crate::i18n::{MessageKey, player_error_code, t};
+use crate::state::settings::language_signal;
 
 use super::bridge::{
     BridgeEvent, ConnectionState, PlayerCommand, PlayerError, PlayerSession, PlayerState,
@@ -236,6 +238,7 @@ pub fn YouTubePlayer(
     class: Option<String>,
 ) -> impl IntoView {
     let store = state.unwrap_or_default();
+    let language = language_signal();
     let host_ref = NodeRef::<Div>::new();
     let bridge = StoredValue::new_local(Option::<PlayerBridge>::None);
     let requested_video = RwSignal::new(Option::<String>::None);
@@ -391,12 +394,16 @@ pub fn YouTubePlayer(
     };
 
     view! {
-        <section class=root_class aria-label="YouTube player">
+        <section
+            class=root_class
+            aria-label=move || t(language.get(), MessageKey::PlayerSectionAria)
+        >
             <div class="youtube-player-stage">
                 <div class="youtube-player-frame" node_ref=host_ref></div>
             </div>
 
             {move || {
+                let current_language = language.get();
                 let session = store.session().get();
                 let error = session.error?;
                 let active_id = session
@@ -406,13 +413,17 @@ pub fn YouTubePlayer(
                     <div class="youtube-player-error" role="alert" data-message-key=error.message_key()>
                         <div class="youtube-player-error-head">
                             <Icon name=IconName::Alert/>
-                            <p class="youtube-player-error-title">{error.user_message()}</p>
+                            <p class="youtube-player-error-title">
+                                {error.user_message_in(current_language)}
+                            </p>
                         </div>
-                        <p class="youtube-player-error-guidance">{error.user_guidance()}</p>
+                        <p class="youtube-player-error-guidance">
+                            {error.user_guidance_in(current_language)}
+                        </p>
                         {error.youtube_code().map(|code| {
                             view! {
                                 <p class="youtube-player-error-code">
-                                    {format!("YouTube error {code}")}
+                                    {player_error_code(current_language, code)}
                                 </p>
                             }
                         })}
@@ -442,13 +453,13 @@ pub fn YouTubePlayer(
                                         disabled=open_disabled
                                         on_click=open_on_click
                                     >
-                                        "Open on YouTube"
+                                        {t(current_language, MessageKey::WatchOpenOnYouTube)}
                                     </Button>
                                     <Button
                                         disabled=download_disabled
                                         on_click=download_on_click
                                     >
-                                        "Download"
+                                        {t(current_language, MessageKey::WatchDownloadLabel)}
                                     </Button>
                                 </div>
                             }
@@ -458,6 +469,7 @@ pub fn YouTubePlayer(
             }}
 
             {move || {
+                let current_language = language.get();
                 let session = store.session().get();
                 if session.error.is_some()
                     || matches!(session.connection, ConnectionState::Idle | ConnectionState::Connected)
@@ -466,19 +478,23 @@ pub fn YouTubePlayer(
                 }
                 Some(view! {
                     <p class="youtube-player-status" role="status" aria-live="polite">
-                        {session.connection.label()}
+                        {session.connection.label_in(current_language)}
                     </p>
                 })
             }}
 
-            <div class="youtube-player-controls" role="group" aria-label="Playback controls">
+            <div
+                class="youtube-player-controls"
+                role="group"
+                aria-label=move || t(language.get(), MessageKey::PlayerControlsAria)
+            >
                 <button
                     type="button"
                     class="btn btn-primary"
                     disabled=move || !controls_enabled()
                     on:click=play_handler
                 >
-                    "Play"
+                    {move || t(language.get(), MessageKey::LibraryPlay)}
                 </button>
                 <button
                     type="button"
@@ -486,7 +502,7 @@ pub fn YouTubePlayer(
                     disabled=move || !controls_enabled()
                     on:click=pause_handler
                 >
-                    "Pause"
+                    {move || t(language.get(), MessageKey::DownloadActionPause)}
                 </button>
                 <button
                     type="button"
@@ -495,13 +511,19 @@ pub fn YouTubePlayer(
                     aria-pressed=move || store.session().get().muted.to_string()
                     on:click=mute_handler
                 >
-                    {move || if store.session().get().muted { "Unmute" } else { "Mute" }}
+                    {move || {
+                        if store.session().get().muted {
+                            t(language.get(), MessageKey::LocalPlayerUnmute)
+                        } else {
+                            t(language.get(), MessageKey::LocalPlayerMute)
+                        }
+                    }}
                 </button>
             </div>
 
             <div class="youtube-player-sliders">
                 <label class="youtube-player-slider">
-                    <span>"Seek"</span>
+                    <span>{move || t(language.get(), MessageKey::LocalPlayerSeek)}</span>
                     <input
                         type="range"
                         min="0"
@@ -509,10 +531,15 @@ pub fn YouTubePlayer(
                         step="0.5"
                         prop:value=move || store.session().get().current_time.to_string()
                         disabled=move || !controls_enabled()
-                        aria-label="Seek"
+                        aria-label=move || t(language.get(), MessageKey::LocalPlayerSeek)
                         on:input=seek_handler
                     />
-                    <span class="youtube-player-time" aria-label="Playback time">
+                    <span
+                        class="youtube-player-time"
+                        aria-label=move || {
+                            t(language.get(), MessageKey::LocalPlayerPlaybackTimeAria)
+                        }
+                    >
                         {move || {
                             let session = store.session().get();
                             format!(
@@ -524,7 +551,7 @@ pub fn YouTubePlayer(
                     </span>
                 </label>
                 <label class="youtube-player-slider">
-                    <span>"Volume"</span>
+                    <span>{move || t(language.get(), MessageKey::LocalPlayerVolume)}</span>
                     <input
                         type="range"
                         min="0"
@@ -532,10 +559,13 @@ pub fn YouTubePlayer(
                         step="1"
                         prop:value=move || format!("{:.0}", store.session().get().volume)
                         disabled=move || !controls_enabled()
-                        aria-label="Volume"
+                        aria-label=move || t(language.get(), MessageKey::LocalPlayerVolume)
                         on:input=volume_handler
                     />
-                    <span class="youtube-player-time" aria-label="Volume level">
+                    <span
+                        class="youtube-player-time"
+                        aria-label=move || t(language.get(), MessageKey::PlayerVolumeLevelAria)
+                    >
                         {move || format!("{:.0}%", store.session().get().volume)}
                     </span>
                 </label>

@@ -12,9 +12,11 @@ use leptos::prelude::*;
 
 use crate::app::router::navigate_to_watch;
 use crate::components::{Button, ButtonSize, ButtonVariant, Icon, IconName};
-use crate::features::watch::video_info::{format_duration, sanitized_thumbnail_url};
+use crate::features::watch::video_info::{format_duration_in, sanitized_thumbnail_url};
+use crate::i18n::{MessageKey, results_heading, t, watch_named};
+use crate::state::settings::language_signal;
 
-use super::state::{display_result_channel, display_result_title, results_heading};
+use super::state::{display_result_channel_in, display_result_title_in};
 
 /// Renders the result count heading and responsive card grid.
 #[component]
@@ -22,7 +24,9 @@ pub fn SearchResultsList(
     #[prop(into)] query: String,
     #[prop(into)] results: Vec<SearchResult>,
 ) -> impl IntoView {
-    let heading = results_heading(&query, results.len());
+    let language = language_signal();
+    let count = results.len();
+    let heading = move || results_heading(language.get(), &query, count);
     let cards = results
         .into_iter()
         .enumerate()
@@ -31,7 +35,10 @@ pub fn SearchResultsList(
         })
         .collect_view();
     view! {
-        <section class="search-results" aria-label="Search results">
+        <section
+            class="search-results"
+            aria-label=move || t(language.get(), MessageKey::SearchResultsAria)
+        >
             <h2 class="search-results-heading">{heading}</h2>
             <div class="search-results-grid">{cards}</div>
         </section>
@@ -40,15 +47,27 @@ pub fn SearchResultsList(
 
 #[component]
 fn SearchResultCard(position: usize, result: SearchResult) -> impl IntoView {
+    let language = language_signal();
     let video_id = result.video_id.clone();
     let playable = is_valid_video_id(&video_id);
-    let title = display_result_title(&result).to_string();
-    let channel = display_result_channel(&result).to_string();
-    let duration = result
-        .duration_seconds
-        .map(|seconds| format_duration(Some(seconds)));
+    let duration_seconds = result.duration_seconds;
     let thumbnail = sanitized_thumbnail_url(&video_id, result.thumbnail_url.as_deref());
-    let watch_aria_label = format!("Watch {title}");
+    let stored_result = StoredValue::new(result);
+    let title = move || {
+        let item = stored_result.get_value();
+        display_result_title_in(&item, language.get()).to_string()
+    };
+    let channel = move || {
+        let item = stored_result.get_value();
+        display_result_channel_in(&item, language.get()).to_string()
+    };
+    let duration =
+        move || duration_seconds.map(|seconds| format_duration_in(language.get(), Some(seconds)));
+    let watch_aria_label = Signal::derive(move || {
+        let item = stored_result.get_value();
+        let current = display_result_title_in(&item, language.get());
+        watch_named(language.get(), current)
+    });
     let watch_video_id = video_id.clone();
     let on_watch = move || {
         if !is_valid_video_id(&watch_video_id) {
@@ -86,9 +105,12 @@ fn SearchResultCard(position: usize, result: SearchResult) -> impl IntoView {
                 <h3 class="search-result-title">{title}</h3>
                 <p class="search-result-meta">
                     <span class="search-result-channel">{channel}</span>
-                    {duration.map(|duration| {
-                        view! { <span class="search-result-duration">{duration}</span> }
-                    })}
+                    {move || {
+                        duration()
+                            .map(|duration| {
+                                view! { <span class="search-result-duration">{duration}</span> }
+                            })
+                    }}
                 </p>
                 <div class="search-result-actions">
                     <Button
@@ -98,7 +120,7 @@ fn SearchResultCard(position: usize, result: SearchResult) -> impl IntoView {
                         aria_label=watch_aria_label
                         on_click=on_watch
                     >
-                        "Watch"
+                        {move || t(language.get(), MessageKey::SearchResultWatch)}
                     </Button>
                 </div>
             </div>

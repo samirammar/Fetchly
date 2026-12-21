@@ -7,6 +7,9 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlElement, KeyboardEvent};
 
+use crate::i18n::close_named;
+use crate::state::settings::language_signal;
+
 use super::icon::{Icon, IconName};
 
 /// Selector matching the focusable elements inside a dialog.
@@ -51,11 +54,12 @@ fn collect_focusable(dialog: &HtmlElement) -> Vec<HtmlElement> {
 #[component]
 pub fn Modal(
     #[prop(into)] open: Signal<bool>,
-    #[prop(into)] title: String,
+    #[prop(into)] title: Signal<String>,
     #[prop(into)] on_close: UnsyncCallback<()>,
-    #[prop(optional, into)] description: Option<String>,
+    #[prop(optional, into)] description: Signal<String>,
     children: ChildrenFn,
 ) -> impl IntoView {
+    let language = language_signal();
     let dialog_ref = NodeRef::<Div>::new();
     let restore_focus = StoredValue::new_local(Option::<HtmlElement>::None);
     let was_open = StoredValue::new_local(false);
@@ -123,8 +127,6 @@ pub fn Modal(
     });
     on_cleanup(move || key_handle.remove());
 
-    let title_for_label = title.clone();
-    let close_button_title = title.clone();
     view! {
         <div
             class=move || if open.get() { "modal-backdrop" } else { "modal-backdrop hidden" }
@@ -149,21 +151,23 @@ pub fn Modal(
                 class="modal-dialog"
                 role="dialog"
                 aria-modal="true"
-                aria-label=title_for_label
+                aria-label=move || title.get()
                 tabindex="-1"
                 node_ref=dialog_ref
             >
                 <div class="modal-header">
                     <div class="modal-heading">
-                        <h2 class="modal-title">{title}</h2>
-                        {description
-                            .filter(|description| !description.trim().is_empty())
-                            .map(|description| view! { <p class="modal-description">{description}</p> })}
+                        <h2 class="modal-title">{move || title.get()}</h2>
+                        {move || {
+                            let text = description.get();
+                            (!text.trim().is_empty())
+                                .then(|| view! { <p class="modal-description">{text}</p> })
+                        }}
                     </div>
                     <button
                         type="button"
                         class="modal-close"
-                        aria-label=format!("Close {close_button_title}")
+                        aria-label=move || close_named(language.get(), &title.get())
                         on:click=move |_| on_close.run(())
                     >
                         <Icon name=IconName::Close/>

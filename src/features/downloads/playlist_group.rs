@@ -46,17 +46,22 @@
 
 use std::ops::Range;
 
-use fetchly_shared::{ApiError, DownloadJob, DownloadStatus, FormatPreset, PlaylistSummary};
+use fetchly_shared::{
+    ApiError, DownloadJob, DownloadStatus, FormatPreset, Language, PlaylistSummary,
+};
 use leptos::prelude::*;
 
 use crate::components::{Button, ButtonSize, ButtonVariant, Icon, IconName, ProgressBar};
-use crate::i18n::{error_action, error_message};
+use crate::i18n::{
+    MessageKey, error_action, error_message, group_actions_aria, group_summary_error,
+    group_total_skipped, playlist_entries_aria, t,
+};
 use crate::state::settings::language_signal;
 
 use super::format::{
-    active_stage_label, display_job_title, format_eta, format_speed, format_transferred,
-    job_error_action_in, job_error_key, job_error_message_in, preset_label, retry_count_label,
-    status_css_class, status_label, status_wire,
+    active_stage_label_in, display_job_title_in, format_eta_in, format_speed_in,
+    format_transferred_in, job_error_action_in, job_error_key, job_error_message_in,
+    preset_label_in, retry_count_label_in, status_css_class, status_label_in, status_wire,
 };
 use super::store::{
     DownloadEntry, DownloadFilter, DownloadsStore, JobsState, MAX_JOB_RETRIES, PlaylistGroupAction,
@@ -205,14 +210,20 @@ pub fn effective_group_summary(
     }
 }
 
-/// Display title for a playlist group (`Playlist` fallback when missing).
-pub fn display_group_title(summary: &PlaylistSummary) -> &str {
+/// Localized display title for a playlist group (`Playlist` fallback when
+/// missing).
+pub fn display_group_title_in(language: Language, summary: &PlaylistSummary) -> &str {
     summary
         .title
         .as_deref()
         .map(str::trim)
         .filter(|title| !title.is_empty())
-        .unwrap_or("Playlist")
+        .unwrap_or(t(language, MessageKey::NavPlaylist))
+}
+
+/// English display title wrapper.
+pub fn display_group_title(summary: &PlaylistSummary) -> &str {
+    display_group_title_in(Language::En, summary)
 }
 
 /// Whether a summary-only group matches a filter tab.
@@ -360,19 +371,14 @@ pub fn remaining_entries(total: usize, visible_count: usize) -> usize {
     total.saturating_sub(clamped_visible_count(total, visible_count))
 }
 
-/// Accessible label for the expand/collapse button.
+/// Accessible label for the expand/collapse button (English wrapper).
 pub fn toggle_entries_label(expanded: bool, total: usize) -> String {
-    let noun = if total == 1 { "entry" } else { "entries" };
-    if expanded {
-        format!("Hide entries ({total} {noun})")
-    } else {
-        format!("Show entries ({total} {noun})")
-    }
+    crate::i18n::toggle_entries_label(Language::En, expanded, total)
 }
 
-/// Label for the incremental reveal button.
+/// Label for the incremental reveal button (English wrapper).
 pub fn show_more_label(remaining: usize) -> String {
-    format!("Show more ({remaining} remaining)")
+    crate::i18n::show_more_label(Language::En, remaining)
 }
 
 /// Group action request sent from a group card to the page handler.
@@ -418,11 +424,22 @@ pub fn PlaylistGroupCard(
     };
 
     let placeholder_id = playlist_id.clone();
+    let language = language_signal();
     let title = Memo::new(move |_| {
+        let current_language = language.get();
         model
             .get()
-            .map(|group| group.title)
-            .unwrap_or_else(|| "Playlist".to_string())
+            .map(|group| {
+                group
+                    .summary
+                    .title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|title| !title.is_empty())
+                    .map(str::to_string)
+                    .unwrap_or_else(|| t(current_language, MessageKey::NavPlaylist).to_string())
+            })
+            .unwrap_or_else(|| t(current_language, MessageKey::NavPlaylist).to_string())
     });
     let summary = Memo::new(move |_| {
         model
@@ -442,7 +459,6 @@ pub fn PlaylistGroupCard(
     let entry_count = Memo::new(move |_| entry_ids.get().len());
     let overall_progress = Signal::derive(move || summary.get().overall_progress);
 
-    let language = language_signal();
     let summary_error = {
         let playlist_id = playlist_id.clone();
         Memo::new(move |_| {
@@ -533,16 +549,20 @@ pub fn PlaylistGroupCard(
         >
             <div class="playlist-group-head">
                 <div class="playlist-group-heading">
-                    <p class="eyebrow">"Playlist"</p>
+                    <p class="eyebrow">
+                        {move || t(language.get(), MessageKey::NavPlaylist)}
+                    </p>
                     <h2 class="playlist-group-title">{move || title.get()}</h2>
                     <p class="playlist-group-meta">
                         <span class="playlist-group-id">{playlist_id.clone()}</span>
                         <span class="playlist-group-total">
                             {move || {
+                                let current_language = language.get();
                                 let current = summary.get();
-                                format!(
-                                    "{} total · {} skipped",
-                                    current.total, current.skipped,
+                                group_total_skipped(
+                                    current_language,
+                                    current.total,
+                                    current.skipped,
                                 )
                             }}
                         </span>
@@ -553,53 +573,85 @@ pub fn PlaylistGroupCard(
                     class="playlist-group-toggle"
                     aria-expanded=move || expanded.get().to_string()
                     aria-controls=entries_dom_id_for_button.clone()
-                    aria-label=move || toggle_entries_label(expanded.get(), entry_count.get())
+                    aria-label=move || {
+                        crate::i18n::toggle_entries_label(
+                            language.get(),
+                            expanded.get(),
+                            entry_count.get(),
+                        )
+                    }
                     on:click=toggle_expanded
                 >
                     <span class="playlist-group-toggle-label">
-                        {move || toggle_entries_label(expanded.get(), entry_count.get())}
+                        {move || {
+                            crate::i18n::toggle_entries_label(
+                                language.get(),
+                                expanded.get(),
+                                entry_count.get(),
+                            )
+                        }}
                     </span>
                 </button>
             </div>
 
             <ProgressBar
-                label="Playlist progress"
+                label=Signal::derive(move || {
+                    t(language.get(), MessageKey::GroupPlaylistProgress).to_string()
+                })
                 value=overall_progress
                 show_percent=true
             />
 
-            <div class="playlist-group-counters" aria-label="Playlist download counters">
+            <div
+                class="playlist-group-counters"
+                aria-label=move || t(language.get(), MessageKey::GroupCountersAria)
+            >
                 <span class="playlist-group-counter" data-counter="running">
-                    <span class="playlist-group-counter-label">"Running"</span>
+                    <span class="playlist-group-counter-label">
+                        {move || t(language.get(), MessageKey::GroupCounterRunning)}
+                    </span>
                     <strong>{move || summary.get().running}</strong>
                 </span>
                 <span class="playlist-group-counter" data-counter="queued">
-                    <span class="playlist-group-counter-label">"Queued"</span>
+                    <span class="playlist-group-counter-label">
+                        {move || t(language.get(), MessageKey::GroupCounterQueued)}
+                    </span>
                     <strong>{move || summary.get().queued}</strong>
                 </span>
                 <span class="playlist-group-counter" data-counter="paused">
-                    <span class="playlist-group-counter-label">"Paused"</span>
+                    <span class="playlist-group-counter-label">
+                        {move || t(language.get(), MessageKey::GroupCounterPaused)}
+                    </span>
                     <strong>{move || summary.get().paused}</strong>
                 </span>
                 <span class="playlist-group-counter" data-counter="completed">
-                    <span class="playlist-group-counter-label">"Completed"</span>
+                    <span class="playlist-group-counter-label">
+                        {move || t(language.get(), MessageKey::GroupCounterCompleted)}
+                    </span>
                     <strong>{move || summary.get().completed}</strong>
                 </span>
                 <span class="playlist-group-counter" data-counter="failed">
-                    <span class="playlist-group-counter-label">"Failed"</span>
+                    <span class="playlist-group-counter-label">
+                        {move || t(language.get(), MessageKey::GroupCounterFailed)}
+                    </span>
                     <strong>{move || summary.get().failed}</strong>
                 </span>
                 <span class="playlist-group-counter" data-counter="canceled">
-                    <span class="playlist-group-counter-label">"Canceled"</span>
+                    <span class="playlist-group-counter-label">
+                        {move || t(language.get(), MessageKey::GroupCounterCanceled)}
+                    </span>
                     <strong>{move || summary.get().canceled}</strong>
                 </span>
                 <span class="playlist-group-counter" data-counter="skipped">
-                    <span class="playlist-group-counter-label">"Skipped"</span>
+                    <span class="playlist-group-counter-label">
+                        {move || t(language.get(), MessageKey::GroupCounterSkipped)}
+                    </span>
                     <strong>{move || summary.get().skipped}</strong>
                 </span>
             </div>
 
             {move || {
+                let current_language = language.get();
                 if !derived_summary.get() {
                     return None::<AnyView>;
                 }
@@ -611,7 +663,7 @@ pub fn PlaylistGroupCard(
                                 role="status"
                                 data-summary-loading="true"
                             >
-                                "Loading playlist summary..."
+                                {t(current_language, MessageKey::GroupSummaryLoading)}
                             </p>
                         }
                         .into_any(),
@@ -620,7 +672,6 @@ pub fn PlaylistGroupCard(
                 summary_error
                     .get()
                     .map(|error: ApiError| {
-                        let current_language = language.get();
                         let title = error_message(error.code, current_language);
                         let action = error_action(error.code, current_language);
                         let message_key = error.message_key.clone();
@@ -635,9 +686,7 @@ pub fn PlaylistGroupCard(
                                 <div class="playlist-group-summary-error-head">
                                     <Icon name=IconName::Alert/>
                                     <span>
-                                        {format!(
-                                            "{title} {action} Showing progress from loaded entries.",
-                                        )}
+                                        {group_summary_error(current_language, title, action)}
                                     </span>
                                 </div>
                                 <Button
@@ -645,7 +694,7 @@ pub fn PlaylistGroupCard(
                                     size=ButtonSize::Small
                                     on_click=refresh_callback
                                 >
-                                    "Retry summary"
+                                    {t(current_language, MessageKey::GroupRetrySummary)}
                                 </Button>
                             </div>
                         }
@@ -654,6 +703,7 @@ pub fn PlaylistGroupCard(
             }}
 
             {move || {
+                let current_language = language.get();
                 let availability = actions.get();
                 let pending = pending_group_action.get();
                 let busy = pending.is_some();
@@ -661,7 +711,7 @@ pub fn PlaylistGroupCard(
                     <div
                         class="playlist-group-actions"
                         role="group"
-                        aria-label=move || format!("Playlist actions for {}", title.get())
+                        aria-label=group_actions_aria(current_language, &title.get())
                     >
                         <Button
                             variant=ButtonVariant::Secondary
@@ -670,7 +720,7 @@ pub fn PlaylistGroupCard(
                             loading=pending == Some(PlaylistGroupAction::Pause)
                             on_click=action_callback(PlaylistGroupAction::Pause)
                         >
-                            {PlaylistGroupAction::Pause.label()}
+                            {PlaylistGroupAction::Pause.label_in(current_language)}
                         </Button>
                         <Button
                             variant=ButtonVariant::Primary
@@ -679,7 +729,7 @@ pub fn PlaylistGroupCard(
                             loading=pending == Some(PlaylistGroupAction::Resume)
                             on_click=action_callback(PlaylistGroupAction::Resume)
                         >
-                            {PlaylistGroupAction::Resume.label()}
+                            {PlaylistGroupAction::Resume.label_in(current_language)}
                         </Button>
                         <Button
                             variant=ButtonVariant::Danger
@@ -688,7 +738,7 @@ pub fn PlaylistGroupCard(
                             loading=pending == Some(PlaylistGroupAction::Cancel)
                             on_click=action_callback(PlaylistGroupAction::Cancel)
                         >
-                            {PlaylistGroupAction::Cancel.label()}
+                            {PlaylistGroupAction::Cancel.label_in(current_language)}
                         </Button>
                         <Button
                             variant=ButtonVariant::Secondary
@@ -697,7 +747,7 @@ pub fn PlaylistGroupCard(
                             loading=pending == Some(PlaylistGroupAction::RetryFailed)
                             on_click=action_callback(PlaylistGroupAction::RetryFailed)
                         >
-                            {PlaylistGroupAction::RetryFailed.label()}
+                            {PlaylistGroupAction::RetryFailed.label_in(current_language)}
                         </Button>
                     </div>
                 }
@@ -708,7 +758,7 @@ pub fn PlaylistGroupCard(
                 (availability.failed_retry_limit_reached).then(|| {
                     view! {
                         <p class="playlist-group-note playlist-group-retry-limit">
-                            "Some failed entries reached the retry limit. Start a new download from the playlist page to try them again."
+                            {t(language.get(), MessageKey::GroupRetryLimitNote)}
                         </p>
                     }
                 })
@@ -718,6 +768,7 @@ pub fn PlaylistGroupCard(
                 if !expanded.get() {
                     return None;
                 }
+                let current_language = language.get();
                 let playlist_id_for_rows = playlist_id_for_entry_rows.clone();
                 let entries_id = entries_dom_id.clone();
                 Some(
@@ -727,16 +778,14 @@ pub fn PlaylistGroupCard(
                                 (entry_count.get() == 0).then(|| {
                                     view! {
                                         <p class="playlist-group-empty" role="status">
-                                            "No individual entries exist for this group. Skipped entries were not queued."
+                                            {t(current_language, MessageKey::GroupEmptyEntries)}
                                         </p>
                                     }
                                 })
                             }}
                             <ul
                                 class="playlist-group-entry-list"
-                                aria-label=move || {
-                                    format!("Entries in {}", title.get())
-                                }
+                                aria-label=playlist_entries_aria(current_language, &title.get())
                             >
                                 <For
                                     each=move || visible_ids.get()
@@ -767,7 +816,10 @@ pub fn PlaylistGroupCard(
                                                 size=ButtonSize::Small
                                                 on_click=show_more
                                             >
-                                                {show_more_label(remaining)}
+                                                {crate::i18n::show_more_label(
+                                                    language.get(),
+                                                    remaining,
+                                                )}
                                             </Button>
                                         </div>
                                     },
@@ -809,7 +861,7 @@ fn PlaylistGroupEntryRow(
     let title = Memo::new(move |_| {
         entry
             .get()
-            .map(|entry| display_job_title(&entry.job).to_string())
+            .map(|entry| display_job_title_in(&entry.job, language.get()).to_string())
             .unwrap_or_default()
     });
     let preset = Memo::new(move |_| {
@@ -827,7 +879,7 @@ fn PlaylistGroupEntryRow(
     let retry_count = Memo::new(move |_| {
         entry
             .get()
-            .and_then(|entry| retry_count_label(entry.job.retry_count))
+            .and_then(|entry| retry_count_label_in(language.get(), entry.job.retry_count))
     });
     let progress = Signal::derive(move || {
         entry
@@ -839,7 +891,7 @@ fn PlaylistGroupEntryRow(
     let stage = Memo::new(move |_| {
         entry
             .get()
-            .and_then(|entry| active_stage_label(entry.stage))
+            .and_then(|entry| active_stage_label_in(language.get(), entry.stage))
     });
     let show_progress = Memo::new(move |_| match entry.get() {
         Some(entry) => match entry.job.status {
@@ -857,7 +909,11 @@ fn PlaylistGroupEntryRow(
             entry.job.status,
             DownloadStatus::Running | DownloadStatus::Paused
         ) {
-            format_transferred(entry.job.downloaded_bytes, entry.job.total_bytes)
+            format_transferred_in(
+                language.get(),
+                entry.job.downloaded_bytes,
+                entry.job.total_bytes,
+            )
         } else {
             None
         }
@@ -865,7 +921,7 @@ fn PlaylistGroupEntryRow(
     let speed = Memo::new(move |_| {
         let entry = entry.get()?;
         if entry.job.status == DownloadStatus::Running {
-            format_speed(entry.job.speed_bps)
+            format_speed_in(language.get(), entry.job.speed_bps)
         } else {
             None
         }
@@ -873,17 +929,20 @@ fn PlaylistGroupEntryRow(
     let eta = Memo::new(move |_| {
         let entry = entry.get()?;
         if entry.job.status == DownloadStatus::Running {
-            format_eta(entry.job.eta_seconds)
+            format_eta_in(language.get(), entry.job.eta_seconds)
         } else {
             None
         }
     });
-    let status_note = Memo::new(move |_| match status.get() {
-        DownloadStatus::Queued => Some("Waiting in queue."),
-        DownloadStatus::Paused => Some("Paused. Resume from the group or entry."),
-        DownloadStatus::Canceled => Some("Canceled. Partial files were removed."),
-        DownloadStatus::Completed => Some("Completed."),
-        DownloadStatus::Running | DownloadStatus::Failed => None,
+    let status_note = Memo::new(move |_| {
+        let key = match status.get() {
+            DownloadStatus::Queued => MessageKey::DownloadNoteQueued,
+            DownloadStatus::Paused => MessageKey::GroupNotePaused,
+            DownloadStatus::Canceled => MessageKey::DownloadNoteCanceled,
+            DownloadStatus::Completed => MessageKey::GroupNoteCompleted,
+            DownloadStatus::Running | DownloadStatus::Failed => return None,
+        };
+        Some(t(language.get(), key))
     });
     let failure_message = Memo::new(move |_| {
         let entry = entry.get()?;
@@ -960,7 +1019,7 @@ fn PlaylistGroupEntryRow(
                     <span class="playlist-group-entry-title">{move || title.get()}</span>
                     <span class="playlist-group-entry-meta">
                         <span class="playlist-group-entry-preset">
-                            {move || preset_label(preset.get())}
+                            {move || preset_label_in(language.get(), preset.get())}
                         </span>
                         {move || {
                             retry_count
@@ -977,7 +1036,7 @@ fn PlaylistGroupEntryRow(
                         status_css_class(status.get()),
                     )
                 }>
-                    {move || status_label(status.get())}
+                    {move || status_label_in(language.get(), status.get())}
                 </span>
             </div>
 
@@ -988,7 +1047,9 @@ fn PlaylistGroupEntryRow(
                         view! {
                             <div class="playlist-group-entry-progress">
                                 <ProgressBar
-                                    label="Entry progress"
+                                    label=Signal::derive(move || {
+                                        t(language.get(), MessageKey::GroupEntryProgress).to_string()
+                                    })
                                     value=progress
                                     show_percent=true
                                 />
@@ -999,7 +1060,8 @@ fn PlaylistGroupEntryRow(
                                             .map(|text| {
                                                 view! {
                                                     <span class="download-stat">
-                                                        "Transferred "
+                                                        {move || t(language.get(), MessageKey::DownloadStatsTransferred)}
+                                                        " "
                                                         <strong class="download-stat-value">
                                                             {text}
                                                         </strong>
@@ -1013,7 +1075,8 @@ fn PlaylistGroupEntryRow(
                                             .map(|text| {
                                                 view! {
                                                     <span class="download-stat">
-                                                        "Speed "
+                                                        {move || t(language.get(), MessageKey::DownloadStatsSpeed)}
+                                                        " "
                                                         <strong class="download-stat-value">
                                                             {text}
                                                         </strong>
@@ -1027,7 +1090,8 @@ fn PlaylistGroupEntryRow(
                                             .map(|text| {
                                                 view! {
                                                     <span class="download-stat">
-                                                        "ETA "
+                                                        {move || t(language.get(), MessageKey::DownloadStatsEta)}
+                                                        " "
                                                         <strong class="download-stat-value">
                                                             {text}
                                                         </strong>
@@ -1095,7 +1159,7 @@ fn PlaylistGroupEntryRow(
                     .then(|| {
                         view! {
                             <p class="download-card-note playlist-group-entry-limit">
-                                "Retry limit reached for this entry."
+                                {t(language.get(), MessageKey::GroupEntryRetryLimit)}
                             </p>
                         }
                     })
@@ -1118,7 +1182,7 @@ fn PlaylistGroupEntryRow(
                                 loading=loading
                                 on_click=retry_click
                             >
-                                "Retry"
+                                {move || t(language.get(), MessageKey::CommonRetry)}
                             </Button>
                         </div>
                     },

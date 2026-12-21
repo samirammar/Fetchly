@@ -15,7 +15,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use fetchly_shared::ErrorCode;
+use fetchly_shared::{ApiError, ErrorCode};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -24,15 +24,24 @@ use crate::components::{
     Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, Skeleton, SkeletonVariant,
 };
 use crate::features::watch::video_info::{UrlDestination, destination_from_parsed};
-use crate::i18n::{error_action, error_message};
+use crate::i18n::{MessageKey, error_action, error_message, no_results_for, searching_for, t};
 use crate::ipc;
 use crate::state::settings::language_signal;
 
 use super::search_results::SearchResultsList;
 use super::state::{
-    EMPTY_INPUT_MESSAGE, INVALID_URL_MESSAGE, InputKind, SearchLoadState, SearchRequest,
-    SearchStateMachine, classify_input, search_error_guidance, search_error_title, submit_label,
+    EMPTY_INPUT_KEY, INVALID_URL_KEY, InputKind, SearchLoadState, SearchRequest,
+    SearchStateMachine, classify_input, search_error_guidance_in, search_error_title_in,
+    submit_label_in,
 };
+
+/// Inline home input error, stored structurally so it re-renders on language
+/// switches.
+#[derive(Debug, Clone, PartialEq)]
+enum InputError {
+    Key(MessageKey),
+    Api(ApiError),
+}
 
 fn spawn_search_request(
     request: SearchRequest,
@@ -56,7 +65,7 @@ pub fn HomePage() -> impl IntoView {
     let machine = RwSignal::new(SearchStateMachine::new());
     let language = language_signal();
     let input = RwSignal::new(String::new());
-    let input_error = RwSignal::new(Option::<String>::None);
+    let input_error = RwSignal::new(Option::<InputError>::None);
     let url_checking = RwSignal::new(false);
     let url_generation = RwSignal::new(0u64);
     let mounted = Arc::new(AtomicBool::new(true));
@@ -80,7 +89,7 @@ pub fn HomePage() -> impl IntoView {
                     *generation = generation.saturating_add(1);
                 });
                 url_checking.set(false);
-                input_error.set(Some(EMPTY_INPUT_MESSAGE.to_string()));
+                input_error.set(Some(InputError::Key(EMPTY_INPUT_KEY)));
             }
             InputKind::Search(query) => {
                 input_error.set(None);
@@ -96,7 +105,7 @@ pub fn HomePage() -> impl IntoView {
                     Some(Ok(request)) => {
                         spawn_search_request(request, machine, Arc::clone(&submit_mounted));
                     }
-                    Some(Err(message)) => input_error.set(Some(message.to_string())),
+                    Some(Err(key)) => input_error.set(Some(InputError::Key(key))),
                     None => {}
                 }
             }
@@ -111,7 +120,6 @@ pub fn HomePage() -> impl IntoView {
                 let generation = url_generation.get_untracked();
                 url_checking.set(true);
                 let mounted = Arc::clone(&submit_mounted);
-                let current_language = language.get_untracked();
                 spawn_local(async move {
                     let result = ipc::parse_youtube_url(&url).await;
                     if !mounted.load(Ordering::Relaxed)
@@ -129,29 +137,25 @@ pub fn HomePage() -> impl IntoView {
                                 if navigate_to_watch(&video_id, playlist_id.as_deref()) {
                                     input.set(String::new());
                                 } else {
-                                    input_error.set(Some(INVALID_URL_MESSAGE.to_string()));
+                                    input_error.set(Some(InputError::Key(INVALID_URL_KEY)));
                                 }
                             }
                             Ok(UrlDestination::Playlist { playlist_id }) => {
                                 if navigate_to_playlist(&playlist_id) {
                                     input.set(String::new());
                                 } else {
-                                    input_error.set(Some(INVALID_URL_MESSAGE.to_string()));
+                                    input_error.set(Some(InputError::Key(INVALID_URL_KEY)));
                                 }
                             }
                             Err(_) => {
-                                input_error.set(Some(INVALID_URL_MESSAGE.to_string()));
+                                input_error.set(Some(InputError::Key(INVALID_URL_KEY)));
                             }
                         },
                         Err(error) => {
                             if error.code == ErrorCode::InvalidUrl {
-                                input_error.set(Some(INVALID_URL_MESSAGE.to_string()));
+                                input_error.set(Some(InputError::Key(INVALID_URL_KEY)));
                             } else {
-                                input_error.set(Some(format!(
-                                    "{} {}",
-                                    error_message(error.code, current_language),
-                                    error_action(error.code, current_language)
-                                )));
+                                input_error.set(Some(InputError::Api(error)));
                             }
                         }
                     }
@@ -168,17 +172,20 @@ pub fn HomePage() -> impl IntoView {
     view! {
         <div class="page home-page">
             <header class="page-header">
-                <p class="eyebrow">"Home"</p>
-                <h1 class="page-title">"Watch or search YouTube"</h1>
+                <p class="eyebrow">{move || t(language.get(), MessageKey::NavHome)}</p>
+                <h1 class="page-title">{move || t(language.get(), MessageKey::HomeTitle)}</h1>
                 <p class="page-description">
-                    "Paste a YouTube video or playlist link, or search YouTube to find something to watch."
+                    {move || t(language.get(), MessageKey::HomeDescription)}
                 </p>
             </header>
 
-            <section class="card home-search-card" aria-label="Search YouTube or open a link">
+            <section
+                class="card home-search-card"
+                aria-label=move || t(language.get(), MessageKey::HomeSearchSectionAria)
+            >
                 <form class="home-search-form" on:submit=on_submit>
                     <label class="home-search-label" for="home-search-input">
-                        "YouTube link or search"
+                        {move || t(language.get(), MessageKey::HomeInputLabel)}
                     </label>
                     <div class="home-search-row">
                         <input
@@ -188,7 +195,7 @@ pub fn HomePage() -> impl IntoView {
                             name="q"
                             autocomplete="off"
                             spellcheck="false"
-                            placeholder="Paste a YouTube link or search YouTube"
+                            placeholder=move || t(language.get(), MessageKey::HomeInputPlaceholder)
                             prop:value=move || input.get()
                             aria-invalid=move || input_error.get().is_some().to_string()
                             aria-describedby="home-input-hint home-input-error"
@@ -210,18 +217,42 @@ pub fn HomePage() -> impl IntoView {
                             class="btn btn-primary home-search-submit"
                             disabled=move || url_checking.get()
                         >
-                            {move || submit_label(&input_kind.get(), url_checking.get())}
+                            {move || {
+                                submit_label_in(
+                                    &input_kind.get(),
+                                    url_checking.get(),
+                                    language.get(),
+                                )
+                            }}
                         </button>
                     </div>
                     <p class="home-input-hint" id="home-input-hint">
-                        {move || match input_kind.get() {
-                            InputKind::Empty => "Paste a link from youtube.com or youtu.be, or type keywords to search.".to_string(),
-                            InputKind::Url(_) => "Link detected. Fetchly validates it before opening Watch or Playlist.".to_string(),
-                            InputKind::Search(_) => "Search query detected. Submit to search YouTube.".to_string(),
+                        {move || {
+                            let current_language = language.get();
+                            match input_kind.get() {
+                                InputKind::Empty => {
+                                    t(current_language, MessageKey::HomeInputHintEmpty).to_string()
+                                }
+                                InputKind::Url(_) => {
+                                    t(current_language, MessageKey::HomeInputHintUrl).to_string()
+                                }
+                                InputKind::Search(_) => {
+                                    t(current_language, MessageKey::HomeInputHintSearch).to_string()
+                                }
+                            }
                         }}
                     </p>
                     {move || {
-                        input_error.get().map(|message| {
+                        let current_language = language.get();
+                        input_error.get().map(|error| {
+                            let message = match error {
+                                InputError::Key(key) => t(current_language, key).to_string(),
+                                InputError::Api(error) => format!(
+                                    "{} {}",
+                                    error_message(error.code, current_language),
+                                    error_action(error.code, current_language)
+                                ),
+                            };
                             view! {
                                 <p class="field-error home-input-error" id="home-input-error" role="alert">
                                     {message}
@@ -232,22 +263,26 @@ pub fn HomePage() -> impl IntoView {
                 </form>
             </section>
 
-            <section class="home-results" aria-label="YouTube search and results">
+            <section
+                class="home-results"
+                aria-label=move || t(language.get(), MessageKey::HomeResultsSectionAria)
+            >
                 {move || {
+                    let current_language = language.get();
                     let state = machine.with(|machine| machine.state().clone());
                     match state {
                         SearchLoadState::Idle => view! {
                             <div class="card home-state-card">
                                 <EmptyState
                                     icon=IconName::Home
-                                    title="Search YouTube or paste a link"
-                                    description="Type keywords to search YouTube, or paste a video or playlist link to open it directly."
+                                    title=t(current_language, MessageKey::HomeIdleTitle).to_string()
+                                    description=t(current_language, MessageKey::HomeIdleDescription).to_string()
                                 />
                             </div>
                         }
                         .into_any(),
                         SearchLoadState::Searching { query, .. } => {
-                            let status_text = format!("Searching YouTube for \"{query}\"...");
+                            let status_text = searching_for(current_language, &query);
                             view! {
                                 <div class="search-loading" aria-busy="true">
                                     <div class="search-loading-head">
@@ -262,7 +297,7 @@ pub fn HomePage() -> impl IntoView {
                                                 });
                                             }
                                         >
-                                            "Cancel search"
+                                            {t(current_language, MessageKey::HomeCancelSearch)}
                                         </Button>
                                     </div>
                                     <div class="search-results-grid" aria-hidden="true">
@@ -297,10 +332,8 @@ pub fn HomePage() -> impl IntoView {
                             <div class="card home-state-card search-no-results">
                                 <EmptyState
                                     icon=IconName::Film
-                                    title="No results found"
-                                    description=format!(
-                                        "No YouTube videos matched \"{query}\". Try different keywords."
-                                    )
+                                    title=t(current_language, MessageKey::HomeNoResultsTitle).to_string()
+                                    description=no_results_for(current_language, &query)
                                 />
                             </div>
                         }
@@ -310,6 +343,8 @@ pub fn HomePage() -> impl IntoView {
                             let message_key = error.message_key.clone();
                             let details = error.details.clone();
                             let retry_mounted = Arc::clone(&render_mounted);
+                            let title = search_error_title_in(code, current_language);
+                            let guidance = search_error_guidance_in(code, current_language);
                             view! {
                                 <div
                                     class="search-error"
@@ -319,11 +354,11 @@ pub fn HomePage() -> impl IntoView {
                                     <div class="search-error-head">
                                         <Icon name=IconName::Alert/>
                                         <h2 class="search-error-title">
-                                            {search_error_title(code)}
+                                            {title}
                                         </h2>
                                     </div>
                                     <p class="search-error-guidance">
-                                        {search_error_guidance(code)}
+                                        {guidance}
                                     </p>
                                     {details.map(|details| {
                                         view! { <p class="search-error-details">{details}</p> }
@@ -345,7 +380,7 @@ pub fn HomePage() -> impl IntoView {
                                                 }
                                             }
                                         >
-                                            "Retry"
+                                            {t(current_language, MessageKey::CommonRetry)}
                                         </Button>
                                     </div>
                                 </div>
@@ -356,17 +391,24 @@ pub fn HomePage() -> impl IntoView {
                 }}
             </section>
 
-            <section class="home-quick-links" aria-label="Quick links">
-                <h2 class="home-section-title">"Quick links"</h2>
+            <section
+                class="home-quick-links"
+                aria-label=move || t(language.get(), MessageKey::HomeQuickLinksAria)
+            >
+                <h2 class="home-section-title">
+                    {move || t(language.get(), MessageKey::HomeQuickLinksTitle)}
+                </h2>
                 <div class="home-quick-grid">
                     <a class="card home-quick-link" href=downloads_href>
                         <span class="home-quick-icon" aria-hidden="true">
                             <Icon name=IconName::Downloads/>
                         </span>
                         <span class="home-quick-text">
-                            <span class="home-quick-title">"Downloads"</span>
+                            <span class="home-quick-title">
+                                {move || t(language.get(), MessageKey::NavDownloads)}
+                            </span>
                             <span class="home-quick-desc">
-                                "Check the download queue, progress, and job actions."
+                                {move || t(language.get(), MessageKey::HomeQuickDownloadsDesc)}
                             </span>
                         </span>
                     </a>
@@ -375,9 +417,11 @@ pub fn HomePage() -> impl IntoView {
                             <Icon name=IconName::Library/>
                         </span>
                         <span class="home-quick-text">
-                            <span class="home-quick-title">"Library"</span>
+                            <span class="home-quick-title">
+                                {move || t(language.get(), MessageKey::NavLibrary)}
+                            </span>
                             <span class="home-quick-desc">
-                                "Browse completed downloads and play them locally."
+                                {move || t(language.get(), MessageKey::HomeQuickLibraryDesc)}
                             </span>
                         </span>
                     </a>

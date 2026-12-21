@@ -6,6 +6,9 @@
 
 use leptos::prelude::*;
 
+use crate::i18n::{MessageKey, t};
+use crate::state::settings::language_signal;
+
 /// Clamps a progress fraction to `0.0..=1.0`; non-finite values become
 /// indeterminate (`None`).
 pub fn normalize_progress(value: Option<f64>) -> Option<f64> {
@@ -22,38 +25,43 @@ pub fn progress_percent(value: Option<f64>) -> Option<u32> {
 /// Renders a progress bar with an optional label and percentage readout.
 #[component]
 pub fn ProgressBar(
-    #[prop(optional, into)] label: Option<String>,
+    #[prop(optional, into)] label: Signal<String>,
     #[prop(into)] value: Signal<Option<f64>>,
     #[prop(optional, into)] show_percent: bool,
 ) -> impl IntoView {
+    let language = language_signal();
     let percent = move || progress_percent(value.get());
-    let label_text = label.unwrap_or_default();
-    let has_label = !label_text.trim().is_empty();
-    let aria_label = if has_label {
-        label_text.clone()
-    } else {
-        "Progress".to_string()
+    let has_label = move || !label.get().trim().is_empty();
+    let aria_label = move || {
+        let text = label.get();
+        if text.trim().is_empty() {
+            t(language.get(), MessageKey::CommonProgress).to_string()
+        } else {
+            text
+        }
     };
     view! {
         <div class="progress-wrap">
-            {(has_label || show_percent)
-                .then(|| {
-                    view! {
-                        <div class="progress-header">
-                            <span class="progress-label">{label_text.clone()}</span>
-                            {show_percent
-                                .then(|| {
-                                    view! {
-                                        <span class="progress-value">
-                                            {move || {
-                                                percent().map(|percent| format!("{percent}%")).unwrap_or_default()
-                                            }}
-                                        </span>
-                                    }
-                                })}
-                        </div>
-                    }
-                })}
+            {move || {
+                (has_label() || show_percent)
+                    .then(|| {
+                        view! {
+                            <div class="progress-header">
+                                <span class="progress-label">{move || label.get()}</span>
+                                {show_percent
+                                    .then(|| {
+                                        view! {
+                                            <span class="progress-value">
+                                                {move || {
+                                                    percent().map(|percent| format!("{percent}%")).unwrap_or_default()
+                                                }}
+                                            </span>
+                                        }
+                                    })}
+                            </div>
+                        }
+                    })
+            }}
             {move || match percent() {
                 Some(percent) => {
                     view! {
@@ -61,7 +69,7 @@ pub fn ProgressBar(
                             class="progress"
                             max="100"
                             value=percent
-                            aria-label=aria_label.clone()
+                            aria-label=aria_label()
                         ></progress>
                     }
                         .into_any()
@@ -71,7 +79,7 @@ pub fn ProgressBar(
                         <div
                             class="progress progress-indeterminate"
                             role="progressbar"
-                            aria-label=aria_label.clone()
+                            aria-label=aria_label()
                         >
                             <div class="progress-indeterminate-bar"></div>
                         </div>

@@ -32,31 +32,36 @@ use crate::components::{
     Button, ButtonSize, ButtonVariant, EmptyState, Icon, IconName, Skeleton, SkeletonVariant,
 };
 use crate::features::watch::playlist_start_dialog::{PlaylistStartDialog, PlaylistStartTarget};
-use crate::features::watch::video_info::format_duration;
-use crate::i18n::{error_action, error_message};
+use crate::features::watch::video_info::format_duration_in;
+use crate::i18n::{
+    MessageKey, download_all_unavailable_aria, download_selected_unavailable_aria, error_action,
+    error_message, playlist_entries_aria, playlist_entry_aria, playlist_play_entry_aria,
+    playlist_select_entry_aria, playlist_selection_summary, t, watch_thumbnail_alt,
+};
 use crate::ipc;
 use crate::state::settings::language_signal;
 
 use super::selection::{
     PlaylistDownloadMode, SelectionAction, build_download_request, display_entry_channel,
-    display_entry_title, display_playlist_channel, display_playlist_title, entry_navigation,
+    display_entry_title_in, display_playlist_channel, display_playlist_title_in, entry_navigation,
     entry_thumbnail_url, first_playable_entry, is_entry_playable, playable_entry_count,
-    playlist_count_label, reduce_selection, truncation_notice, unavailable_reason_label,
+    playlist_count_label_in, reduce_selection, truncation_notice_in, unavailable_reason_label_in,
 };
 use super::state::{PlaylistLoadState, PlaylistRequest, PlaylistStateMachine};
 
-/// Visible hint when no playable entry exists in the loaded playlist.
-pub const NO_PLAYABLE_ENTRIES_MESSAGE: &str =
-    "No playable entries can be downloaded from this playlist.";
-/// Visible hint when the selected-download action has an empty selection.
-pub const NO_SELECTION_MESSAGE: &str = "Select at least one available entry to download.";
-/// Visible hint shown beneath the download actions when nothing is selected
-/// yet.
-pub const NO_SELECTION_HINT_MESSAGE: &str =
-    "Select at least one available entry to enable Download selected, or use Download all.";
+/// Dictionary key for the visible hint when no playable entry exists in the
+/// loaded playlist.
+pub const NO_PLAYABLE_ENTRIES_MESSAGE: MessageKey = MessageKey::PlaylistNoPlayableHint;
+/// Dictionary key for the visible hint when the selected-download action has
+/// an empty selection.
+pub const NO_SELECTION_MESSAGE: MessageKey = MessageKey::PlaylistNoSelectionError;
+/// Dictionary key for the visible hint shown beneath the download actions when
+/// nothing is selected yet.
+pub const NO_SELECTION_HINT_MESSAGE: MessageKey = MessageKey::PlaylistNoSelectionHint;
 
-/// Chooses the visible hint beneath the playlist download actions.
-pub fn download_hint_message(playable_count: usize, selected_count: usize) -> Option<&'static str> {
+/// Chooses the dictionary key for the visible hint beneath the playlist
+/// download actions.
+pub fn download_hint_message(playable_count: usize, selected_count: usize) -> Option<MessageKey> {
     if playable_count == 0 {
         Some(NO_PLAYABLE_ENTRIES_MESSAGE)
     } else if selected_count == 0 {
@@ -174,19 +179,25 @@ pub fn PlaylistPanel(
 
     view! {
         <>
-        <section class="card playlist-panel" aria-label="Playlist">
+        <section
+            class="card playlist-panel"
+            aria-label=move || t(language.get(), MessageKey::NavPlaylist)
+        >
             {move || {
+                let current_language = language.get();
                 let state = machine.with(|machine| machine.state().clone());
                 match state {
                     PlaylistLoadState::NoPlaylist => view! {
                         <p class="playlist-placeholder">
-                            "Open a YouTube playlist to see its entries here."
+                            {t(current_language, MessageKey::PlaylistPlaceholder)}
                         </p>
                     }
                     .into_any(),
                     PlaylistLoadState::Loading { .. } => view! {
                         <div class="playlist-skeleton" aria-busy="true">
-                            <p class="sr-only" role="status">"Loading playlist"</p>
+                            <p class="sr-only" role="status">
+                                {t(current_language, MessageKey::PlaylistLoading)}
+                            </p>
                             <Skeleton variant=SkeletonVariant::Text class="skeleton-line-lg"/>
                             <Skeleton variant=SkeletonVariant::Text class="skeleton-line-md"/>
                             <Skeleton variant=SkeletonVariant::Rect class="playlist-skeleton-row"/>
@@ -212,11 +223,11 @@ pub fn PlaylistPanel(
                                 <div class="playlist-error-head">
                                     <Icon name=IconName::Alert/>
                                     <h2 class="playlist-error-title">
-                                        {move || error_message(code, language.get())}
+                                        {error_message(code, current_language)}
                                     </h2>
                                 </div>
                                 <p class="playlist-error-guidance">
-                                    {move || error_action(code, language.get())}
+                                    {error_action(code, current_language)}
                                 </p>
                                 {details.map(|details| {
                                     view! { <p class="playlist-error-details">{details}</p> }
@@ -238,7 +249,7 @@ pub fn PlaylistPanel(
                                             }
                                         }
                                     >
-                                        "Retry"
+                                        {t(current_language, MessageKey::CommonRetry)}
                                     </Button>
                                 </div>
                             </div>
@@ -251,10 +262,10 @@ pub fn PlaylistPanel(
                         ..
                     } => {
                         let info = Arc::new(info);
-                        let title = display_playlist_title(&info).to_string();
+                        let title = display_playlist_title_in(&info, current_language).to_string();
                         let channel = display_playlist_channel(&info).map(str::to_string);
-                        let count_label = playlist_count_label(&info);
-                        let truncated = truncation_notice(&info);
+                        let count_label = playlist_count_label_in(current_language, &info);
+                        let truncated = truncation_notice_in(current_language, &info);
                         let playable_count = playable_entry_count(&info.entries);
 
                         // Reactive selected count for the active playlist.
@@ -321,20 +332,26 @@ pub fn PlaylistPanel(
                         let download_selected_button = move || {
                             let count = selected_count.get();
                             let disabled = count == 0;
-                            let explanation = (count == 0)
-                                .then(|| NO_SELECTION_MESSAGE.to_string());
-                            let aria_label = explanation
-                                .as_ref()
-                                .map(|reason| format!("Download selected unavailable: {reason}"))
-                                .unwrap_or_else(|| "Download selected".to_string());
+                            let aria_label = if count == 0 {
+                                download_selected_unavailable_aria(
+                                    current_language,
+                                    t(current_language, NO_SELECTION_MESSAGE),
+                                )
+                            } else {
+                                t(current_language, MessageKey::PlaylistDownloadSelected).to_string()
+                            };
+                            let aria_label_signal = Signal::derive({
+                                let aria_label = aria_label.clone();
+                                move || aria_label.clone()
+                            });
                             view! {
                                 <Button
                                     variant=ButtonVariant::Secondary
                                     disabled=disabled
-                                    aria_label=aria_label
+                                    aria_label=aria_label_signal
                                     on_click=open_selected_dialog
                                 >
-                                    "Download selected"
+                                    {t(current_language, MessageKey::PlaylistDownloadSelected)}
                                 </Button>
                             }
                         };
@@ -354,28 +371,38 @@ pub fn PlaylistPanel(
                         });
                         let download_all_button = move || {
                             let disabled = playable_count == 0;
-                            let explanation = (playable_count == 0)
-                                .then(|| NO_PLAYABLE_ENTRIES_MESSAGE.to_string());
-                            let aria_label = explanation
-                                .as_ref()
-                                .map(|reason| format!("Download all unavailable: {reason}"))
-                                .unwrap_or_else(|| "Download all".to_string());
+                            let aria_label = if playable_count == 0 {
+                                download_all_unavailable_aria(
+                                    current_language,
+                                    t(current_language, NO_PLAYABLE_ENTRIES_MESSAGE),
+                                )
+                            } else {
+                                t(current_language, MessageKey::PlaylistDownloadAll).to_string()
+                            };
+                            let aria_label_signal = Signal::derive({
+                                let aria_label = aria_label.clone();
+                                move || aria_label.clone()
+                            });
                             view! {
                                 <Button
                                     variant=ButtonVariant::Primary
                                     disabled=disabled
-                                    aria_label=aria_label
+                                    aria_label=aria_label_signal
                                     on_click=open_all_dialog
                                 >
-                                    "Download all"
+                                    {t(current_language, MessageKey::PlaylistDownloadAll)}
                                 </Button>
                             }
                         };
 
                         let download_hint = move || {
                             download_hint_message(playable_count, selected_count.get())
-                                .map(|message| {
-                                    view! { <p class="playlist-download-hint">{message}</p> }
+                                .map(|key| {
+                                    view! {
+                                        <p class="playlist-download-hint">
+                                            {t(current_language, key)}
+                                        </p>
+                                    }
                                 })
                         };
 
@@ -383,13 +410,24 @@ pub fn PlaylistPanel(
                             .entries
                             .iter()
                             .cloned()
-                            .map(|entry| render_entry_row(entry, &active_id, &info, current_video_id, selection))
+                            .map(|entry| {
+                                render_entry_row(
+                                    entry,
+                                    &active_id,
+                                    &info,
+                                    current_video_id,
+                                    selection,
+                                    current_language,
+                                )
+                            })
                             .collect_view();
 
                         view! {
                             <header class="playlist-header">
                                 <div class="playlist-header-main">
-                                    <p class="eyebrow">"Playlist"</p>
+                                    <p class="eyebrow">
+                                        {t(current_language, MessageKey::NavPlaylist)}
+                                    </p>
                                     <h2 class="playlist-title">{title.clone()}</h2>
                                     {channel.map(|channel| {
                                         view! { <p class="playlist-channel">{channel}</p> }
@@ -403,12 +441,12 @@ pub fn PlaylistPanel(
                             <div
                                 class="playlist-selection-toolbar"
                                 role="group"
-                                aria-label="Playlist selection"
+                                aria-label=t(current_language, MessageKey::PlaylistSelectionGroupAria)
                             >
                                 <p class="playlist-selection-summary" aria-live="polite">
                                     {move || {
-                                        format!(
-                                            "{} of {} available entries selected",
+                                        playlist_selection_summary(
+                                            current_language,
                                             selected_count.get(),
                                             playable_count,
                                         )
@@ -419,37 +457,55 @@ pub fn PlaylistPanel(
                                         variant=ButtonVariant::Secondary
                                         size=ButtonSize::Small
                                         disabled=select_disabled
-                                        aria_label=if select_disabled {
-                                            "Select all unavailable: no playable entries".to_string()
-                                        } else {
-                                            "Select all".to_string()
-                                        }
+                                        aria_label=Signal::derive(move || {
+                                            if select_disabled {
+                                                t(
+                                                    current_language,
+                                                    MessageKey::PlaylistSelectAllUnavailable,
+                                                )
+                                                    .to_string()
+                                            } else {
+                                                t(current_language, MessageKey::PlaylistSelectAll)
+                                                    .to_string()
+                                            }
+                                        })
                                         on_click=select_all_callback
                                     >
-                                        "Select all"
+                                        {t(current_language, MessageKey::PlaylistSelectAll)}
                                     </Button>
                                     {move || {
                                         let disabled = selected_count.get() == 0;
                                         let aria_label = if disabled {
-                                            "Clear all unavailable: no entries selected".to_string()
+                                            t(
+                                                current_language,
+                                                MessageKey::PlaylistClearAllUnavailable,
+                                            )
+                                            .to_string()
                                         } else {
-                                            "Clear all".to_string()
+                                            t(current_language, MessageKey::PlaylistClearAll).to_string()
                                         };
+                                        let aria_label_signal = Signal::derive({
+                                            let aria_label = aria_label.clone();
+                                            move || aria_label.clone()
+                                        });
                                         view! {
                                             <Button
                                                 variant=ButtonVariant::Secondary
                                                 size=ButtonSize::Small
                                                 disabled=disabled
-                                                aria_label=aria_label
+                                                aria_label=aria_label_signal
                                                 on_click=clear_all_callback
                                             >
-                                                "Clear all"
+                                                {t(current_language, MessageKey::PlaylistClearAll)}
                                             </Button>
                                         }
                                     }}
                                 </div>
                             </div>
-                            <ul class="playlist-entries" aria-label=format!("Entries in {}", title)>
+                            <ul
+                                class="playlist-entries"
+                                aria-label=playlist_entries_aria(current_language, &title)
+                            >
                                 {rows}
                             </ul>
                             <div class="playlist-download-actions">
@@ -478,15 +534,16 @@ fn render_entry_row(
     info: &Arc<fetchly_shared::media::PlaylistInfo>,
     current_video_id: Signal<String>,
     selection: RwSignal<super::selection::PlaylistSelection>,
+    language: fetchly_shared::Language,
 ) -> AnyView {
     let index = entry.index;
     let playable = is_entry_playable(&entry);
-    let title_text = display_entry_title(&entry).to_string();
+    let title_text = display_entry_title_in(&entry, language).to_string();
     let channel_text = display_entry_channel(&entry).map(str::to_string);
     let duration_text = entry
         .duration_seconds
-        .map(|seconds| format_duration(Some(seconds)));
-    let unavailable_label = unavailable_reason_label(&entry).map(str::to_string);
+        .map(|seconds| format_duration_in(language, Some(seconds)));
+    let unavailable_label = unavailable_reason_label_in(language, &entry).map(str::to_string);
     let thumbnail = entry_thumbnail_url(&entry);
     let row_video_id = entry.video_id.clone().unwrap_or_default();
 
@@ -528,10 +585,10 @@ fn render_entry_row(
         }
     };
 
-    let checkbox_label = format!("Select entry {index}: {title_text}");
-    let open_label = format!("Play entry {index}: {title_text}");
-    let thumbnail_alt = format!("Thumbnail for {title_text}");
-    let list_label = format!("Entry {index}");
+    let checkbox_label = playlist_select_entry_aria(language, index, &title_text);
+    let open_label = playlist_play_entry_aria(language, index, &title_text);
+    let thumbnail_alt = watch_thumbnail_alt(language, &title_text);
+    let list_label = playlist_entry_aria(language, index);
 
     view! {
         <li
@@ -597,7 +654,13 @@ fn render_entry_row(
                         })}
                     </span>
                     <span class="playlist-entry-current-label" aria-hidden="true">
-                        {move || if current_flag() { "Now playing" } else { "" }}
+                        {move || {
+                            if current_flag() {
+                                t(language, MessageKey::PlaylistNowPlaying)
+                            } else {
+                                ""
+                            }
+                        }}
                     </span>
                 </span>
             </button>
@@ -614,25 +677,32 @@ pub fn PlaylistPage() -> impl IntoView {
     let location = current_route.location_signal();
     let playlist_id = Signal::derive(move || location.get().playlist_id.unwrap_or_default());
     let current_video_id = Signal::derive(String::new);
+    let language = language_signal();
 
     view! {
         <div class="page playlist-page">
             <header class="page-header">
-                <p class="eyebrow">"Playlist"</p>
-                <h1 class="page-title">"YouTube playlist"</h1>
+                <p class="eyebrow">{move || t(language.get(), MessageKey::NavPlaylist)}</p>
+                <h1 class="page-title">
+                    {move || t(language.get(), MessageKey::PlaylistPageTitle)}
+                </h1>
                 <p class="page-description">
-                    "Browse playlist entries, select videos to download, preview what will download or be skipped, and jump to any available item. The first available entry starts automatically."
+                    {move || t(language.get(), MessageKey::PlaylistPageDescription)}
                 </p>
             </header>
 
             {move || {
+                let current_language = language.get();
                 if playlist_id.get().is_empty() {
                     view! {
-                        <section class="card playlist-empty-card" aria-label="No playlist selected">
+                        <section
+                            class="card playlist-empty-card"
+                            aria-label=t(current_language, MessageKey::PlaylistEmptySectionAria)
+                        >
                             <EmptyState
                                 icon=IconName::Playlist
-                                title="Open a YouTube playlist"
-                                description="Paste a playlist link on the Watch page to see its entries here."
+                                title=t(current_language, MessageKey::PlaylistEmptyTitle).to_string()
+                                description=t(current_language, MessageKey::PlaylistEmptyDescription).to_string()
                             />
                         </section>
                     }

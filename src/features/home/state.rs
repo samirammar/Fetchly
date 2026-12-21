@@ -4,16 +4,20 @@
 //! search request generations, stale-response rejection, cancellation, and
 //! user-facing error copy can be unit-tested on the host toolchain.
 
+#![allow(dead_code)]
+
 use fetchly_shared::media::is_valid_video_id;
-use fetchly_shared::{ApiError, ErrorCode, SearchResult};
+use fetchly_shared::{ApiError, ErrorCode, Language, SearchResult};
 
-/// Visible message when the unified input is submitted with only whitespace.
-pub const EMPTY_INPUT_MESSAGE: &str = "Enter a YouTube link or a search phrase first.";
+use crate::i18n::{MessageKey, t};
 
-/// Visible message when a URL-like input is rejected by the authoritative
-/// parser.
-pub const INVALID_URL_MESSAGE: &str =
-    "That link isn't a supported YouTube URL. Paste a link from youtube.com or youtu.be.";
+/// Dictionary key for the visible message when the unified input is submitted
+/// with only whitespace.
+pub const EMPTY_INPUT_KEY: MessageKey = MessageKey::HomeEmptyInputError;
+
+/// Dictionary key for the visible message when a URL-like input is rejected by
+/// the authoritative parser.
+pub const INVALID_URL_KEY: MessageKey = MessageKey::HomeInvalidUrlError;
 
 /// Detected intent of the unified home input.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,17 +71,27 @@ pub fn classify_input(raw: &str) -> InputKind {
     }
 }
 
-/// Visible submit-button label for the detected input mode.
-pub fn submit_label(kind: &InputKind, checking_url: bool) -> &'static str {
+/// Dictionary key for the submit-button label of the detected input mode.
+pub const fn submit_label_key(kind: &InputKind, checking_url: bool) -> MessageKey {
     if checking_url {
-        "Checking..."
+        MessageKey::HomeSubmitChecking
     } else {
         match kind {
-            InputKind::Empty => "Go",
-            InputKind::Url(_) => "Open",
-            InputKind::Search(_) => "Search",
+            InputKind::Empty => MessageKey::HomeSubmitGo,
+            InputKind::Url(_) => MessageKey::HomeSubmitOpen,
+            InputKind::Search(_) => MessageKey::HomeSubmitSearch,
         }
     }
+}
+
+/// Localized submit-button label for the detected input mode.
+pub fn submit_label_in(kind: &InputKind, checking_url: bool, language: Language) -> &'static str {
+    t(language, submit_label_key(kind, checking_url))
+}
+
+/// English submit-button label wrapper.
+pub fn submit_label(kind: &InputKind, checking_url: bool) -> &'static str {
+    submit_label_in(kind, checking_url, Language::En)
 }
 
 /// A search request with its monotonic race-tracking ID.
@@ -183,10 +197,10 @@ impl SearchStateMachine {
     /// Trims the query and rejects empty input without starting a request.
     /// Starting a new search always supersedes any in-flight request or
     /// previous results.
-    pub fn start(&mut self, raw_query: &str) -> Result<SearchRequest, &'static str> {
+    pub fn start(&mut self, raw_query: &str) -> Result<SearchRequest, MessageKey> {
         let query = raw_query.trim();
         if query.is_empty() {
-            return Err(EMPTY_INPUT_MESSAGE);
+            return Err(EMPTY_INPUT_KEY);
         }
         let query = query.to_string();
         self.next_request_id = self.next_request_id.saturating_add(1);
@@ -262,72 +276,103 @@ impl SearchStateMachine {
     }
 }
 
-/// Human-readable title for a search result with a fallback for empty
-/// metadata.
-pub fn display_result_title(result: &SearchResult) -> &str {
+/// Human-readable title for a search result with a localized fallback for
+/// empty metadata.
+pub fn display_result_title_in(result: &SearchResult, language: Language) -> &str {
     let trimmed = result.title.trim();
     if trimmed.is_empty() {
-        "Untitled video"
+        t(language, MessageKey::UntitledVideo)
     } else {
         trimmed
     }
 }
 
-/// Human-readable channel name for a search result with a fallback.
-pub fn display_result_channel(result: &SearchResult) -> &str {
+/// English title wrapper.
+pub fn display_result_title(result: &SearchResult) -> &str {
+    display_result_title_in(result, Language::En)
+}
+
+/// Human-readable channel name for a search result with a localized fallback.
+pub fn display_result_channel_in(result: &SearchResult, language: Language) -> &str {
     result
         .channel
         .as_deref()
         .map(str::trim)
         .filter(|channel| !channel.is_empty())
-        .unwrap_or("Unknown channel")
+        .unwrap_or(t(language, MessageKey::UnknownChannel))
 }
 
-/// Heading describing how many results were returned for a query.
+/// English channel wrapper.
+pub fn display_result_channel(result: &SearchResult) -> &str {
+    display_result_channel_in(result, Language::En)
+}
+
+/// Localized heading describing how many results were returned for a query.
+pub fn results_heading_in(query: &str, count: usize, language: Language) -> String {
+    crate::i18n::results_heading(language, query, count)
+}
+
+/// English results heading wrapper.
 pub fn results_heading(query: &str, count: usize) -> String {
-    let noun = if count == 1 { "result" } else { "results" };
-    format!("{count} {noun} for \"{query}\"")
+    results_heading_in(query, count, Language::En)
 }
 
-/// Short English title for a search error (placeholder until T-405/T-602).
-///
-/// Search-specific so an invalid query is never described as an invalid link.
-pub const fn search_error_title(code: ErrorCode) -> &'static str {
+/// Dictionary key for a search-specific error title, so an invalid query is
+/// never described as an invalid link.
+pub const fn search_error_title_key(code: ErrorCode) -> MessageKey {
     match code {
-        ErrorCode::InvalidInput => "That search couldn't be used.",
-        ErrorCode::InvalidUrl => "That link isn't a supported YouTube URL.",
-        ErrorCode::Network => "Couldn't reach YouTube.",
-        ErrorCode::EngineTimeout => "YouTube search took too long.",
-        ErrorCode::Canceled => "The search was canceled.",
-        ErrorCode::EngineNotInstalled => "yt-dlp isn't installed or configured.",
-        ErrorCode::EngineNotExecutable => "The search engine couldn't be run.",
-        ErrorCode::EngineProcessFailed => "The search stopped unexpectedly.",
-        ErrorCode::EngineParseError => "The search results couldn't be read.",
-        ErrorCode::EngineIoError => "The search engine couldn't be started.",
-        ErrorCode::YoutubeSignInRequired => "YouTube requires sign-in for this search.",
-        ErrorCode::Internal => "Something went wrong.",
-        _ => "Couldn't search YouTube.",
+        ErrorCode::InvalidInput => MessageKey::SearchErrorTitleInvalidInput,
+        ErrorCode::InvalidUrl => MessageKey::SearchErrorTitleInvalidUrl,
+        ErrorCode::Network => MessageKey::SearchErrorTitleNetwork,
+        ErrorCode::EngineTimeout => MessageKey::SearchErrorTitleTimeout,
+        ErrorCode::Canceled => MessageKey::SearchErrorTitleCanceled,
+        ErrorCode::EngineNotInstalled => MessageKey::SearchErrorTitleEngineNotInstalled,
+        ErrorCode::EngineNotExecutable => MessageKey::SearchErrorTitleEngineNotExecutable,
+        ErrorCode::EngineProcessFailed => MessageKey::SearchErrorTitleEngineProcessFailed,
+        ErrorCode::EngineParseError => MessageKey::SearchErrorTitleEngineParseError,
+        ErrorCode::EngineIoError => MessageKey::SearchErrorTitleEngineIoError,
+        ErrorCode::YoutubeSignInRequired => MessageKey::SearchErrorTitleSignIn,
+        ErrorCode::Internal => MessageKey::SearchErrorTitleInternal,
+        _ => MessageKey::SearchErrorTitleGeneric,
     }
 }
 
-/// Guidance line for a search error (placeholder until T-405/T-602).
-pub const fn search_error_guidance(code: ErrorCode) -> &'static str {
+/// Localized search error title.
+pub const fn search_error_title_in(code: ErrorCode, language: Language) -> &'static str {
+    t(language, search_error_title_key(code))
+}
+
+/// English search error title wrapper.
+pub const fn search_error_title(code: ErrorCode) -> &'static str {
+    search_error_title_in(code, Language::En)
+}
+
+/// Dictionary key for a search error guidance line.
+pub const fn search_error_guidance_key(code: ErrorCode) -> MessageKey {
     match code {
-        ErrorCode::InvalidInput => "Check the search phrase (up to 200 characters) and try again.",
-        ErrorCode::InvalidUrl => "Paste a link from youtube.com or youtu.be.",
-        ErrorCode::Network => "Check your internet connection and try again.",
+        ErrorCode::InvalidInput => MessageKey::SearchErrorGuidanceInvalidInput,
+        ErrorCode::InvalidUrl => MessageKey::SearchErrorGuidanceInvalidUrl,
+        ErrorCode::Network => MessageKey::SearchErrorGuidanceNetwork,
         ErrorCode::EngineTimeout
         | ErrorCode::Canceled
         | ErrorCode::EngineProcessFailed
         | ErrorCode::EngineParseError
-        | ErrorCode::EngineIoError => "Try again.",
-        ErrorCode::EngineNotInstalled => "Install yt-dlp or set its path in Settings.",
-        ErrorCode::EngineNotExecutable => "Check the engine path in Settings.",
-        ErrorCode::YoutubeSignInRequired => {
-            "Signing in or bypassing restrictions isn't supported. Try another search."
-        }
-        _ => "Try again.",
+        | ErrorCode::EngineIoError => MessageKey::SearchErrorGuidanceRetry,
+        ErrorCode::EngineNotInstalled => MessageKey::SearchErrorGuidanceEngineNotInstalled,
+        ErrorCode::EngineNotExecutable => MessageKey::SearchErrorGuidanceEngineNotExecutable,
+        ErrorCode::YoutubeSignInRequired => MessageKey::SearchErrorGuidanceSignIn,
+        _ => MessageKey::SearchErrorGuidanceRetry,
     }
+}
+
+/// Localized guidance line for a search error.
+pub const fn search_error_guidance_in(code: ErrorCode, language: Language) -> &'static str {
+    t(language, search_error_guidance_key(code))
+}
+
+/// English search error guidance wrapper.
+pub const fn search_error_guidance(code: ErrorCode) -> &'static str {
+    search_error_guidance_in(code, Language::En)
 }
 
 #[cfg(test)]
@@ -401,7 +446,7 @@ mod tests {
     fn start_trims_rejects_empty_and_supersedes_previous_requests() {
         let mut machine = SearchStateMachine::new();
         assert_eq!(machine.state(), &SearchLoadState::Idle);
-        assert_eq!(machine.start("  \t "), Err(EMPTY_INPUT_MESSAGE));
+        assert_eq!(machine.start("  \t "), Err(EMPTY_INPUT_KEY));
         assert_eq!(machine.state(), &SearchLoadState::Idle);
         assert!(!machine.cancel());
 
@@ -571,6 +616,18 @@ mod tests {
             "Something went wrong."
         );
         assert_eq!(search_error_guidance(ErrorCode::Internal), "Try again.");
+        assert_eq!(
+            search_error_title_in(ErrorCode::InvalidInput, Language::Ar),
+            t(Language::Ar, MessageKey::SearchErrorTitleInvalidInput)
+        );
+        assert_eq!(
+            search_error_guidance_in(ErrorCode::Network, Language::Ar),
+            t(Language::Ar, MessageKey::SearchErrorGuidanceNetwork)
+        );
+        assert_eq!(
+            submit_label_in(&InputKind::Empty, true, Language::Ar),
+            t(Language::Ar, MessageKey::HomeSubmitChecking)
+        );
     }
 
     #[test]

@@ -17,9 +17,11 @@
 
 use std::collections::BTreeSet;
 
+use fetchly_shared::Language;
 use fetchly_shared::media::{PlaylistEntry, PlaylistInfo, is_valid_video_id};
 
 use crate::app::router::is_valid_playlist_route_id;
+use crate::i18n::{MessageKey, playlist_count, t, truncation_notice};
 
 /// Maximum entries tolerated in a playlist response (matches T-203 cap).
 pub const MAX_PLAYLIST_PANEL_ENTRIES: usize = 1000;
@@ -274,14 +276,19 @@ pub fn entry_navigation(
     })
 }
 
-/// Human-readable playlist title with fallback.
-pub fn display_playlist_title(info: &PlaylistInfo) -> &str {
+/// Human-readable playlist title with a localized fallback.
+pub fn display_playlist_title_in(info: &PlaylistInfo, language: Language) -> &str {
     let title = info.title.trim();
     if title.is_empty() {
-        "Untitled playlist"
+        t(language, MessageKey::UntitledPlaylist)
     } else {
         title
     }
+}
+
+/// English playlist title wrapper.
+pub fn display_playlist_title(info: &PlaylistInfo) -> &str {
+    display_playlist_title_in(info, Language::En)
 }
 
 /// Human-readable playlist channel, if present and non-empty.
@@ -299,35 +306,41 @@ pub fn playlist_total_count(info: &PlaylistInfo) -> u32 {
         .max(u32::try_from(info.entries.len()).unwrap_or(u32::MAX))
 }
 
-/// Summary line for the playlist entry count.
-pub fn playlist_count_label(info: &PlaylistInfo) -> String {
-    let total = playlist_total_count(info);
-    if total == 1 {
-        "1 entry".to_string()
-    } else {
-        format!("{total} entries")
-    }
+/// Localized summary line for the playlist entry count.
+pub fn playlist_count_label_in(language: Language, info: &PlaylistInfo) -> String {
+    playlist_count(language, playlist_total_count(info))
 }
 
-/// Notice shown when the T-203 entry cap truncated a large playlist.
-pub fn truncation_notice(info: &PlaylistInfo) -> Option<String> {
+/// English count label wrapper.
+pub fn playlist_count_label(info: &PlaylistInfo) -> String {
+    playlist_count_label_in(Language::En, info)
+}
+
+/// Localized notice shown when the T-203 entry cap truncated a large playlist.
+pub fn truncation_notice_in(language: Language, info: &PlaylistInfo) -> Option<String> {
     let total = playlist_total_count(info);
     let returned = info.entries.len();
-    if total as usize > returned {
-        Some(format!("Showing the first {returned} of {total} entries.",))
-    } else {
-        None
-    }
+    (total as usize > returned).then(|| truncation_notice(language, returned, total))
 }
 
-/// Human-readable entry title with fallback.
-pub fn display_entry_title(entry: &PlaylistEntry) -> &str {
+/// English truncation notice wrapper.
+pub fn truncation_notice_en(info: &PlaylistInfo) -> Option<String> {
+    truncation_notice_in(Language::En, info)
+}
+
+/// Human-readable entry title with a localized fallback.
+pub fn display_entry_title_in(entry: &PlaylistEntry, language: Language) -> &str {
     let title = entry.title.trim();
     if title.is_empty() {
-        "Untitled entry"
+        t(language, MessageKey::UntitledEntry)
     } else {
         title
     }
+}
+
+/// English entry title wrapper.
+pub fn display_entry_title(entry: &PlaylistEntry) -> &str {
+    display_entry_title_in(entry, Language::En)
 }
 
 /// Human-readable entry channel, if present and non-empty.
@@ -339,21 +352,29 @@ pub fn display_entry_channel(entry: &PlaylistEntry) -> Option<&str> {
         .filter(|channel| !channel.is_empty())
 }
 
-/// Short UI-safe label for why an entry is unavailable, or `None` when the
-/// entry is playable. Unknown reason keys map to a generic label so raw engine
-/// strings are never rendered.
-pub fn unavailable_reason_label(entry: &PlaylistEntry) -> Option<&'static str> {
+/// Short UI-safe localized label for why an entry is unavailable, or `None`
+/// when the entry is playable. Unknown reason keys map to a generic label so
+/// raw engine strings are never rendered.
+pub fn unavailable_reason_label_in(
+    language: Language,
+    entry: &PlaylistEntry,
+) -> Option<&'static str> {
     if is_entry_playable(entry) {
         return None;
     }
-    let label = match entry.unavailable_reason.as_deref().map(str::trim) {
-        Some("deleted") => "Deleted video",
-        Some("private") => "Private video",
-        Some("missing_id") => "Missing video ID",
-        Some("unavailable") | None => "Unavailable video",
-        Some(_) => "Unavailable video",
+    let key = match entry.unavailable_reason.as_deref().map(str::trim) {
+        Some("deleted") => MessageKey::PlaylistUnavailableDeleted,
+        Some("private") => MessageKey::PlaylistUnavailablePrivate,
+        Some("missing_id") => MessageKey::PlaylistUnavailableMissingId,
+        Some("unavailable") | None => MessageKey::PlaylistUnavailableGeneric,
+        Some(_) => MessageKey::PlaylistUnavailableGeneric,
     };
-    Some(label)
+    Some(t(language, key))
+}
+
+/// English unavailable-reason wrapper.
+pub fn unavailable_reason_label(entry: &PlaylistEntry) -> Option<&'static str> {
+    unavailable_reason_label_in(Language::En, entry)
 }
 
 #[cfg(test)]
@@ -612,7 +633,7 @@ mod tests {
         assert_eq!(display_playlist_title(&info), "Sample playlist");
         assert_eq!(display_playlist_channel(&info), Some("Sample channel"));
         assert_eq!(playlist_count_label(&info), "2 entries");
-        assert_eq!(truncation_notice(&info), None);
+        assert_eq!(truncation_notice_in(Language::En, &info), None);
 
         info.title = "   ".to_string();
         info.channel = Some(String::new());
@@ -622,7 +643,7 @@ mod tests {
         info.item_count = 1005;
         assert_eq!(playlist_count_label(&info), "1005 entries");
         assert_eq!(
-            truncation_notice(&info).as_deref(),
+            truncation_notice_en(&info).as_deref(),
             Some("Showing the first 2 of 1005 entries.")
         );
 
@@ -655,6 +676,22 @@ mod tests {
         missing_title.channel = None;
         assert_eq!(display_entry_title(&missing_title), "Untitled entry");
         assert_eq!(display_entry_channel(&missing_title), None);
+
+        let mut arabic_info = sample_info("PLfetchlyTestSmall01", Vec::new());
+        arabic_info.title = "   ".to_string();
+        arabic_info.item_count = 3;
+        assert_eq!(
+            display_playlist_title_in(&arabic_info, Language::Ar),
+            t(Language::Ar, MessageKey::UntitledPlaylist)
+        );
+        assert_eq!(
+            playlist_count_label_in(Language::Ar, &arabic_info),
+            "3 عنصرًا"
+        );
+        assert_eq!(
+            unavailable_reason_label_in(Language::Ar, &info.entries[1]),
+            Some(t(Language::Ar, MessageKey::PlaylistUnavailablePrivate))
+        );
     }
 
     #[test]

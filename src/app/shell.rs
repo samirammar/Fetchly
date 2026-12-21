@@ -7,12 +7,17 @@ use leptos::prelude::*;
 use crate::app::pages::RoutePages;
 use crate::app::router::{CurrentRoute, Route};
 use crate::components::{BrandMark, ErrorBanner, Icon, IconName, Spinner, SpinnerSize};
-use crate::state::settings::SettingsStore;
+use crate::i18n::{MessageKey, t};
+use crate::state::settings::{SettingsStore, language_signal};
 
-const THEME_OPTIONS: [(Theme, &str, IconName); 3] = [
-    (Theme::System, "System", IconName::Monitor),
-    (Theme::Light, "Light", IconName::Sun),
-    (Theme::Dark, "Dark", IconName::Moon),
+const THEME_OPTIONS: [(Theme, MessageKey, IconName); 3] = [
+    (
+        Theme::System,
+        MessageKey::ShellThemeSystem,
+        IconName::Monitor,
+    ),
+    (Theme::Light, MessageKey::ShellThemeLight, IconName::Sun),
+    (Theme::Dark, MessageKey::ShellThemeDark, IconName::Moon),
 ];
 
 #[cfg(target_arch = "wasm32")]
@@ -32,6 +37,7 @@ pub fn AppShell() -> impl IntoView {
     let route = use_context::<CurrentRoute>().expect("CurrentRoute context is provided by App");
     let settings = store.settings();
     let current = route.signal();
+    let language = language_signal();
 
     // Move focus of the viewport back to the top when the route changes.
     Effect::new(move |_| {
@@ -42,7 +48,11 @@ pub fn AppShell() -> impl IntoView {
     view! {
         <div class="app-shell">
             <header class="app-topbar">
-                <a class="brand" href="#/" aria-label="Fetchly home">
+                <a
+                    class="brand"
+                    href="#/"
+                    aria-label=move || t(language.get(), MessageKey::ShellBrandHomeAria)
+                >
                     <BrandMark/>
                     <span class="brand-name">"Fetchly"</span>
                 </a>
@@ -51,13 +61,28 @@ pub fn AppShell() -> impl IntoView {
                         store
                             .loading()
                             .get()
-                            .then(|| view! { <Spinner size=SpinnerSize::Small label="Loading settings"/> })
+                            .then(|| {
+                                view! {
+                                    <Spinner
+                                        size=SpinnerSize::Small
+                                        label=Signal::derive(move || {
+                                            t(language.get(), MessageKey::ShellLoadingSettings)
+                                                .to_string()
+                                        })
+                                    />
+                                }
+                            })
                     }}
-                    <div class="segmented" role="group" aria-label="Theme">
+                    <div
+                        class="segmented"
+                        role="group"
+                        aria-label=move || t(language.get(), MessageKey::ShellThemeGroupAria)
+                    >
                         {THEME_OPTIONS
                             .into_iter()
-                            .map(|(theme, label, icon)| {
+                            .map(|(theme, label_key, icon)| {
                                 let is_active = move || settings.get().theme == theme;
+                                let label = move || t(language.get(), label_key);
                                 view! {
                                     <button
                                         type="button"
@@ -75,7 +100,11 @@ pub fn AppShell() -> impl IntoView {
                             })
                             .collect_view()}
                     </div>
-                    <div class="segmented" role="group" aria-label="Language">
+                    <div
+                        class="segmented"
+                        role="group"
+                        aria-label=move || t(language.get(), MessageKey::ShellLanguageGroupAria)
+                    >
                         <span class="segmented-leading" aria-hidden="true">
                             <Icon name=IconName::Translate/>
                         </span>
@@ -87,7 +116,7 @@ pub fn AppShell() -> impl IntoView {
                             lang="en"
                             on:click=move |_| store.set_language(Language::En)
                         >
-                            "English"
+                            {move || t(language.get(), MessageKey::LanguageNameEnglish)}
                         </button>
                         <button
                             type="button"
@@ -97,14 +126,17 @@ pub fn AppShell() -> impl IntoView {
                             lang="ar"
                             on:click=move |_| store.set_language(Language::Ar)
                         >
-                            "العربية"
+                            {move || t(language.get(), MessageKey::LanguageNameArabic)}
                         </button>
                     </div>
                 </div>
             </header>
 
             <aside class="app-sidebar">
-                <nav class="app-nav" aria-label="Primary navigation">
+                <nav
+                    class="app-nav"
+                    aria-label=move || t(language.get(), MessageKey::ShellPrimaryNavAria)
+                >
                     <ul class="nav-list">
                         {Route::ALL
                             .into_iter()
@@ -119,7 +151,9 @@ pub fn AppShell() -> impl IntoView {
                                             aria-current=move || if is_active() { "page" } else { "false" }
                                         >
                                             <Icon name=IconName::from_route(item)/>
-                                            <span class="nav-label">{item.title()}</span>
+                                            <span class="nav-label">
+                                                {move || item.title_in(language.get())}
+                                            </span>
                                         </a>
                                     </li>
                                 }
@@ -128,7 +162,7 @@ pub fn AppShell() -> impl IntoView {
                     </ul>
                 </nav>
                 <p class="sidebar-note">
-                    "Local-only YouTube player and downloader. No telemetry, no accounts."
+                    {move || t(language.get(), MessageKey::ShellSidebarNote)}
                 </p>
             </aside>
 
@@ -141,7 +175,10 @@ pub fn AppShell() -> impl IntoView {
                             .map(|error| {
                                 view! {
                                     <ErrorBanner
-                                        title="Saved settings unavailable"
+                                        title=Signal::derive(move || {
+                                            t(language.get(), MessageKey::ShellSettingsUnavailable)
+                                                .to_string()
+                                        })
                                         code=error.code
                                         details=error.message_key
                                         on_dismiss=move || store.clear_load_error()
@@ -156,7 +193,10 @@ pub fn AppShell() -> impl IntoView {
                             .map(|error| {
                                 view! {
                                     <ErrorBanner
-                                        title="Preference not saved"
+                                        title=Signal::derive(move || {
+                                            t(language.get(), MessageKey::ShellPreferenceNotSaved)
+                                                .to_string()
+                                        })
                                         code=error.code
                                         details=error.message_key
                                         on_dismiss=move || store.clear_save_error()

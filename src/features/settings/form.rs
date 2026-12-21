@@ -35,37 +35,41 @@ use fetchly_shared::{
     SettingsPatch, Theme,
 };
 
-use crate::features::watch::download_dialog::{quality_label, quality_label_key, quality_note_key};
+use crate::features::watch::download_dialog::{
+    quality_label_in, quality_label_key, quality_note_key,
+};
+use crate::i18n::{MessageKey, t};
 
 /// Maximum characters shown by the bounded display-path helpers.
 pub const MAX_DISPLAY_PATH_CHARS: usize = 120;
-/// Fallback display label when no custom download folder is saved.
-pub const DEFAULT_DOWNLOAD_DIR_LABEL: &str = "Default (Downloads/Fetchly)";
-/// Fallback display label when no custom engine path is saved.
-pub const AUTO_DETECT_ENGINE_LABEL: &str = "Auto-detect on PATH";
+/// Dictionary key for the fallback display label when no custom download
+/// folder is saved.
+pub const DEFAULT_DOWNLOAD_DIR_LABEL: MessageKey = MessageKey::SettingsDefaultDownloadDirLabel;
+/// Dictionary key for the fallback display label when no custom engine path is
+/// saved.
+pub const AUTO_DETECT_ENGINE_LABEL: MessageKey = MessageKey::SettingsAutoDetectEngineLabel;
 
 /// Stable key for the static concurrency validation error.
 pub const CONCURRENCY_ERROR_KEY: &str = "settings_error_concurrency";
-/// Static concurrency validation message (no user input echoed).
-pub const CONCURRENCY_ERROR_MESSAGE: &str = "Concurrency must be a whole number between 1 and 3.";
+/// Dictionary key for the static concurrency validation message.
+pub const CONCURRENCY_ERROR_MESSAGE: MessageKey = MessageKey::SettingsErrorConcurrency;
 
 /// Stable key for the control-character path validation error.
 pub const PATH_ERROR_CONTROL_KEY: &str = "settings_error_path_control";
-/// Static message for paths containing control characters.
-pub const PATH_ERROR_CONTROL_MESSAGE: &str = "Path must not contain control characters.";
+/// Dictionary key for paths containing control characters.
+pub const PATH_ERROR_CONTROL_MESSAGE: MessageKey = MessageKey::SettingsErrorPathControl;
 /// Stable key for the surrounding-whitespace path validation error.
 pub const PATH_ERROR_WHITESPACE_KEY: &str = "settings_error_path_whitespace";
-/// Static message for paths with leading or trailing whitespace.
-pub const PATH_ERROR_WHITESPACE_MESSAGE: &str =
-    "Path must not have leading or trailing whitespace.";
+/// Dictionary key for paths with leading or trailing whitespace.
+pub const PATH_ERROR_WHITESPACE_MESSAGE: MessageKey = MessageKey::SettingsErrorPathWhitespace;
 /// Stable key for the relative-path validation error.
 pub const PATH_ERROR_ABSOLUTE_KEY: &str = "settings_error_path_absolute";
-/// Static message for non-absolute paths.
-pub const PATH_ERROR_ABSOLUTE_MESSAGE: &str = "Path must be an absolute path.";
+/// Dictionary key for non-absolute paths.
+pub const PATH_ERROR_ABSOLUTE_MESSAGE: MessageKey = MessageKey::SettingsErrorPathAbsolute;
 /// Stable key for the filesystem-root path validation error.
 pub const PATH_ERROR_ROOT_KEY: &str = "settings_error_path_root";
-/// Static message for filesystem-root paths.
-pub const PATH_ERROR_ROOT_MESSAGE: &str = "Path must not be the filesystem root.";
+/// Dictionary key for filesystem-root paths.
+pub const PATH_ERROR_ROOT_MESSAGE: MessageKey = MessageKey::SettingsErrorPathRoot;
 
 /// Engine warning keys emitted by the core engine manager (T-301).
 pub const ENGINE_WARNING_INVALID_CUSTOM_PATH: &str = "invalid_custom_path";
@@ -76,61 +80,69 @@ pub const ENGINE_WARNING_VERSION_UNRECOGNIZED: &str = "version_unrecognized";
 /// Engine warning key: dated yt-dlp build older than the recommended release.
 pub const ENGINE_WARNING_YT_DLP_VERSION_OLD: &str = "yt_dlp_version_old";
 
-/// Static warning message for an invalid custom engine path.
-pub const ENGINE_WARNING_INVALID_CUSTOM_PATH_MESSAGE: &str = "The custom path is invalid. Enter an absolute path to the executable file or clear it to use PATH discovery.";
-/// Static warning message when the version probe failed.
-pub const ENGINE_WARNING_VERSION_PROBE_FAILED_MESSAGE: &str = "The engine was found, but its version couldn't be checked. Verify it is a working executable or choose another path.";
-/// Static warning message when the version output was not recognized.
-pub const ENGINE_WARNING_VERSION_UNRECOGNIZED_MESSAGE: &str = "The engine was found, but it didn't report a recognized version. Verify it is a working executable or choose another path.";
-/// Static warning message for an old yt-dlp version.
-pub const ENGINE_WARNING_YT_DLP_VERSION_OLD_MESSAGE: &str =
-    "This yt-dlp version is old. Update yt-dlp for the best compatibility.";
-/// Generic static warning message for an unrecognized warning key.
-pub const ENGINE_WARNING_UNKNOWN_MESSAGE: &str =
-    "The engine reported a warning. Verify the configured path.";
+/// Dictionary key for the invalid custom engine path warning.
+pub const ENGINE_WARNING_INVALID_CUSTOM_PATH_MESSAGE: MessageKey =
+    MessageKey::SettingsEngineWarningInvalidCustomPath;
+/// Dictionary key for the failed version probe warning.
+pub const ENGINE_WARNING_VERSION_PROBE_FAILED_MESSAGE: MessageKey =
+    MessageKey::SettingsEngineWarningVersionProbeFailed;
+/// Dictionary key for the unrecognized version warning.
+pub const ENGINE_WARNING_VERSION_UNRECOGNIZED_MESSAGE: MessageKey =
+    MessageKey::SettingsEngineWarningVersionUnrecognized;
+/// Dictionary key for an old yt-dlp version warning.
+pub const ENGINE_WARNING_YT_DLP_VERSION_OLD_MESSAGE: MessageKey =
+    MessageKey::SettingsEngineWarningYtDlpVersionOld;
+/// Dictionary key for an unrecognized warning key.
+pub const ENGINE_WARNING_UNKNOWN_MESSAGE: MessageKey = MessageKey::SettingsEngineWarningUnknown;
 
-/// Setup guidance shown in the Engines section (informational only).
-pub const ENGINE_SETUP_GUIDANCE: &str = "Fetchly never installs, updates, or runs setup commands for external engines. Install yt-dlp and FFmpeg with your system package manager or from their official releases, then choose their executable paths here or make them available on PATH.";
-/// Hint explaining that engine status checks the saved paths.
-pub const ENGINE_STATUS_SAVED_PATHS_NOTE: &str = "Engine status checks the saved paths. Save changes before refreshing engines after editing a path.";
+/// Dictionary key for the setup guidance shown in the Engines section.
+pub const ENGINE_SETUP_GUIDANCE: MessageKey = MessageKey::SettingsEngineSetupGuidance;
+/// Dictionary key for the saved-paths note.
+pub const ENGINE_STATUS_SAVED_PATHS_NOTE: MessageKey =
+    MessageKey::SettingsEngineStatusSavedPathsNote;
 
-const YT_DLP_AVAILABLE_GUIDANCE: &str =
-    "yt-dlp is ready for video metadata, search, and downloads.";
-const YT_DLP_MISSING_GUIDANCE: &str = "yt-dlp isn't installed or configured. Install yt-dlp and make sure it is available on PATH, or choose its executable path above.";
-const YT_DLP_NOT_EXECUTABLE_GUIDANCE: &str = "The yt-dlp path couldn't be run. Choose an executable file for yt-dlp or clear the path to search PATH.";
-const FFMPEG_AVAILABLE_GUIDANCE: &str =
-    "FFmpeg is ready to merge video and audio for video downloads.";
-const FFMPEG_MISSING_GUIDANCE: &str = "FFmpeg isn't installed or configured. Install it for video downloads, or choose its executable path above. Audio-only (M4A) downloads work without FFmpeg.";
-const FFMPEG_NOT_EXECUTABLE_GUIDANCE: &str = "The FFmpeg path couldn't be run. Choose an executable file for FFmpeg or clear the path to search PATH.";
+const YT_DLP_AVAILABLE_GUIDANCE: MessageKey = MessageKey::SettingsYtDlpAvailableGuidance;
+const YT_DLP_MISSING_GUIDANCE: MessageKey = MessageKey::SettingsYtDlpMissingGuidance;
+const YT_DLP_NOT_EXECUTABLE_GUIDANCE: MessageKey = MessageKey::SettingsYtDlpNotExecutableGuidance;
+const FFMPEG_AVAILABLE_GUIDANCE: MessageKey = MessageKey::SettingsFfmpegAvailableGuidance;
+const FFMPEG_MISSING_GUIDANCE: MessageKey = MessageKey::SettingsFfmpegMissingGuidance;
+const FFMPEG_NOT_EXECUTABLE_GUIDANCE: MessageKey = MessageKey::SettingsFfmpegNotExecutableGuidance;
 
-/// A static, safe field validation error (key + English placeholder message).
+/// A static, safe field validation error (stable key + dictionary message key).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FieldError {
-    /// Stable localization-safe key.
+    /// Stable localization-safe key used in data attributes.
     pub key: &'static str,
-    /// Static English message (placeholder until T-602).
-    pub message: &'static str,
+    /// Dictionary key for the localized static message.
+    pub message_key: MessageKey,
+}
+
+impl FieldError {
+    /// Localized message for this validation error.
+    pub const fn message_in(&self, language: Language) -> &'static str {
+        t(language, self.message_key)
+    }
 }
 
 static CONCURRENCY_ERROR: FieldError = FieldError {
     key: CONCURRENCY_ERROR_KEY,
-    message: CONCURRENCY_ERROR_MESSAGE,
+    message_key: CONCURRENCY_ERROR_MESSAGE,
 };
 static PATH_CONTROL_ERROR: FieldError = FieldError {
     key: PATH_ERROR_CONTROL_KEY,
-    message: PATH_ERROR_CONTROL_MESSAGE,
+    message_key: PATH_ERROR_CONTROL_MESSAGE,
 };
 static PATH_WHITESPACE_ERROR: FieldError = FieldError {
     key: PATH_ERROR_WHITESPACE_KEY,
-    message: PATH_ERROR_WHITESPACE_MESSAGE,
+    message_key: PATH_ERROR_WHITESPACE_MESSAGE,
 };
 static PATH_ABSOLUTE_ERROR: FieldError = FieldError {
     key: PATH_ERROR_ABSOLUTE_KEY,
-    message: PATH_ERROR_ABSOLUTE_MESSAGE,
+    message_key: PATH_ERROR_ABSOLUTE_MESSAGE,
 };
 static PATH_ROOT_ERROR: FieldError = FieldError {
     key: PATH_ERROR_ROOT_KEY,
-    message: PATH_ERROR_ROOT_MESSAGE,
+    message_key: PATH_ERROR_ROOT_MESSAGE,
 };
 
 /// Per-field validation errors of a [`SettingsForm`].
@@ -622,28 +634,40 @@ pub struct EngineCardsView {
     pub ffmpeg: EngineCardView,
 }
 
-/// Builds safe display cards for both engines from the core status.
-pub fn engine_cards_view(status: &EngineStatus) -> EngineCardsView {
+/// Localized safe display cards for both engines from the core status.
+pub fn engine_cards_view_in(language: Language, status: &EngineStatus) -> EngineCardsView {
     EngineCardsView {
-        yt_dlp: engine_card_view(SettingsEngine::YtDlp, &status.yt_dlp),
-        ffmpeg: engine_card_view(SettingsEngine::Ffmpeg, &status.ffmpeg),
+        yt_dlp: engine_card_view_in(language, SettingsEngine::YtDlp, &status.yt_dlp),
+        ffmpeg: engine_card_view_in(language, SettingsEngine::Ffmpeg, &status.ffmpeg),
     }
 }
 
-/// Builds a safe display card for one engine.
-pub fn engine_card_view(engine: SettingsEngine, info: &EngineInfo) -> EngineCardView {
-    let (state_key, state_label) = match info.state {
-        EngineState::Available => ("available", "Available"),
-        EngineState::Missing => ("missing", "Not found"),
-        EngineState::NotExecutable => ("notExecutable", "Not executable"),
+/// English engine-cards wrapper.
+pub fn engine_cards_view(status: &EngineStatus) -> EngineCardsView {
+    engine_cards_view_in(Language::En, status)
+}
+
+/// Localized safe display card for one engine.
+pub fn engine_card_view_in(
+    language: Language,
+    engine: SettingsEngine,
+    info: &EngineInfo,
+) -> EngineCardView {
+    let (state_key, state_label_key) = match info.state {
+        EngineState::Available => ("available", MessageKey::SettingsEngineStateAvailable),
+        EngineState::Missing => ("missing", MessageKey::SettingsEngineStateMissing),
+        EngineState::NotExecutable => (
+            "notExecutable",
+            MessageKey::SettingsEngineStateNotExecutable,
+        ),
     };
     let version = info
         .version
         .as_deref()
         .map(sanitize_display_token)
         .filter(|version| !version.is_empty());
-    let (warning_key, warning_message) = engine_warning_view(info.warning.as_deref());
-    let guidance = match (engine, info.state) {
+    let (warning_key, warning_message_key) = engine_warning_view(info.warning.as_deref());
+    let guidance_key = match (engine, info.state) {
         (SettingsEngine::YtDlp, EngineState::Available) => YT_DLP_AVAILABLE_GUIDANCE,
         (SettingsEngine::YtDlp, EngineState::Missing) => YT_DLP_MISSING_GUIDANCE,
         (SettingsEngine::YtDlp, EngineState::NotExecutable) => YT_DLP_NOT_EXECUTABLE_GUIDANCE,
@@ -655,15 +679,20 @@ pub fn engine_card_view(engine: SettingsEngine, info: &EngineInfo) -> EngineCard
         name: engine.name(),
         state: info.state,
         state_key,
-        state_label,
+        state_label: t(language, state_label_key),
         version,
         warning_key,
-        warning_message,
-        guidance,
+        warning_message: warning_message_key.map(|key| t(language, key)),
+        guidance: t(language, guidance_key),
     }
 }
 
-fn engine_warning_view(warning: Option<&str>) -> (Option<&'static str>, Option<&'static str>) {
+/// English engine-card wrapper.
+pub fn engine_card_view(engine: SettingsEngine, info: &EngineInfo) -> EngineCardView {
+    engine_card_view_in(Language::En, engine, info)
+}
+
+fn engine_warning_view(warning: Option<&str>) -> (Option<&'static str>, Option<MessageKey>) {
     match warning {
         None => (None, None),
         Some(ENGINE_WARNING_INVALID_CUSTOM_PATH) => (
@@ -721,22 +750,32 @@ pub fn sanitize_display_token(raw: &str) -> String {
     clean_display_text(raw, 64)
 }
 
-/// Display value for the saved download folder (sanitized/bounded path or a
-/// default-folder label).
-pub fn display_download_dir(value: Option<&str>) -> String {
+/// Localized display value for the saved download folder (sanitized/bounded
+/// path or a default-folder label).
+pub fn display_download_dir_in(language: Language, value: Option<&str>) -> String {
     match value.map(sanitize_display_path) {
         Some(path) if !path.is_empty() => path,
-        _ => DEFAULT_DOWNLOAD_DIR_LABEL.to_owned(),
+        _ => t(language, DEFAULT_DOWNLOAD_DIR_LABEL).to_owned(),
     }
 }
 
-/// Display value for a saved engine path (sanitized/bounded path or
+/// English download-folder display wrapper.
+pub fn display_download_dir(value: Option<&str>) -> String {
+    display_download_dir_in(Language::En, value)
+}
+
+/// Localized display value for a saved engine path (sanitized/bounded path or
 /// auto-detect label).
-pub fn display_engine_path(value: Option<&str>) -> String {
+pub fn display_engine_path_in(language: Language, value: Option<&str>) -> String {
     match value.map(sanitize_display_path) {
         Some(path) if !path.is_empty() => path,
-        _ => AUTO_DETECT_ENGINE_LABEL.to_owned(),
+        _ => t(language, AUTO_DETECT_ENGINE_LABEL).to_owned(),
     }
+}
+
+/// English engine-path display wrapper.
+pub fn display_engine_path(value: Option<&str>) -> String {
+    display_engine_path_in(Language::En, value)
 }
 
 /// Localization-safe label key for a default-quality option (delegates to the
@@ -745,9 +784,14 @@ pub const fn default_quality_label_key(preset: FormatPreset) -> &'static str {
     quality_label_key(preset)
 }
 
-/// English label for a default-quality option (delegates to the T-307 helper).
+/// Localized label for a default-quality option.
+pub const fn default_quality_label_in(language: Language, preset: FormatPreset) -> &'static str {
+    quality_label_in(language, preset)
+}
+
+/// English label for a default-quality option.
 pub const fn default_quality_label(preset: FormatPreset) -> &'static str {
-    quality_label(preset)
+    default_quality_label_in(Language::En, preset)
 }
 
 /// Existing localization-safe note key for a preset, if any.
@@ -755,16 +799,25 @@ pub const fn default_quality_note_key(preset: FormatPreset) -> Option<&'static s
     quality_note_key(preset)
 }
 
-/// Concise English note shown under one default-quality option.
-pub const fn default_quality_note(preset: FormatPreset) -> &'static str {
+const fn default_quality_note_message_key(preset: FormatPreset) -> MessageKey {
     match preset {
-        FormatPreset::Best => "Picks the best available quality automatically.",
-        FormatPreset::P1080 => "Up to 1080p; falls back to the closest lower quality.",
-        FormatPreset::P720 => "Up to 720p; falls back to the closest lower quality.",
-        FormatPreset::P480 => "Up to 480p; falls back to the closest lower quality.",
-        FormatPreset::P360 => "Up to 360p; falls back to the closest lower quality.",
-        FormatPreset::AudioM4a => "Audio-only M4A. No FFmpeg needed.",
+        FormatPreset::Best => MessageKey::SettingsQualityNoteBest,
+        FormatPreset::P1080 => MessageKey::SettingsQualityNote1080,
+        FormatPreset::P720 => MessageKey::SettingsQualityNote720,
+        FormatPreset::P480 => MessageKey::SettingsQualityNote480,
+        FormatPreset::P360 => MessageKey::SettingsQualityNote360,
+        FormatPreset::AudioM4a => MessageKey::SettingsQualityNoteAudio,
     }
+}
+
+/// Localized concise note shown under one default-quality option.
+pub const fn default_quality_note_in(language: Language, preset: FormatPreset) -> &'static str {
+    t(language, default_quality_note_message_key(preset))
+}
+
+/// English note for a default-quality option.
+pub const fn default_quality_note(preset: FormatPreset) -> &'static str {
+    default_quality_note_in(Language::En, preset)
 }
 
 #[cfg(test)]
@@ -836,8 +889,8 @@ mod tests {
         ] {
             let error = validate_path_input(path).expect("relative path rejected");
             assert_eq!(error.key, PATH_ERROR_ABSOLUTE_KEY, "path: {path:?}");
-            assert!(error.message.contains("absolute"));
-            assert!(!error.message.contains(path));
+            assert!(error.message_in(Language::En).contains("absolute"));
+            assert!(!error.message_in(Language::En).contains(path));
         }
         for path in [
             "/tmp/with\0nul",
@@ -847,12 +900,12 @@ mod tests {
         ] {
             let error = validate_path_input(path).expect("control path rejected");
             assert_eq!(error.key, PATH_ERROR_CONTROL_KEY, "path: {path:?}");
-            assert!(error.message.contains("control"));
+            assert!(error.message_in(Language::En).contains("control"));
         }
         for path in [" /tmp/leading", "/tmp/trailing ", "   "] {
             let error = validate_path_input(path).expect("whitespace path rejected");
             assert_eq!(error.key, PATH_ERROR_WHITESPACE_KEY, "path: {path:?}");
-            assert!(error.message.contains("whitespace"));
+            assert!(error.message_in(Language::En).contains("whitespace"));
         }
         for path in [
             "/",
@@ -864,7 +917,7 @@ mod tests {
         ] {
             let error = validate_path_input(path).expect("root path rejected");
             assert_eq!(error.key, PATH_ERROR_ROOT_KEY, "path: {path:?}");
-            assert!(error.message.contains("root"));
+            assert!(error.message_in(Language::En).contains("root"));
         }
     }
 
@@ -876,8 +929,15 @@ mod tests {
         for raw in ["", "0", "4", "9", "-1", "abc", "1.5", "999999"] {
             let error = validate_concurrency_input(raw).expect("invalid concurrency rejected");
             assert_eq!(error.key, CONCURRENCY_ERROR_KEY, "raw: {raw:?}");
-            assert_eq!(error.message, CONCURRENCY_ERROR_MESSAGE);
-            assert!(error.message.contains("between 1 and 3"));
+            assert_eq!(
+                error.message_in(Language::En),
+                t(Language::En, CONCURRENCY_ERROR_MESSAGE)
+            );
+            assert!(error.message_in(Language::En).contains("between 1 and 3"));
+            assert_ne!(
+                error.message_in(Language::En),
+                error.message_in(Language::Ar)
+            );
         }
     }
 
@@ -1306,21 +1366,41 @@ mod tests {
         assert_eq!(unknown.warning_key, None);
         assert_eq!(
             unknown.warning_message,
-            Some(ENGINE_WARNING_UNKNOWN_MESSAGE)
+            Some(t(Language::En, ENGINE_WARNING_UNKNOWN_MESSAGE))
         );
         assert!(!format!("{unknown:?}").contains("private-raw-warning"));
     }
 
     #[test]
     fn display_helpers_sanitize_bound_and_fall_back() {
-        assert_eq!(display_download_dir(None), DEFAULT_DOWNLOAD_DIR_LABEL);
-        assert_eq!(display_download_dir(Some("")), DEFAULT_DOWNLOAD_DIR_LABEL);
+        assert_eq!(
+            display_download_dir(None),
+            t(Language::En, DEFAULT_DOWNLOAD_DIR_LABEL)
+        );
+        assert_eq!(
+            display_download_dir(Some("")),
+            t(Language::En, DEFAULT_DOWNLOAD_DIR_LABEL)
+        );
+        assert_eq!(
+            display_download_dir_in(Language::Ar, None),
+            t(Language::Ar, DEFAULT_DOWNLOAD_DIR_LABEL)
+        );
         assert_eq!(
             display_download_dir(Some("/home/user/Videos/Fetchly")),
             "/home/user/Videos/Fetchly"
         );
-        assert_eq!(display_engine_path(None), AUTO_DETECT_ENGINE_LABEL);
-        assert_eq!(display_engine_path(Some("   ")), AUTO_DETECT_ENGINE_LABEL);
+        assert_eq!(
+            display_engine_path(None),
+            t(Language::En, AUTO_DETECT_ENGINE_LABEL)
+        );
+        assert_eq!(
+            display_engine_path_in(Language::Ar, None),
+            t(Language::Ar, AUTO_DETECT_ENGINE_LABEL)
+        );
+        assert_eq!(
+            display_engine_path(Some("   ")),
+            t(Language::En, AUTO_DETECT_ENGINE_LABEL)
+        );
         assert_eq!(display_engine_path(Some("/opt/ffmpeg")), "/opt/ffmpeg");
 
         let dirty = "/tmp/bad\u{202e}\u{0007}path";
@@ -1350,6 +1430,11 @@ mod tests {
                 .contains("ffmpeg")
         );
         assert_eq!(default_quality_label(FormatPreset::Best), "Best available");
+        assert_eq!(
+            default_quality_label_in(Language::Ar, FormatPreset::Best),
+            t(Language::Ar, MessageKey::QualityLabelBest)
+        );
+        assert!(default_quality_note_in(Language::Ar, FormatPreset::AudioM4a).contains("FFmpeg"));
         assert_eq!(
             SettingsEngine::ALL,
             [SettingsEngine::YtDlp, SettingsEngine::Ffmpeg]

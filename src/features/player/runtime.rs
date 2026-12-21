@@ -12,8 +12,11 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+use fetchly_shared::Language;
 use wasm_bindgen::{JsCast, JsValue, prelude::Closure};
 use web_sys::{HtmlDivElement, HtmlIFrameElement, MessageEvent, Window};
+
+use crate::i18n::{MessageKey, t};
 
 use super::bridge::{
     BridgeEvent, DEFAULT_PLAYER_ID, OriginPolicy, PlayerCommand, PlayerEvent, WIDGET_EVENTS,
@@ -250,7 +253,17 @@ impl PlayerBridge {
                 .map_err(|error| format!("setAttribute({name}) failed: {error:?}"))
         };
         set_attribute("class", "youtube-player-iframe")?;
-        iframe.set_title("YouTube video player");
+        let iframe_language = if document
+            .document_element()
+            .and_then(|root| root.get_attribute("lang"))
+            .as_deref()
+            == Some("ar")
+        {
+            Language::Ar
+        } else {
+            Language::En
+        };
+        iframe.set_title(t(iframe_language, MessageKey::PlayerSectionAria));
         set_attribute("frameborder", "0")?;
         set_attribute(
             "allow",
