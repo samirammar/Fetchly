@@ -10,6 +10,7 @@ use fetchly_shared::{ApiError, ErrorCode};
 
 use crate::adapters::playlist_metadata::PlaylistMetadataError;
 use crate::adapters::process_runner::ProcessError;
+use crate::adapters::search::SearchError;
 use crate::adapters::youtube_metadata::VideoMetadataError;
 use crate::app::events::EventError;
 use crate::app::paths::PathError;
@@ -92,6 +93,43 @@ impl From<PlaylistMetadataError> for ApiError {
             PlaylistMetadataError::EmptyPlaylist => {
                 tracing::info!(reason = "empty", "playlist has no entries");
                 ApiError::new(ErrorCode::PlaylistEmpty)
+            }
+        }
+    }
+}
+
+impl From<SearchError> for ApiError {
+    fn from(error: SearchError) -> Self {
+        match error {
+            SearchError::EmptyQuery => {
+                tracing::warn!(reason = "empty_query", "YouTube search rejected");
+                ApiError::new(ErrorCode::InvalidInput)
+                    .with_details("query: search query must not be empty")
+            }
+            SearchError::QueryTooLong { max_chars } => {
+                tracing::warn!(reason = "query_too_long", "YouTube search rejected");
+                ApiError::new(ErrorCode::InvalidInput).with_details(format!(
+                    "query: search query must be at most {max_chars} characters"
+                ))
+            }
+            SearchError::InvalidLimit { min, max } => {
+                tracing::warn!(reason = "invalid_limit", "YouTube search rejected");
+                ApiError::new(ErrorCode::InvalidInput).with_details(format!(
+                    "limit: search result limit must be between {min} and {max}"
+                ))
+            }
+            SearchError::Process(process_error) => process_error.into(),
+            SearchError::EngineFailed { code, exit_code } => {
+                tracing::warn!(
+                    message_key = code.message_key(),
+                    exit_code = ?exit_code,
+                    "search engine reported an error"
+                );
+                ApiError::new(code)
+            }
+            SearchError::Parse => {
+                tracing::warn!(reason = "parse", "search output could not be parsed");
+                ApiError::new(ErrorCode::EngineParseError)
             }
         }
     }
@@ -484,5 +522,71 @@ mod tests {
         let error: ApiError = PlaylistMetadataError::Process(ProcessError::Timeout).into();
         assert_eq!(error.code, ErrorCode::EngineTimeout);
         assert_eq!(error.details, None);
+    }
+
+    #[test]
+    fn search_input_errors_map_to_invalid_input_with_static_details() {
+        let error: ApiError = SearchError::EmptyQuery.into();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(error.message_key, "invalid_input");
+        assert_eq!(error.suggested_action_key, "action_fix_input");
+        assert_eq!(
+            error.details.as_deref(),
+            Some("query: search query must not be empty")
+        );
+
+        let error: ApiError = SearchError::QueryTooLong { max_chars: 200 }.into();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("query: search query must be at most 200 characters")
+        );
+
+        let error: ApiError = SearchError::InvalidLimit { min: 1, max: 20 }.into();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("limit: search result limit must be between 1 and 20")
+        );
+    }
+
+    #[test]
+    fn search_engine_errors_map_to_safe_api_errors() {
+        for (classified, expected) in [
+            (ErrorCode::Network, ErrorCode::Network),
+            (
+                ErrorCode::YoutubeSignInRequired,
+                ErrorCode::YoutubeSignInRequired,
+            ),
+            (ErrorCode::InvalidUrl, ErrorCode::InvalidUrl),
+            (
+                ErrorCode::EngineProcessFailed,
+                ErrorCode::EngineProcessFailed,
+            ),
+        ] {
+            let error: ApiError = SearchError::EngineFailed {
+                code: classified,
+                exit_code: Some(1),
+            }
+            .into();
+            assert_eq!(error.code, expected);
+            assert_eq!(error.details, None);
+            assert_eq!(error.message_key, expected.message_key());
+            assert_eq!(error.suggested_action_key, expected.suggested_action_key());
+        }
+
+        let error: ApiError = SearchError::Parse.into();
+        assert_eq!(error.code, ErrorCode::EngineParseError);
+        assert_eq!(error.details, None);
+
+        for (process_error, expected) in [
+            (ProcessError::Timeout, ErrorCode::EngineTimeout),
+            (ProcessError::Canceled, ErrorCode::Canceled),
+            (ProcessError::NotInstalled, ErrorCode::EngineNotInstalled),
+        ] {
+            let error: ApiError = SearchError::Process(process_error).into();
+            assert_eq!(error.code, expected);
+            assert_eq!(error.details, None);
+        }
     }
 }

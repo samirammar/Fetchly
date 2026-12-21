@@ -1,0 +1,52 @@
+{
+  "_type": "playlist",
+  "id": "ytsearch10:fixture mixed",
+  "title": "fixture mixed",
+  "playlist_count": 6,
+  "extractor": "youtube:search",
+  "extractor_key": "YoutubeSearch",
+  "entries": [
+    {
+      "_type": "url",
+      "id": "short",
+      "title": "Invalid short ID",
+      "duration": 10,
+      "uploader": "Fixture Channel",
+      "channel": "Fixture Channel"
+    },
+    {
+      "_type": "url",
+      "id": "jNQXAC9IVRw",
+      "title": "Me at the zoo",
+      "duration": 19,
+      "uploader": "jawed",
+      "channel": "jawed",
+      "availability": null,
+      "live_status": null
+    },
+    {
+      "_type": "url",
+      "title": "Missing ID",
+      "duration": 12,
+      "uploader": "Fixture Channel",
+      "channel": "Fixture Channel"
+    },
+    {
+      "_type": "url",
+      "id": 12345,
+      "title": "Numeric ID",
+      "duration": 5
+    },
+    null,
+    {
+      "_type": "url",
+      "id": "_OBlgSz8sSM",
+      "title": "Charlie bit my finger - again !",
+      "duration": 56,
+      "uploader": "HDCYT",
+      "channel": "HDCYT",
+      "availability": null,
+      "live_status": null
+    }
+  ]
+}

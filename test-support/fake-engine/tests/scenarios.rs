@@ -13,6 +13,7 @@ use serde_json::Value;
 
 const BIN: &str = env!("CARGO_BIN_EXE_fetchly-fake-engine");
 const SCENARIO_ENV: &str = "FETCHLY_FAKE_ENGINE_SCENARIO";
+const ERROR_ENV: &str = "FETCHLY_FAKE_ENGINE_ERROR";
 
 const SAMPLE_MP4: &[u8] = include_bytes!("../../../test-assets/sample.mp4");
 const PRIVATE_STDERR: &str =
@@ -195,6 +196,28 @@ fn scenario_can_come_from_env_and_arg_takes_precedence() {
     );
     assert!(output.status.success());
     assert_eq!(fs::read(&output_path).expect("output file"), SAMPLE_MP4);
+}
+
+#[test]
+fn error_kind_can_come_from_env_and_arg_takes_precedence() {
+    let output = Command::new(BIN)
+        .args(["--scenario", "failure"])
+        .env_remove(SCENARIO_ENV)
+        .env(ERROR_ENV, "network")
+        .output()
+        .expect("run fetchly-fake-engine");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(String::from_utf8_lossy(&output.stderr), NETWORK_STDERR);
+
+    let output = Command::new(BIN)
+        .args(["--scenario", "failure", "--error", "sign-in"])
+        .env_remove(SCENARIO_ENV)
+        .env(ERROR_ENV, "network")
+        .output()
+        .expect("run fetchly-fake-engine");
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(String::from_utf8_lossy(&output.stderr), SIGN_IN_STDERR);
 }
 
 #[test]

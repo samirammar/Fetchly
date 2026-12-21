@@ -5,10 +5,12 @@
 //! small set of fake-engine options (`--scenario`, `--error`, ...) mixed with
 //! ordinary yt-dlp-like arguments, or select the scenario through the
 //! `FETCHLY_FAKE_ENGINE_SCENARIO` environment variable (an explicit
-//! `--scenario` argument wins).
+//! `--scenario` argument wins). The failure error fixture can likewise be
+//! selected with `FETCHLY_FAKE_ENGINE_ERROR` (`--error` wins).
 //!
 //! Scenarios: `success`, `slow`, `failure`, `cancel`, `playlist`,
-//! `partial-playlist`. See `test-support/README.md` for the full contract.
+//! `partial-playlist`, `playlist-unavailable`, `playlist-empty`,
+//! `playlist-large`. See `test-support/README.md` for the full contract.
 
 use std::env;
 use std::fs::{self, File};
@@ -18,6 +20,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 const SCENARIO_ENV: &str = "FETCHLY_FAKE_ENGINE_SCENARIO";
+const ERROR_ENV: &str = "FETCHLY_FAKE_ENGINE_ERROR";
 const ENGINE_VERSION: &str = "2026.12.21-fetchly-fake";
 const CANCEL_STDERR: &str = "ERROR: Interrupted by user\n";
 const PARTIAL_PLAYLIST_FAILURE_INDEX: usize = 2;
@@ -234,7 +237,11 @@ struct Config {
 }
 
 impl Config {
-    fn parse(args: &[String], env_scenario: Option<&str>) -> Result<Self, String> {
+    fn parse(
+        args: &[String],
+        env_scenario: Option<&str>,
+        env_error: Option<&str>,
+    ) -> Result<Self, String> {
         let mut scenario_arg: Option<String> = None;
         let mut error_arg: Option<String> = None;
         let mut step_delay_ms: Option<u64> = None;
@@ -338,10 +345,12 @@ impl Config {
             }
         };
 
+        let from_env_error = env_error.map(str::trim).filter(|value| !value.is_empty());
         let error = match error_arg
             .as_deref()
             .map(str::trim)
             .filter(|value| !value.is_empty())
+            .or(from_env_error)
         {
             Some(raw) => ErrorKind::parse(raw)?,
             None => ErrorKind::Unavailable,
@@ -385,7 +394,8 @@ struct PlaylistItem {
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let env_scenario = env::var(SCENARIO_ENV).ok();
-    let config = match Config::parse(&args, env_scenario.as_deref()) {
+    let env_error = env::var(ERROR_ENV).ok();
+    let config = match Config::parse(&args, env_scenario.as_deref(), env_error.as_deref()) {
         Ok(config) => config,
         Err(message) => {
             eprintln!("fetchly-fake-engine: {message}");
@@ -872,7 +882,7 @@ mod tests {
 
     fn parse(args: &[&str], env_scenario: Option<&str>) -> Result<Config, String> {
         let owned: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
-        Config::parse(&owned, env_scenario)
+        Config::parse(&owned, env_scenario, None)
     }
 
     #[test]
@@ -890,6 +900,39 @@ mod tests {
             Scenario::Cancel
         );
         assert_eq!(parse(&[], Some("  ")).unwrap().scenario, Scenario::Success);
+    }
+
+    #[test]
+    fn error_defaults_to_unavailable_and_env_or_arg_overrides_it() {
+        assert_eq!(parse(&[], None).unwrap().error, ErrorKind::Unavailable);
+        assert_eq!(
+            parse(&["--error", "network"], None).unwrap().error,
+            ErrorKind::Network
+        );
+
+        let owned = vec!["--scenario".to_owned(), "failure".to_owned()];
+        assert_eq!(
+            Config::parse(&owned, None, Some("network")).unwrap().error,
+            ErrorKind::Network
+        );
+        assert_eq!(
+            Config::parse(&owned, None, Some("  ")).unwrap().error,
+            ErrorKind::Unavailable
+        );
+
+        let owned = vec![
+            "--scenario".to_owned(),
+            "failure".to_owned(),
+            "--error".to_owned(),
+            "sign-in".to_owned(),
+        ];
+        assert_eq!(
+            Config::parse(&owned, None, Some("network")).unwrap().error,
+            ErrorKind::SignIn
+        );
+
+        let owned = vec!["--scenario".to_owned(), "failure".to_owned()];
+        assert!(Config::parse(&owned, None, Some("bogus")).is_err());
     }
 
     #[test]

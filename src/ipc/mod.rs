@@ -17,7 +17,7 @@ use serde::de::DeserializeOwned;
 
 use fetchly_shared::{
     ApiError, AppInfo, AppSettings, EngineStatus, ErrorCode, ParsedYouTubeUrl, PlaylistInfo,
-    SettingsPatch, VideoInfo,
+    SearchResult, SettingsPatch, VideoInfo,
 };
 
 /// Tauri command name for `app_info`.
@@ -34,6 +34,8 @@ pub const COMMAND_PARSE_YOUTUBE_URL: &str = "parse_youtube_url";
 pub const COMMAND_YOUTUBE_VIDEO_INFO: &str = "youtube_video_info";
 /// Tauri command name for `youtube_playlist_info`.
 pub const COMMAND_YOUTUBE_PLAYLIST_INFO: &str = "youtube_playlist_info";
+/// Tauri command name for `youtube_search`.
+pub const COMMAND_YOUTUBE_SEARCH: &str = "youtube_search";
 
 /// Builds the argument object for `settings_update`.
 pub fn settings_update_args(patch: &SettingsPatch) -> serde_json::Value {
@@ -53,6 +55,16 @@ pub fn youtube_video_info_args(url: &str) -> serde_json::Value {
 /// Builds the argument object for `youtube_playlist_info`.
 pub fn youtube_playlist_info_args(url: &str) -> serde_json::Value {
     serde_json::json!({ "url": url })
+}
+
+/// Builds the argument object for `youtube_search`.
+///
+/// An omitted limit relies on the core default (10 results).
+pub fn youtube_search_args(query: &str, limit: Option<u32>) -> serde_json::Value {
+    match limit {
+        Some(limit) => serde_json::json!({ "query": query, "limit": limit }),
+        None => serde_json::json!({ "query": query }),
+    }
 }
 
 /// Decodes an `ApiError` JSON value, rebuilding the message/action keys from
@@ -189,6 +201,18 @@ pub async fn youtube_playlist_info(url: &str) -> Result<PlaylistInfo, ApiError> 
     .await
 }
 
+/// Invokes `youtube_search` to search YouTube and return compact results.
+pub async fn youtube_search(
+    query: &str,
+    limit: Option<u32>,
+) -> Result<Vec<SearchResult>, ApiError> {
+    invoke_json(
+        COMMAND_YOUTUBE_SEARCH,
+        Some(youtube_search_args(query, limit)),
+    )
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use fetchly_shared::{EVENT_DOWNLOAD_PROGRESS, Theme};
@@ -204,6 +228,7 @@ mod tests {
         assert_eq!(COMMAND_PARSE_YOUTUBE_URL, "parse_youtube_url");
         assert_eq!(COMMAND_YOUTUBE_VIDEO_INFO, "youtube_video_info");
         assert_eq!(COMMAND_YOUTUBE_PLAYLIST_INFO, "youtube_playlist_info");
+        assert_eq!(COMMAND_YOUTUBE_SEARCH, "youtube_search");
         assert_eq!(EVENT_DOWNLOAD_PROGRESS, "download://progress");
     }
 
@@ -231,6 +256,38 @@ mod tests {
             ),
             serde_json::json!({ "url": "https://www.youtube.com/playlist?list=PLfetchlyTestSmall01" })
         );
+    }
+
+    #[test]
+    fn youtube_search_args_send_query_and_optional_limit() {
+        assert_eq!(
+            youtube_search_args("public domain films", None),
+            serde_json::json!({ "query": "public domain films" })
+        );
+        assert_eq!(
+            youtube_search_args("public domain films", Some(5)),
+            serde_json::json!({ "query": "public domain films", "limit": 5 })
+        );
+    }
+
+    #[test]
+    fn decode_error_json_handles_search_error_codes_and_static_details() {
+        let decoded = decode_error_json(
+            r#"{"code":"invalidInput","messageKey":"tampered","suggestedActionKey":"x","details":"query: search query must not be empty"}"#,
+        );
+        assert_eq!(decoded.code, ErrorCode::InvalidInput);
+        assert_eq!(decoded.message_key, "invalid_input");
+        assert_eq!(decoded.suggested_action_key, "action_fix_input");
+        assert_eq!(
+            decoded.details.as_deref(),
+            Some("query: search query must not be empty")
+        );
+
+        let decoded =
+            decode_error_json(r#"{"code":"network","messageKey":"x","suggestedActionKey":"y"}"#);
+        assert_eq!(decoded.code, ErrorCode::Network);
+        assert_eq!(decoded.message_key, "network_error");
+        assert_eq!(decoded.details, None);
     }
 
     #[test]

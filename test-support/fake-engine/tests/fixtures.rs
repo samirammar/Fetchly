@@ -51,6 +51,7 @@ fn test_assets_stay_under_two_megabytes_and_include_sample_media() {
         "fixtures/playlist-empty.json",
         "fixtures/playlist-large.json",
         "fixtures/search-results.json",
+        "fixtures/search-results-mixed.json",
         "fixtures/progress-lines.txt",
         "fixtures/progress-lines-edge-cases.txt",
         "fixtures/errors/private-video.stderr.txt",
@@ -83,6 +84,7 @@ fn json_fixtures_are_valid_and_sanitized() {
 
     for name in [
         "search-results.json",
+        "search-results-mixed.json",
         "playlist-small.json",
         "playlist.json",
         "playlist-with-unavailable.json",

@@ -70,6 +70,17 @@ fn search_and_small_playlist_fixtures_are_sanitized_and_valid() {
     assert!(entries[4].get("channel").is_none());
     assert!(!raw.contains("http://") && !raw.contains("https://") && !raw.contains("ytimg"));
 
+    let raw =
+        fs::read_to_string(fixture("search-results-mixed.json")).expect("mixed search fixture");
+    let mixed: Value = serde_json::from_str(&raw).expect("valid mixed search JSON");
+    let entries = mixed["entries"].as_array().expect("mixed search entries");
+    assert_eq!(entries.len(), 6);
+    assert!(!entries[0]["id"].as_str().is_some_and(is_valid_video_id));
+    assert!(!entries[2]["id"].as_str().is_some_and(is_valid_video_id));
+    assert!(entries[1]["id"].as_str().is_some_and(is_valid_video_id));
+    assert!(entries[5]["id"].as_str().is_some_and(is_valid_video_id));
+    assert!(!raw.contains("http://") && !raw.contains("https://") && !raw.contains("ytimg"));
+
     let raw = fs::read_to_string(fixture("playlist-small.json")).expect("small playlist fixture");
     let playlist: Value = serde_json::from_str(&raw).expect("valid playlist JSON");
     assert_eq!(playlist["_type"], "playlist");

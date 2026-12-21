@@ -1,17 +1,19 @@
 //! Thin YouTube IPC commands (T-201 URL classification, T-202 video metadata,
-//! T-203 playlist metadata).
+//! T-203 playlist metadata, T-204 search).
 //!
 //! All parsing, validation, normalization, and engine work live in
-//! [`crate::domain::youtube_url`], [`crate::adapters::youtube_metadata`], and
-//! [`crate::adapters::playlist_metadata`]; these handlers only delegate and map
-//! errors into UI-safe [`ApiError`] values.
+//! [`crate::domain::youtube_url`], [`crate::adapters::youtube_metadata`],
+//! [`crate::adapters::playlist_metadata`], and [`crate::adapters::search`];
+//! these handlers only delegate and map errors into UI-safe [`ApiError`]
+//! values.
 
 use std::sync::Arc;
 
-use fetchly_shared::{ApiError, ParsedYouTubeUrl, PlaylistInfo, VideoInfo};
+use fetchly_shared::{ApiError, ParsedYouTubeUrl, PlaylistInfo, SearchResult, VideoInfo};
 
 use crate::adapters::playlist_metadata::PlaylistMetadataAdapter;
 use crate::adapters::process_runner::TokioProcessRunner;
+use crate::adapters::search::{DEFAULT_SEARCH_LIMIT, YoutubeSearchAdapter};
 use crate::adapters::youtube_metadata::YoutubeMetadataAdapter;
 use crate::domain::youtube_url::parse_youtube_url as parse_url;
 
@@ -24,6 +26,9 @@ pub const COMMAND_YOUTUBE_VIDEO_INFO: &str = "youtube_video_info";
 /// Tauri command name: fetch flat playlist metadata (`youtube_playlist_info`).
 /// The UI invokes it with `{ "url": "..." }`.
 pub const COMMAND_YOUTUBE_PLAYLIST_INFO: &str = "youtube_playlist_info";
+/// Tauri command name: search YouTube (`youtube_search`). The UI invokes it
+/// with `{ "query": "...", "limit": 10 }` (`limit` is optional; default 10).
+pub const COMMAND_YOUTUBE_SEARCH: &str = "youtube_search";
 
 /// Classifies and normalizes a YouTube URL through the domain parser.
 pub fn classify_youtube_url(url: &str) -> Result<ParsedYouTubeUrl, ApiError> {
@@ -83,6 +88,37 @@ pub async fn fetch_youtube_playlist_info(
 pub async fn youtube_playlist_info(url: String) -> Result<PlaylistInfo, ApiError> {
     let adapter = default_playlist_metadata_adapter();
     fetch_youtube_playlist_info(&url, &adapter).await
+}
+
+/// Builds the default search adapter (`yt-dlp` from `PATH`).
+///
+/// T-301 replaces this with engine discovery/user-configured path resolution.
+pub fn default_search_adapter() -> YoutubeSearchAdapter {
+    YoutubeSearchAdapter::new(Arc::new(TokioProcessRunner::new()))
+}
+
+/// Testable helper: searches YouTube through the provided adapter and maps
+/// adapter errors to UI-safe [`ApiError`] values.
+///
+/// An omitted limit uses [`DEFAULT_SEARCH_LIMIT`]; validation stays
+/// authoritative inside the adapter.
+pub async fn search_youtube(
+    query: &str,
+    limit: Option<u32>,
+    adapter: &YoutubeSearchAdapter,
+) -> Result<Vec<SearchResult>, ApiError> {
+    let limit = limit.unwrap_or(DEFAULT_SEARCH_LIMIT);
+    adapter.search(query, limit).await.map_err(ApiError::from)
+}
+
+/// Searches YouTube and returns at most `limit` compact results (default 10).
+#[tauri::command]
+pub async fn youtube_search(
+    query: String,
+    limit: Option<u32>,
+) -> Result<Vec<SearchResult>, ApiError> {
+    let adapter = default_search_adapter();
+    search_youtube(&query, limit, &adapter).await
 }
 
 #[cfg(test)]
@@ -513,6 +549,161 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.code, ErrorCode::PlaylistEmpty);
         assert_eq!(error.message_key, "playlist_empty");
+        assert_eq!(error.details, None);
+    }
+
+    const SEARCH_FIXTURE: &[u8] =
+        include_bytes!("../../../../test-assets/fixtures/search-results.json");
+    const SEARCH_NETWORK_STDERR: &str =
+        include_str!("../../../../test-assets/fixtures/errors/network-error.stderr.txt");
+
+    #[test]
+    fn search_command_name_matches_the_ui_ipc_contract() {
+        assert_eq!(COMMAND_YOUTUBE_SEARCH, "youtube_search");
+    }
+
+    #[tokio::test]
+    async fn search_helper_returns_camel_case_results_with_default_limit() {
+        let runner = StaticRunner::new(Ok(success_output(SEARCH_FIXTURE)));
+        let adapter = YoutubeSearchAdapter::new(runner.clone());
+        let results = search_youtube("  public domain films  ", None, &adapter)
+            .await
+            .expect("search succeeds");
+        assert_eq!(results.len(), 5);
+
+        let value = serde_json::to_value(&results).unwrap();
+        assert_eq!(value[0]["videoId"], "jNQXAC9IVRw");
+        assert_eq!(value[0]["title"], "Me at the zoo");
+        assert_eq!(value[0]["channel"], "jawed");
+        assert_eq!(value[0]["durationSeconds"], 19);
+        assert_eq!(
+            value[0]["thumbnailUrl"],
+            "https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg"
+        );
+        assert_eq!(value[3]["durationSeconds"], serde_json::Value::Null);
+        assert_eq!(value[4]["channel"], serde_json::Value::Null);
+        assert!(value[0].get("thumbnail").is_none());
+
+        let requests = runner.requests();
+        assert_eq!(requests.len(), 1);
+        let args: Vec<String> = requests[0]
+            .args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args,
+            vec![
+                "--ignore-config",
+                "--flat-playlist",
+                "--dump-single-json",
+                "--no-warnings",
+                "--",
+                "ytsearch10:public domain films",
+            ]
+        );
+        assert_eq!(requests[0].program, std::path::PathBuf::from("yt-dlp"));
+        assert_eq!(
+            requests[0].timeout,
+            crate::adapters::search::DEFAULT_SEARCH_TIMEOUT
+        );
+    }
+
+    #[tokio::test]
+    async fn search_helper_passes_requested_limit_and_caps_results() {
+        let runner = StaticRunner::new(Ok(success_output(SEARCH_FIXTURE)));
+        let adapter = YoutubeSearchAdapter::new(runner.clone());
+        let results = search_youtube("public domain films", Some(2), &adapter)
+            .await
+            .expect("limited search succeeds");
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0].video_id, "jNQXAC9IVRw");
+        assert_eq!(results[1].video_id, "_OBlgSz8sSM");
+
+        let requests = runner.requests();
+        assert_eq!(requests.len(), 1);
+        let args: Vec<String> = requests[0]
+            .args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args.last().map(String::as_str),
+            Some("ytsearch2:public domain films")
+        );
+    }
+
+    #[tokio::test]
+    async fn search_helper_rejects_invalid_inputs_without_running_engine() {
+        let runner = StaticRunner::new(Ok(success_output(SEARCH_FIXTURE)));
+        let adapter = YoutubeSearchAdapter::new(runner.clone());
+
+        let error = search_youtube(" \t\n ", Some(10), &adapter)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(error.message_key, "invalid_input");
+        assert_eq!(error.suggested_action_key, "action_fix_input");
+        assert_eq!(
+            error.details.as_deref(),
+            Some("query: search query must not be empty")
+        );
+
+        let too_long = format!("secret {}", "x".repeat(300));
+        let error = search_youtube(&too_long, Some(10), &adapter)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("query: search query must be at most 200 characters")
+        );
+        let serialized = serde_json::to_string(&error).unwrap();
+        assert!(!serialized.contains("secret"));
+        assert!(!serialized.contains("xxx"));
+
+        for limit in [Some(0), Some(21), Some(u32::MAX)] {
+            let error = search_youtube("cats", limit, &adapter).await.unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidInput);
+            assert_eq!(
+                error.details.as_deref(),
+                Some("limit: search result limit must be between 1 and 20")
+            );
+            let serialized = serde_json::to_string(&error).unwrap();
+            assert!(!serialized.contains("cats"));
+        }
+        assert!(runner.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn search_helper_maps_failures_without_leaking_raw_stderr_or_query() {
+        let runner = StaticRunner::new(Ok(failure_output(SEARCH_NETWORK_STDERR.as_bytes())));
+        let adapter = YoutubeSearchAdapter::new(runner);
+        let error = search_youtube("private query text", Some(10), &adapter)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::Network);
+        assert_eq!(error.message_key, "network_error");
+        assert_eq!(error.details, None);
+        let serialized = serde_json::to_string(&error).unwrap();
+        assert!(!serialized.contains("ERROR:"));
+        assert!(!serialized.contains("Unable"));
+        assert!(!serialized.contains("private query text"));
+
+        let runner = StaticRunner::new(Err(crate::adapters::process_runner::ProcessError::Timeout));
+        let adapter = YoutubeSearchAdapter::new(runner);
+        let error = search_youtube("cats", Some(10), &adapter)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::EngineTimeout);
+        assert_eq!(error.details, None);
+
+        let runner = StaticRunner::new(Ok(success_output(b"not json")));
+        let adapter = YoutubeSearchAdapter::new(runner);
+        let error = search_youtube("cats", Some(10), &adapter)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::EngineParseError);
         assert_eq!(error.details, None);
     }
 }

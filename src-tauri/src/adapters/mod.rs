@@ -6,5 +6,6 @@
 
 pub mod playlist_metadata;
 pub mod process_runner;
+pub mod search;
 pub mod youtube_metadata;
 pub mod yt_dlp;

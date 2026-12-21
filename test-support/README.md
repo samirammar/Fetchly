@@ -26,11 +26,12 @@ copyrighted media, live stream URLs, signatures, cookies, or personal data.
 | `fixtures/playlist-empty.json` | 299 B | Empty sanitized playlist (`PLfetchlyTestEmpty01`, `playlist_count: 0`, `entries: []`) for `PlaylistEmpty` mapping. |
 | `fixtures/playlist-large.json` | 233,363 B | 1,005-entry sanitized playlist (`PLfetchlyTestLarge01`) used to verify the T-203 1,000-entry cap and order preservation. |
 | `fixtures/search-results.json` | 1,507 B | Sanitized `ytsearch` flat-playlist JSON with 5 entries; mixes complete entries with one missing `duration` and one missing channel fields. |
+| `fixtures/search-results-mixed.json` | 1,121 B | 6-entry sanitized search output mixing 2 valid entries with an invalid short ID, missing ID, numeric ID, and `null` entry for T-204 invalid-entry filtering tests. |
 | `fixtures/progress-lines.txt` | 3,277 B | 42 real numeric progress lines from T-004 (two download phases, `NA` handling, final `filepath=` line). |
 | `fixtures/progress-lines-edge-cases.txt` | 378 B | 6 numeric progress lines covering `downloaded=0`, `total=NA`, `total_est=NA`, `speed=NA`, `eta=NA`, and completion. |
 | `fixtures/errors/*.stderr.txt` | 48–131 B each | 13 single-line sanitized `yt-dlp` stderr samples (see below). |
 
-Total `test-assets/` size: ~397 KiB (well under the 2 MB budget; enforced by
+Total `test-assets/` size: ~398 KiB (well under the 2 MB budget; enforced by
 `test-support/fake-engine/tests/fixtures.rs`).
 
 ### Error stderr samples (`test-assets/fixtures/errors/`)
@@ -58,7 +59,9 @@ tokens, or signatures. `src-tauri/tests/offline_fixtures.rs` verifies that
 maps all ten video samples (including the T-202 geo-blocked and live-event samples);
 `src-tauri/tests/playlist_metadata.rs` verifies that `classify_playlist_stderr` maps
 the playlist samples and reusable network/sign-in/unavailable samples to the expected
-shared `ErrorCode`.
+shared `ErrorCode`; `src-tauri/tests/search.rs` verifies that `classify_search_stderr`
+maps the reusable network/sign-in/invalid-url/generic samples to the expected shared
+`ErrorCode`.
 
 ### Fixture sanitization rules
 
@@ -89,10 +92,16 @@ The scenario can be selected by argument or environment variable:
 ```text
 --scenario <name>                          # takes precedence over the environment
 FETCHLY_FAKE_ENGINE_SCENARIO=<name>        # used when --scenario is absent
+--error <kind>                             # takes precedence over the environment
+FETCHLY_FAKE_ENGINE_ERROR=<kind>           # used when --error is absent
 ```
 
-If neither is set, the default scenario is `success`. Unknown scenario names exit with
-code `2` and a clear message on stderr. The `--scenario=<name>` form is also accepted.
+If neither scenario is set, the default scenario is `success`; if neither error kind is
+set, the default error is `unavailable`. Unknown scenario/error names exit with code `2`
+and a clear message on stderr. The `--scenario=<name>` and `--error=<kind>` forms are
+also accepted. `FETCHLY_FAKE_ENGINE_ERROR` lets adapter tests that use fixed argument
+arrays select a sanitized failure sample (for example `network`) without injecting
+fake-engine flags into the adapter's arguments.
 
 | Scenario | Download-mode behavior | Exit code |
 |---|---|---:|
@@ -114,7 +123,7 @@ scenario, so version probes work regardless of an ambient scenario variable).
 | Option | Meaning |
 |---|---|
 | `--scenario <name>` | Scenario from the table above (also `--scenario=<name>`). |
-| `--error <kind>` | Error fixture for `failure` and the failing item of `partial-playlist`: `private`, `unavailable`, `deleted`, `sign-in`, `network`, `invalid-url`, `format-unavailable`, `generic` (default `unavailable`). |
+| `--error <kind>` | Error fixture for `failure` and the failing item of `partial-playlist`: `private`, `unavailable`, `deleted`, `sign-in`, `network`, `invalid-url`, `format-unavailable`, `generic` (default `unavailable`; `FETCHLY_FAKE_ENGINE_ERROR` overrides the default when the flag is absent). |
 | `--step-delay-ms <ms>` | Delay between progress lines. Defaults: `success`/`playlist`/`partial-playlist` `0`, `slow` `150`, `cancel` `200` (cancel clamps to at least 1 ms). |
 | `--duration-ms <ms>` | Maximum lifetime of `cancel` before it self-interrupts with exit `130` (default `30000`). |
 | `--output-file <path>` | Explicit final output path for single-video scenarios (`success`, `slow`, `cancel`). Rejected with exit `2` for playlist scenarios. |
@@ -239,5 +248,7 @@ FETCHLY_FAKE_ENGINE_SCENARIO=failure \
   calls. `sample.mp4` is synthetic and safe to copy into temporary folders.
 - See `test-support/fake-engine/tests/scenarios.rs` and `tests/fixtures.rs` for complete
   offline examples, `src-tauri/tests/playlist_metadata.rs` for the T-203 playlist
-  metadata integration tests, and `src-tauri/tests/offline_fixtures.rs` for classifier
-  fixture tests.
+  metadata integration tests, `src-tauri/tests/search.rs` for the T-204 search
+  integration tests (success/limit/failure/timeout/cancel; failure uses
+  `FETCHLY_FAKE_ENGINE_ERROR=network`), and `src-tauri/tests/offline_fixtures.rs` for
+  classifier fixture tests.
