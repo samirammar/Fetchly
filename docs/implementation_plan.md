@@ -45,7 +45,7 @@ A new user can — after installing `yt-dlp` and `FFmpeg` — paste a video or p
 | Decision | Choice | Notes |
 |---|---|---|
 | **D-001 Stack** | Tauri 2 + Leptos 0.8 (CSR — Rust/WASM) + Trunk + Rust + SQLite | The stack already present in the repository; no Node.js/Vite/Tailwind |
-| **D-002 Playback** | The official embedded player (IFrame Embed) is the only way to watch online | PoC T-003 determines the control bridge (postMessage or iframe_api); no stream URL extraction |
+| **D-002 Playback** | The official embedded player (IFrame Embed) is the only way to watch online | T-003 chose the postMessage-only widget bridge and `frame-src https://www.youtube.com` CSP (no `iframe_api` script); no stream URL extraction |
 | **D-003 Engines** | `yt-dlp` for metadata/downloads and `FFmpeg` for muxing behind an isolated adapter | Invoked as an external process with argument arrays, `--ignore-config`, `--` before URLs, no shell |
 | **D-004 Engine provisioning** | External engines discovered from PATH or a user-set path; not bundled in v1 | Automatic installation is Backlog T-803 |
 | **D-005 Database** | Local SQLite via `sqlx` (runtime queries + `migrate!`) | WAL, foreign keys, UTC timestamps |
@@ -55,6 +55,7 @@ A new user can — after installing `yt-dlp` and `FFmpeg` — paste a video or p
 | **D-009 Privacy** | Local data only, no telemetry or accounts, rotating local logs | No network except YouTube through the player and yt-dlp |
 | **D-010 Initial release** | Windows + Linux; macOS and auto-update are Backlog | Minimum versions: Windows 10 1903+, Ubuntu 22.04+ |
 | **D-011 v2.0 scope** | Drop the multi-platform scope; YouTube only (playback + video/playlist download) | User request; old tasks deleted and replaced |
+| **D-012 Player origin** | T-003 embedded playback uses a postMessage-only bridge with strict CSP; production Linux `tauri://localhost` returns YouTube error 153, so a loopback-HTTP origin strategy must be decided in T-205/T-101 | Dev WebKitGTK playback verified; origin passed only for HTTP(S) origins; no bypass; detailed findings in `docs/poc_report.md` §2 and `docs/PROGRESS.md` Open Decision #6 |
 
 ### Architecture principles
 - **Rust core** is split into: `domain` (types and rules), `services` (orchestration), `adapters` (yt-dlp/FFmpeg/processes), `repositories` (SQLite), `app` (Tauri commands/state/events).

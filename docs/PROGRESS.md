@@ -1,7 +1,7 @@
 # PROGRESS — Execution Orchestration & Progress Tracker
 
 **Project:** Fetchly — YouTube desktop video player & downloader (YouTube-only scope)  
-**Version:** 2.0 — **Last updated:** 2026-12-20  
+**Version:** 2.0 — **Last updated:** 2026-12-21
 **Reference documents:** [Full plan](implementation_plan.md) · [Task template](tasks/_TEMPLATE.md) · [Project analysis (broader background reference)](snaptube_desktop_project_analysis.md) · [Agent entry point](../AGENTS.md)
 
 > **This file is the single source of truth for execution status.** Every task has a detailed file in `docs/tasks/`, but anyone asking "where are we now and what is next?" reads this file first.
@@ -13,16 +13,16 @@
 | Metric | Value |
 |---|---|
 | Total tasks | 55 (50 core MVP + 5 optional Backlog) |
-| ⬜ Not started | 48 |
+| ⬜ Not started | 47 |
 | 🔄 In progress | 0 |
 | 🧪 Ready for review | 0 |
-| ✅ Completed | 2 |
+| ✅ Completed | 3 |
 | ⛔ Blocked | 0 |
 | ⏸️ Postponed (optional) | 5 |
 | Current phase | 0 — Technical Proof of Concept (PoC) |
-| Next task | [T-003 — In-App YouTube Playback Proof of Concept](tasks/phase-0-poc/T-003-embedded-player-poc.md) |
+| Next task | [T-004 — Download, Mux, Playlist PoC & G0 Report](tasks/phase-0-poc/T-004-download-mux-playlist-poc.md) |
 | Gate G0 (PoC Go/No-Go) | ⛔ Not opened — requires T-001..T-004 completion and an explicit Go decision |
-| MVP completion | 2 / 50 (4%) |
+| MVP completion | 3 / 50 (6%) |
 
 ---
 
@@ -105,7 +105,7 @@
 |---|---|---:|---|---|
 | [T-001 — Development Environment Setup & Tauri 2 Verification](tasks/phase-0-poc/T-001-dev-environment.md) | — | 3–4 h | ✅ Completed | Toolchain verified; see `docs/dev-environment.md` (completed 2026-12-20) |
 | [T-002 — Isolated yt-dlp Engine Proof of Concept](tasks/phase-0-poc/T-002-external-engine-poc.md) | T-001 | 4–6 h | ✅ Completed | Prototype, 2 sanitized fixtures, reported timeout/cancel/error findings (completed 2026-12-21) |
-| [T-003 — In-App YouTube Playback Proof of Concept](tasks/phase-0-poc/T-003-embedded-player-poc.md) | T-001 | 4–5 h | ⬜ Not started | — |
+| [T-003 — In-App YouTube Playback Proof of Concept](tasks/phase-0-poc/T-003-embedded-player-poc.md) | T-001 | 4–5 h | ✅ Completed | postMessage-only bridge, strict CSP, dev playback + controls verified; production Linux origin returns error 153 (D-012/Open Decision #6); report §2 complete (completed 2026-12-21) |
 | [T-004 — Download, Mux, Playlist PoC & G0 Report](tasks/phase-0-poc/T-004-download-mux-playlist-poc.md) | T-002, T-003 | 5–7 h | ⬜ Not started | — |
 
 ### Phase 1 — Foundation & Architecture
@@ -206,7 +206,7 @@
 | ID | Date | Decision | Status | Affects | Notes |
 |---|---|---|---|---|---|
 | D-001 | 2026-12-20 | Adopt Tauri 2 + Leptos 0.8 (CSR — Rust/WASM) + Trunk + organized CSS for the UI, Rust for the core | ✅ Fixed | All tasks | Stack already present in the repository; no Node.js/Vite/Tailwind |
-| D-002 | 2026-12-20 | Viewing uses only the official embedded YouTube player (IFrame Embed); no stream URL extraction for viewing | ✅ Fixed (technical bridge decided in T-003) | T-003, T-205, T-206 | Control bridge is postMessage or iframe_api based on PoC findings |
+| D-002 | 2026-12-20 | Viewing uses only the official embedded YouTube player (IFrame Embed); no stream URL extraction for viewing | ✅ Fixed (technical bridge decided in T-003) | T-003, T-205, T-206 | T-003 chose the postMessage-only widget bridge (no `iframe_api` script; strict `frame-src` CSP); see report §2 and D-012 |
 | D-003 | 2026-12-20 | Download through `yt-dlp` and mux through `FFmpeg` behind an isolated shell-free adapter with `--ignore-config` | ✅ Fixed | T-002, T-202, T-302, T-401+ | Argument arrays, `--` before URLs, timeout and cancellation |
 | D-004 | 2026-12-20 | External engines discovered from PATH or a custom path; not bundled in v1 | ✅ Adopted default (open decision #2) | T-301, T-601, T-703, T-705 | Automatic install/update is Backlog T-803 |
 | D-005 | 2026-12-20 | Local SQLite via `sqlx` (runtime queries + `migrate!`) with WAL | ✅ Fixed | T-103, T-501 | No build-time DATABASE_URL dependency |
@@ -216,6 +216,7 @@
 | D-009 | 2026-12-20 | No telemetry or cloud data; sanitized rotating local logs; no automatic reporting | ✅ Fixed | T-405, T-605, T-606 | Privacy by design |
 | D-010 | 2026-12-20 | v1.0 scope: Windows 10/11 + Linux (Ubuntu 22.04+); no macOS or auto-update before 1.0 | ✅ Adopted default (open decision #4) | T-703, T-704, T-801, T-802 | macOS and auto-update are Backlog |
 | D-011 | 2026-12-20 | Drop multi-platform scope; the project is now **YouTube only**: playback + video/playlist download | ✅ Fixed (user request) | Entire plan | v2.0 plan; old tasks deleted and replaced |
+| D-012 | 2026-12-21 | T-003 embedded player uses a postMessage-only widget bridge (no `iframe_api` script) with strict CSP (`frame-src https://www.youtube.com` only, no external script origin); `origin` is passed only for HTTP(S) page origins. Production Linux `tauri://localhost` is rejected by YouTube with error 153; production origin strategy (loopback HTTP / Tauri localhost plugin) must be decided in T-205/T-101 | ✅ Adopted for T-003; production origin follow-up open | T-205, T-206, T-101 | Dev playback/controls verified in WebKitGTK 4.1; error 150 observed for unavailable test ID; error 153 observed in Linux production debug build; no restriction bypass; Windows WebView2 verification pending |
 
 ---
 
@@ -228,6 +229,7 @@
 | 3 | Official minimum OS versions? | Windows 10 1903+, Ubuntu 22.04+ | T-703 / T-704 | 🔴 Open |
 | 4 | Is macOS part of v1.0? | No — Backlog T-802 | T-702 | 🔴 Open |
 | 5 | Are MP3/subtitles part of v1.0? | No — Backlog T-804/T-805 | T-706 | 🔴 Open |
+| 6 | Production webview origin for the embedded YouTube player (`tauri://localhost` on Linux returns YouTube error 153) | Serve the embedded UI over loopback HTTP (e.g. Tauri localhost plugin or internal server bound to `127.0.0.1`) and pass that HTTP origin; verify Windows `http://tauri.localhost`; no origin spoofing/bypass | T-205 / T-101 | 🔴 Open |
 
 > These decisions do not block work on unrelated tasks; they are resolved before the listed tasks and recorded in the Decision Log above.
 
@@ -246,6 +248,8 @@
 | 2026-12-20 | T-001 | Task completed | Installed `wasm32-unknown-unknown`, `trunk 0.22.2`, `tauri-cli 2.13.1`, `yt-dlp 2026.12.12`; verified FFmpeg 8.1.3 and WebKitGTK 4.1; `trunk build`, fmt/clippy/check and `cargo tauri dev` passed with the starter window verified; wrote `docs/dev-environment.md` and updated `README.md`; Git state confirmed | ✅ Completed |
 | 2026-12-21 | T-002 | Task started | Started isolated yt-dlp engine PoC (owner: OpenCode agent) | 🔄 |
 | 2026-12-21 | T-002 | Task completed | Verified yt-dlp 2026.12.12 on 3 public videos and failure cases; implemented isolated adapter PoC with explicit args, `--ignore-config`, `--`, timeout, cancellation, process-group kill, tolerant parser and error classification; added 10 tests, 2 sanitized fixtures, manual example, and `docs/poc_report.md` engine findings; fmt/clippy/tests passed | ✅ Completed |
+| 2026-12-21 | T-003 | Task started | Started in-app YouTube playback PoC (official IFrame embed + postMessage bridge, CSP, origin handling) (owner: OpenCode agent) | 🔄 |
+| 2026-12-21 | T-003 | Task completed | Implemented postMessage-only player bridge/view and pure protocol tests (15), tightened CSP with config tests (3) and least-privilege capabilities, verified real playback + Play/Pause/Stop/Seek/Mute in `cargo tauri dev`, observed error 150 (`aaaaaaaaaaa`) in dev and error 153 in Linux production build, documented production origin follow-up (D-012/Open Decision #6), completed `docs/poc_report.md` §2; fmt/clippy/tests/build passed | ✅ Completed |
 
 ---
 
@@ -259,7 +263,8 @@
 
 ## 9. Quick Notes
 
-- **Start now with T-003** (in-app YouTube playback PoC), then T-004 (download/mux/playlist PoC + G0 report).
-- T-001 and T-002 are complete: the toolchain and the isolated yt-dlp metadata PoC are verified; see [dev-environment.md](dev-environment.md) and [poc_report.md](poc_report.md).
+- **T-003 is complete** (in-app YouTube playback PoC: postMessage-only bridge, strict CSP, dev playback/controls verified); **T-004** (download/mux/playlist PoC + G0 report) is next.
+- T-001, T-002, and T-003 are complete: the toolchain, isolated yt-dlp metadata PoC, and embedded player findings are documented; see [dev-environment.md](dev-environment.md) and [poc_report.md](poc_report.md) (§1 engine, §2 player).
+- **Production origin follow-up:** Linux production `tauri://localhost` hits YouTube error 153; production origin strategy is tracked in D-012 and Open Decision #6 for T-205/T-101. Gate G0 remains closed until T-004.
 - Do not start T-101 before a **Go** decision from G0.
 - All relative links in this file point to `docs/tasks/...`, `docs/implementation_plan.md`, and `docs/tasks/_TEMPLATE.md`.

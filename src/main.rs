@@ -1,4 +1,5 @@
 mod app;
+mod features;
 
 use app::*;
 use leptos::prelude::*;
