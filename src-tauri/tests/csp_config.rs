@@ -163,9 +163,7 @@ fn capabilities_stay_least_privilege() {
                 .to_string()
         })
         .collect::<Vec<_>>();
-    assert_eq!(names.len(), 2, "do not add extra permissions in T-003");
-    assert!(names.iter().any(|name| name == "core:default"));
-    assert!(names.iter().any(|name| name == "opener:default"));
+    assert_eq!(names, vec!["core:default"]);
 
     for forbidden in [
         "fs:",

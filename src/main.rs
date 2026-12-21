@@ -1,7 +1,11 @@
 mod app;
+mod components;
 mod features;
+mod i18n;
+mod ipc;
+mod state;
 
-use app::*;
+use app::App;
 use leptos::prelude::*;
 
 fn main() {

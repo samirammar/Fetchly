@@ -8,8 +8,6 @@ use std::{cell::RefCell, rc::Rc};
 use leptos::ev::SubmitEvent;
 use leptos::html::Div;
 use leptos::prelude::*;
-use leptos::task::spawn_local;
-use wasm_bindgen::prelude::*;
 use web_sys::HtmlDivElement;
 
 use super::bridge::{BridgeEvent, PlayerBridge};
@@ -17,12 +15,6 @@ use super::protocol::{
     DEFAULT_VIDEO_ID, LONG_PUBLIC_VIDEO_ID, PlayerCommand, PlayerError, PlayerEvent, PlayerState,
     UNAVAILABLE_VIDEO_ID, format_time, is_valid_video_id,
 };
-
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_namespace = ["window", "__TAURI__", "core"])]
-    async fn invoke(cmd: &str, args: JsValue) -> JsValue;
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ConnectionState {
@@ -328,26 +320,6 @@ pub fn PlayerPoc() -> impl IntoView {
         }
     };
 
-    // Starter greet command kept as a WASM + Tauri IPC sanity check.
-    let (greet_name, set_greet_name) = signal(String::new());
-    let (greet_msg, set_greet_msg) = signal(String::new());
-    let greet_input_handler = move |ev: web_sys::Event| set_greet_name.set(event_target_value(&ev));
-    let greet_submit = move |ev: SubmitEvent| {
-        ev.prevent_default();
-        let name = greet_name.get_untracked().trim().to_string();
-        if name.is_empty() {
-            return;
-        }
-        spawn_local(async move {
-            let args = serde_wasm_bindgen::to_value(&serde_json::json!({ "name": name }))
-                .unwrap_or(JsValue::NULL);
-            match invoke("greet", args).await.as_string() {
-                Some(message) => set_greet_msg.set(message),
-                None => set_greet_msg.set("IPC call returned a non-string response.".to_string()),
-            }
-        });
-    };
-
     view! {
         <main class="poc-page">
             <header class="poc-header">
@@ -603,25 +575,6 @@ pub fn PlayerPoc() -> impl IntoView {
                 </details>
             </section>
 
-            <section class="card ipc-card" aria-labelledby="ipc-heading">
-                <h2 id="ipc-heading">"WASM + IPC check"</h2>
-                <details>
-                    <summary>"Minimal greet command (T-001 starter sanity check)"</summary>
-                    <form class="greet-form" on:submit=greet_submit>
-                        <label for="greet-input">"Name"</label>
-                        <input
-                            id="greet-input"
-                            type="text"
-                            placeholder="Enter a name..."
-                            on:input=greet_input_handler
-                        />
-                        <button type="submit" class="btn">"Greet"</button>
-                    </form>
-                    <p class="greet-result" aria-live="polite">
-                        {move || greet_msg.get()}
-                    </p>
-                </details>
-            </section>
         </main>
     }
 }

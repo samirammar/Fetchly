@@ -1,16 +1,21 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-pub mod adapters;
+//! Fetchly core library.
+//!
+//! Modules follow the architecture skeleton in `docs/implementation_plan.md`:
+//! `app` (Tauri commands/state), `domain` (types and rules), `services`
+//! (orchestration), `adapters` (external yt-dlp/FFmpeg processes),
+//! `repositories`/`database` (SQLite persistence), and `errors`.
 
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
+pub mod adapters;
+pub mod app;
+pub mod database;
+pub mod domain;
+pub mod errors;
+pub mod repositories;
+pub mod services;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
