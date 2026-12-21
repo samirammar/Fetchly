@@ -256,8 +256,7 @@ mod wasm_invoke {
             .map_err(|_| internal_error())?
             .as_string()
             .ok_or_else(internal_error)?;
-        let parsed: serde_json::Value =
-            serde_json::from_str(&raw).map_err(|_| internal_error())?;
+        let parsed: serde_json::Value = serde_json::from_str(&raw).map_err(|_| internal_error())?;
         Ok(super::decode_dialog_open_path(parsed))
     }
 }
@@ -290,11 +289,8 @@ async fn invoke_unit(_command: &str, _args: Option<serde_json::Value>) -> Result
 
 #[cfg(target_arch = "wasm32")]
 async fn invoke_dialog_open(directory: bool) -> Result<Option<String>, ApiError> {
-    let value = wasm_invoke::invoke_raw(
-        COMMAND_DIALOG_OPEN,
-        Some(dialog_open_args(directory)),
-    )
-    .await?;
+    let value =
+        wasm_invoke::invoke_raw(COMMAND_DIALOG_OPEN, Some(dialog_open_args(directory))).await?;
     wasm_invoke::decode_dialog_open_value(value)
 }
 
@@ -465,19 +461,13 @@ mod tests {
     #[test]
     fn dialog_open_path_decoding_is_tolerant_and_none_on_cancel() {
         assert_eq!(decode_dialog_open_path(serde_json::Value::Null), None);
-        assert_eq!(
-            decode_dialog_open_path(serde_json::json!("")),
-            None
-        );
+        assert_eq!(decode_dialog_open_path(serde_json::json!("")), None);
         assert_eq!(
             decode_dialog_open_path(serde_json::json!("/home/user/Videos/Fetchly")),
             Some("/home/user/Videos/Fetchly".to_owned())
         );
         assert_eq!(
-            decode_dialog_open_path(serde_json::json!([
-                "C:\\Tools\\yt-dlp.exe",
-                "/other/tool"
-            ])),
+            decode_dialog_open_path(serde_json::json!(["C:\\Tools\\yt-dlp.exe", "/other/tool"])),
             Some("C:\\Tools\\yt-dlp.exe".to_owned())
         );
         assert_eq!(decode_dialog_open_path(serde_json::json!([])), None);

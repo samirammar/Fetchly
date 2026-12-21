@@ -384,16 +384,27 @@ pub fn resolve_filter(rust_log: Option<&str>) -> EnvFilter {
     EnvFilter::try_new(&bounded).unwrap_or_else(|_| EnvFilter::new(DEFAULT_LOG_FILTER))
 }
 
+const KNOWN_LOG_LEVELS: [&str; 6] = ["off", "error", "warn", "info", "debug", "trace"];
+
 fn clamp_directive_level(segment: &str) -> String {
-    if segment.eq_ignore_ascii_case("trace") {
+    let trimmed = segment.trim();
+    if trimmed.eq_ignore_ascii_case("trace") {
         return "debug".to_owned();
     }
-    if let Some((target, level)) = segment.rsplit_once('=')
-        && level.trim().eq_ignore_ascii_case("trace")
+    if KNOWN_LOG_LEVELS
+        .iter()
+        .any(|level| trimmed.eq_ignore_ascii_case(level))
     {
-        return format!("{}=debug", target.trim_end());
+        return trimmed.to_owned();
     }
-    segment.to_owned()
+    if let Some((target, level)) = trimmed.rsplit_once('=') {
+        if level.trim().eq_ignore_ascii_case("trace") {
+            return format!("{}=debug", target.trim_end());
+        }
+        return trimmed.to_owned();
+    }
+    // EnvFilter treats a bare target directive as trace; clamp it to debug.
+    format!("{trimmed}=debug")
 }
 
 fn filter_from_env() -> EnvFilter {
@@ -511,7 +522,7 @@ impl PreparedLogging {
             }
             LoggingBackend::Stderr { reason } => {
                 if set_global_subscriber(std::io::stderr, filter) {
-                    tracing::warn!(reason, "local log file unavailable; using stderr only");
+                    tracing::warn!(reason, "local file logging unavailable; using stderr only");
                     LoggingHandle {
                         mode: LoggingMode::StderrFallback,
                         logs_dir,
@@ -733,7 +744,7 @@ mod tests {
         let current = logs.join(LOG_FILE_NAME);
         fs::write(&current, vec![b'x'; 500]).unwrap();
         let writer = RollingLogWriter::open(&logs, LoggingConfig::new(64, 3)).unwrap();
-        assert_eq!(fs::metadata(&writer.current_path()).unwrap().len(), 0);
+        assert_eq!(fs::metadata(writer.current_path()).unwrap().len(), 0);
     }
 
     #[test]
@@ -831,6 +842,10 @@ mod tests {
         );
         assert_eq!(
             resolve_filter(Some("fetchly_lib=trace,warn")).max_level_hint(),
+            Some(LevelFilter::DEBUG)
+        );
+        assert_eq!(
+            resolve_filter(Some("fetchly_lib")).max_level_hint(),
             Some(LevelFilter::DEBUG)
         );
         // Invalid, control-bearing, or overly long overrides fall back to info.

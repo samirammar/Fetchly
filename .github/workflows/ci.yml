@@ -1,0 +1,142 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+
+jobs:
+  ci:
+    name: Linux checks (fmt, clippy, tests, WASM, Trunk)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies (Tauri 2 / WebKitGTK)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            pkg-config \
+            curl \
+            wget \
+            file \
+            libssl-dev \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libsoup-3.0-dev \
+            libxdo-dev \
+            patchelf
+
+      - name: Install Rust 1.98.1 (rustfmt, clippy, wasm32 target)
+        uses: dtolnay/rust-toolchain@1.98.1
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: fetchly-linux
+          cache-on-failure: true
+
+      - name: Install Trunk 0.22.2
+        uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.2
+
+      - name: Cache Trunk downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/trunk
+          key: ${{ runner.os }}-trunk-${{ hashFiles('Trunk.toml', 'index.html', 'Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-trunk-
+
+      - name: Prepare CI log directory
+        run: mkdir -p ci-logs
+
+      - name: Show tool versions
+        run: |
+          {
+            rustc --version
+            cargo --version
+            trunk --version
+            pkg-config --modversion webkit2gtk-4.1 gtk+-3.0 libsoup-3.0
+          } | tee ci-logs/tool-versions.log
+
+      - name: Check formatting
+        run: cargo fmt --check 2>&1 | tee ci-logs/fmt.log
+
+      - name: Clippy (shared, core, fake engine)
+        run: cargo clippy -p fetchly-shared -p fetchly -p fetchly-fake-engine --all-targets -- -D warnings 2>&1 | tee ci-logs/clippy-native.log
+
+      - name: Clippy (UI)
+        run: cargo clippy -p fetchly-ui --all-targets -- -D warnings 2>&1 | tee ci-logs/clippy-ui.log
+
+      - name: Test shared crate
+        run: cargo test -p fetchly-shared 2>&1 | tee ci-logs/test-shared.log
+
+      - name: Test fake engine
+        run: cargo test -p fetchly-fake-engine 2>&1 | tee ci-logs/test-fake-engine.log
+
+      - name: Test core
+        run: cargo test -p fetchly 2>&1 | tee ci-logs/test-core.log
+
+      - name: Type-check UI for wasm32
+        run: cargo check -p fetchly-ui --target wasm32-unknown-unknown 2>&1 | tee ci-logs/ui-wasm-check.log
+
+      - name: Build UI with Trunk
+        run: trunk build 2>&1 | tee ci-logs/trunk-build.log
+
+      - name: Collect failure diagnostics
+        if: failure()
+        run: |
+          mkdir -p ci-logs
+          {
+            echo "## Runner"
+            uname -a
+            echo
+            echo "## Toolchain"
+            rustc --version || true
+            cargo --version || true
+            rustc --print sysroot || true
+            echo
+            echo "## Trunk"
+            trunk --version || true
+            echo
+            echo "## System libraries"
+            pkg-config --modversion webkit2gtk-4.1 gtk+-3.0 libsoup-3.0 || true
+            echo
+            echo "## Git"
+            git rev-parse HEAD || true
+            git status --short || true
+          } > ci-logs/environment.txt
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-failure-logs
+          path: ci-logs/
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,23 +1,20 @@
 //! Route outlet: the functional Home (T-208), Watch (T-206), Playlist
-//! (T-207), Downloads (T-306), and Library (T-503) pages plus placeholders
-//! for the remaining shell routes (T-106).
-//!
-//! Functional page content for the other routes is delivered in Phases 2–6;
-//! each placeholder route renders a descriptive placeholder so navigation,
-//! theming, and RTL layout can be verified end to end.
+//! (T-207), Downloads (T-306), Library (T-503), and Settings (T-601) pages
+//! plus a placeholder for the remaining About route (T-106).
 
 use leptos::prelude::*;
 
 use crate::app::router::Route;
-use crate::components::{EmptyState, IconName, Skeleton, SkeletonVariant};
+use crate::components::{EmptyState, IconName};
 use crate::features::downloads::DownloadsPage;
 use crate::features::home::HomePage;
 use crate::features::library::LibraryPage;
 use crate::features::playlist::PlaylistPage;
+use crate::features::settings::SettingsPage;
 use crate::features::watch::WatchPage;
 
-/// Renders the active route: Home, Watch, Playlist, Downloads, and Library are
-/// functional, the rest are placeholders.
+/// Renders the active route: Home, Watch, Playlist, Downloads, Library, and
+/// Settings are functional; About remains a placeholder until T-605.
 #[component]
 pub fn RoutePages(#[prop(into)] route: Signal<Route>) -> impl IntoView {
     view! {
@@ -33,6 +30,8 @@ pub fn RoutePages(#[prop(into)] route: Signal<Route>) -> impl IntoView {
                 view! { <DownloadsPage/> }.into_any()
             } else if current == Route::Library {
                 view! { <LibraryPage/> }.into_any()
+            } else if current == Route::Settings {
+                view! { <SettingsPage/> }.into_any()
             } else {
                 view! {
                     <div class="page">
@@ -56,28 +55,12 @@ pub fn RoutePages(#[prop(into)] route: Signal<Route>) -> impl IntoView {
 }
 
 fn placeholder_for(route: Route) -> AnyView {
-    match route {
-        Route::Settings => view! {
-            <EmptyState
-                icon=IconName::Settings
-                title="Settings shell ready"
-                description="Theme (light/dark/system) and language (English/Arabic) switch instantly from the top bar and persist through the settings service. The full settings page arrives in T-601."
-            >
-                <div class="skeleton-stack" aria-hidden="true">
-                    <Skeleton variant=SkeletonVariant::Text class="skeleton-line-lg"/>
-                    <Skeleton variant=SkeletonVariant::Text class="skeleton-line-md"/>
-                    <Skeleton variant=SkeletonVariant::Rect class="skeleton-block"/>
-                </div>
-            </EmptyState>
-        }
-        .into_any(),
-        other => view! {
-            <EmptyState
-                icon=IconName::from_route(other)
-                title=format!("{} page placeholder", other.title())
-                description=other.description()
-            />
-        }
-        .into_any(),
+    view! {
+        <EmptyState
+            icon=IconName::from_route(route)
+            title=format!("{} page placeholder", route.title())
+            description=route.description()
+        />
     }
+    .into_any()
 }

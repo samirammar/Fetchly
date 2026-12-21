@@ -27,6 +27,8 @@
 //! cleared nullable path becomes `Some(None)` (JSON `null`). Error messages and
 //! keys are static and never echo raw paths or backend details.
 
+#![allow(dead_code)]
+
 use fetchly_shared::settings::{MAX_CONCURRENCY, MIN_CONCURRENCY};
 use fetchly_shared::{
     ApiError, AppSettings, EngineInfo, EngineState, EngineStatus, FormatPreset, Language,
@@ -45,8 +47,7 @@ pub const AUTO_DETECT_ENGINE_LABEL: &str = "Auto-detect on PATH";
 /// Stable key for the static concurrency validation error.
 pub const CONCURRENCY_ERROR_KEY: &str = "settings_error_concurrency";
 /// Static concurrency validation message (no user input echoed).
-pub const CONCURRENCY_ERROR_MESSAGE: &str =
-    "Concurrency must be a whole number between 1 and 3.";
+pub const CONCURRENCY_ERROR_MESSAGE: &str = "Concurrency must be a whole number between 1 and 3.";
 
 /// Stable key for the control-character path validation error.
 pub const PATH_ERROR_CONTROL_KEY: &str = "settings_error_path_control";
@@ -76,14 +77,11 @@ pub const ENGINE_WARNING_VERSION_UNRECOGNIZED: &str = "version_unrecognized";
 pub const ENGINE_WARNING_YT_DLP_VERSION_OLD: &str = "yt_dlp_version_old";
 
 /// Static warning message for an invalid custom engine path.
-pub const ENGINE_WARNING_INVALID_CUSTOM_PATH_MESSAGE: &str =
-    "The custom path is invalid. Enter an absolute path to the executable file or clear it to use PATH discovery.";
+pub const ENGINE_WARNING_INVALID_CUSTOM_PATH_MESSAGE: &str = "The custom path is invalid. Enter an absolute path to the executable file or clear it to use PATH discovery.";
 /// Static warning message when the version probe failed.
-pub const ENGINE_WARNING_VERSION_PROBE_FAILED_MESSAGE: &str =
-    "The engine was found, but its version couldn't be checked. Verify it is a working executable or choose another path.";
+pub const ENGINE_WARNING_VERSION_PROBE_FAILED_MESSAGE: &str = "The engine was found, but its version couldn't be checked. Verify it is a working executable or choose another path.";
 /// Static warning message when the version output was not recognized.
-pub const ENGINE_WARNING_VERSION_UNRECOGNIZED_MESSAGE: &str =
-    "The engine was found, but it didn't report a recognized version. Verify it is a working executable or choose another path.";
+pub const ENGINE_WARNING_VERSION_UNRECOGNIZED_MESSAGE: &str = "The engine was found, but it didn't report a recognized version. Verify it is a working executable or choose another path.";
 /// Static warning message for an old yt-dlp version.
 pub const ENGINE_WARNING_YT_DLP_VERSION_OLD_MESSAGE: &str =
     "This yt-dlp version is old. Update yt-dlp for the best compatibility.";
@@ -94,21 +92,16 @@ pub const ENGINE_WARNING_UNKNOWN_MESSAGE: &str =
 /// Setup guidance shown in the Engines section (informational only).
 pub const ENGINE_SETUP_GUIDANCE: &str = "Fetchly never installs, updates, or runs setup commands for external engines. Install yt-dlp and FFmpeg with your system package manager or from their official releases, then choose their executable paths here or make them available on PATH.";
 /// Hint explaining that engine status checks the saved paths.
-pub const ENGINE_STATUS_SAVED_PATHS_NOTE: &str =
-    "Engine status checks the saved paths. Save changes before refreshing engines after editing a path.";
+pub const ENGINE_STATUS_SAVED_PATHS_NOTE: &str = "Engine status checks the saved paths. Save changes before refreshing engines after editing a path.";
 
 const YT_DLP_AVAILABLE_GUIDANCE: &str =
     "yt-dlp is ready for video metadata, search, and downloads.";
-const YT_DLP_MISSING_GUIDANCE: &str =
-    "yt-dlp isn't installed or configured. Install yt-dlp and make sure it is available on PATH, or choose its executable path above.";
-const YT_DLP_NOT_EXECUTABLE_GUIDANCE: &str =
-    "The yt-dlp path couldn't be run. Choose an executable file for yt-dlp or clear the path to search PATH.";
+const YT_DLP_MISSING_GUIDANCE: &str = "yt-dlp isn't installed or configured. Install yt-dlp and make sure it is available on PATH, or choose its executable path above.";
+const YT_DLP_NOT_EXECUTABLE_GUIDANCE: &str = "The yt-dlp path couldn't be run. Choose an executable file for yt-dlp or clear the path to search PATH.";
 const FFMPEG_AVAILABLE_GUIDANCE: &str =
     "FFmpeg is ready to merge video and audio for video downloads.";
-const FFMPEG_MISSING_GUIDANCE: &str =
-    "FFmpeg isn't installed or configured. Install it for video downloads, or choose its executable path above. Audio-only (M4A) downloads work without FFmpeg.";
-const FFMPEG_NOT_EXECUTABLE_GUIDANCE: &str =
-    "The FFmpeg path couldn't be run. Choose an executable file for FFmpeg or clear the path to search PATH.";
+const FFMPEG_MISSING_GUIDANCE: &str = "FFmpeg isn't installed or configured. Install it for video downloads, or choose its executable path above. Audio-only (M4A) downloads work without FFmpeg.";
+const FFMPEG_NOT_EXECUTABLE_GUIDANCE: &str = "The FFmpeg path couldn't be run. Choose an executable file for FFmpeg or clear the path to search PATH.";
 
 /// A static, safe field validation error (key + English placeholder message).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,38 +112,41 @@ pub struct FieldError {
     pub message: &'static str,
 }
 
-const CONCURRENCY_ERROR: FieldError = FieldError {
+static CONCURRENCY_ERROR: FieldError = FieldError {
     key: CONCURRENCY_ERROR_KEY,
     message: CONCURRENCY_ERROR_MESSAGE,
 };
-const PATH_CONTROL_ERROR: FieldError = FieldError {
+static PATH_CONTROL_ERROR: FieldError = FieldError {
     key: PATH_ERROR_CONTROL_KEY,
     message: PATH_ERROR_CONTROL_MESSAGE,
 };
-const PATH_WHITESPACE_ERROR: FieldError = FieldError {
+static PATH_WHITESPACE_ERROR: FieldError = FieldError {
     key: PATH_ERROR_WHITESPACE_KEY,
     message: PATH_ERROR_WHITESPACE_MESSAGE,
 };
-const PATH_ABSOLUTE_ERROR: FieldError = FieldError {
+static PATH_ABSOLUTE_ERROR: FieldError = FieldError {
     key: PATH_ERROR_ABSOLUTE_KEY,
     message: PATH_ERROR_ABSOLUTE_MESSAGE,
 };
-const PATH_ROOT_ERROR: FieldError = FieldError {
+static PATH_ROOT_ERROR: FieldError = FieldError {
     key: PATH_ERROR_ROOT_KEY,
     message: PATH_ERROR_ROOT_MESSAGE,
 };
 
 /// Per-field validation errors of a [`SettingsForm`].
+///
+/// Each entry is an optional static reference so the error type stays small
+/// (`Result<SettingsPatch, SettingsFormErrors>` remains cheap to return).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SettingsFormErrors {
     /// Concurrency input error, if any.
-    pub concurrency: Option<FieldError>,
+    pub concurrency: Option<&'static FieldError>,
     /// Download folder input error, if any.
-    pub download_dir: Option<FieldError>,
+    pub download_dir: Option<&'static FieldError>,
     /// yt-dlp path input error, if any.
-    pub yt_dlp_path: Option<FieldError>,
+    pub yt_dlp_path: Option<&'static FieldError>,
     /// FFmpeg path input error, if any.
-    pub ffmpeg_path: Option<FieldError>,
+    pub ffmpeg_path: Option<&'static FieldError>,
 }
 
 impl SettingsFormErrors {
@@ -337,43 +333,44 @@ pub fn normalized_optional_path(raw: &str) -> Option<String> {
 
 fn concurrency_matches_baseline(raw: &str, baseline: u8) -> bool {
     let trimmed = raw.trim();
-    if !trimmed.is_empty() && trimmed.chars().all(|ch| ch.is_ascii_digit()) {
-        if let Ok(value) = trimmed.parse::<u8>() {
-            return value == baseline;
-        }
+    if !trimmed.is_empty()
+        && trimmed.chars().all(|ch| ch.is_ascii_digit())
+        && let Ok(value) = trimmed.parse::<u8>()
+    {
+        return value == baseline;
     }
     raw == baseline.to_string()
 }
 
 /// Validates the concurrency draft against the shared `1..=3` bounds.
-pub fn validate_concurrency_input(raw: &str) -> Option<FieldError> {
+pub fn validate_concurrency_input(raw: &str) -> Option<&'static FieldError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || !trimmed.chars().all(|ch| ch.is_ascii_digit()) {
-        return Some(CONCURRENCY_ERROR);
+        return Some(&CONCURRENCY_ERROR);
     }
     match trimmed.parse::<u8>() {
         Ok(value) if (MIN_CONCURRENCY..=MAX_CONCURRENCY).contains(&value) => None,
-        _ => Some(CONCURRENCY_ERROR),
+        _ => Some(&CONCURRENCY_ERROR),
     }
 }
 
 /// Validates a nullable path input. Empty input is valid and means reset to
 /// default / auto-detect; non-empty input mirrors the core path rules.
-pub fn validate_path_input(raw: &str) -> Option<FieldError> {
+pub fn validate_path_input(raw: &str) -> Option<&'static FieldError> {
     if raw.is_empty() {
         return None;
     }
     if raw.chars().any(char::is_control) {
-        return Some(PATH_CONTROL_ERROR);
+        return Some(&PATH_CONTROL_ERROR);
     }
     if raw.trim() != raw {
-        return Some(PATH_WHITESPACE_ERROR);
+        return Some(&PATH_WHITESPACE_ERROR);
     }
     if !is_absolute_path(raw) {
-        return Some(PATH_ABSOLUTE_ERROR);
+        return Some(&PATH_ABSOLUTE_ERROR);
     }
     if is_filesystem_root(raw) {
-        return Some(PATH_ROOT_ERROR);
+        return Some(&PATH_ROOT_ERROR);
     }
     None
 }
@@ -830,23 +827,41 @@ mod tests {
 
     #[test]
     fn validation_rejects_relative_control_whitespace_and_root_paths() {
-        for path in ["relative/path", "yt-dlp", "ffmpeg", ".\\ffmpeg.exe", "C:relative"] {
+        for path in [
+            "relative/path",
+            "yt-dlp",
+            "ffmpeg",
+            ".\\ffmpeg.exe",
+            "C:relative",
+        ] {
             let error = validate_path_input(path).expect("relative path rejected");
             assert_eq!(error.key, PATH_ERROR_ABSOLUTE_KEY, "path: {path:?}");
             assert!(error.message.contains("absolute"));
             assert!(!error.message.contains(path));
         }
-        for path in ["/tmp/with\0nul", "/tmp/tab\there", "C:\\bad\npath"] {
+        for path in [
+            "/tmp/with\0nul",
+            "/tmp/tab\there",
+            "C:\\bad\npath",
+            "\t/tmp",
+        ] {
             let error = validate_path_input(path).expect("control path rejected");
             assert_eq!(error.key, PATH_ERROR_CONTROL_KEY, "path: {path:?}");
             assert!(error.message.contains("control"));
         }
-        for path in [" /tmp/leading", "/tmp/trailing ", "   ", "\t/tmp"] {
+        for path in [" /tmp/leading", "/tmp/trailing ", "   "] {
             let error = validate_path_input(path).expect("whitespace path rejected");
             assert_eq!(error.key, PATH_ERROR_WHITESPACE_KEY, "path: {path:?}");
             assert!(error.message.contains("whitespace"));
         }
-        for path in ["/", "///", "C:\\", "C:/", "\\\\server\\share", "\\\\server\\share\\"] {
+        for path in [
+            "/",
+            "///",
+            "C:\\",
+            "C:/",
+            "\\\\server\\share",
+            "\\\\server\\share\\",
+        ] {
             let error = validate_path_input(path).expect("root path rejected");
             assert_eq!(error.key, PATH_ERROR_ROOT_KEY, "path: {path:?}");
             assert!(error.message.contains("root"));
@@ -877,10 +892,22 @@ mod tests {
         };
         let errors = form.validate();
         assert!(!errors.is_valid());
-        assert_eq!(errors.concurrency.map(|error| error.key), Some(CONCURRENCY_ERROR_KEY));
-        assert_eq!(errors.download_dir.map(|error| error.key), Some(PATH_ERROR_ABSOLUTE_KEY));
-        assert_eq!(errors.yt_dlp_path.map(|error| error.key), Some(PATH_ERROR_WHITESPACE_KEY));
-        assert_eq!(errors.ffmpeg_path.map(|error| error.key), Some(PATH_ERROR_ROOT_KEY));
+        assert_eq!(
+            errors.concurrency.map(|error| error.key),
+            Some(CONCURRENCY_ERROR_KEY)
+        );
+        assert_eq!(
+            errors.download_dir.map(|error| error.key),
+            Some(PATH_ERROR_ABSOLUTE_KEY)
+        );
+        assert_eq!(
+            errors.yt_dlp_path.map(|error| error.key),
+            Some(PATH_ERROR_WHITESPACE_KEY)
+        );
+        assert_eq!(
+            errors.ffmpeg_path.map(|error| error.key),
+            Some(PATH_ERROR_ROOT_KEY)
+        );
 
         assert!(SettingsForm::default().validate().is_valid());
         let valid = SettingsForm {
@@ -1051,13 +1078,24 @@ mod tests {
             yt_dlp_path: "/tmp/x ".to_owned(),
             ..SettingsForm::from_settings(&baseline_settings)
         };
-        let errors = form.build_patch(&baseline_settings).expect_err("invalid draft");
-        assert_eq!(errors.download_dir.map(|error| error.key), Some(PATH_ERROR_ABSOLUTE_KEY));
-        assert_eq!(errors.yt_dlp_path.map(|error| error.key), Some(PATH_ERROR_WHITESPACE_KEY));
+        let errors = form
+            .build_patch(&baseline_settings)
+            .expect_err("invalid draft");
+        assert_eq!(
+            errors.download_dir.map(|error| error.key),
+            Some(PATH_ERROR_ABSOLUTE_KEY)
+        );
+        assert_eq!(
+            errors.yt_dlp_path.map(|error| error.key),
+            Some(PATH_ERROR_WHITESPACE_KEY)
+        );
         assert_eq!(errors.ffmpeg_path, None);
         assert_eq!(errors.concurrency, None);
-        assert_eq!(baseline.build_patch(&baseline_settings).unwrap(), SettingsPatch::default());
-        assert!(!serde_json::to_string(&errors).unwrap().contains("secret"));
+        assert_eq!(
+            baseline.build_patch(&baseline_settings).unwrap(),
+            SettingsPatch::default()
+        );
+        assert!(!format!("{errors:?}").contains("secret"));
     }
 
     #[test]
@@ -1088,8 +1126,7 @@ mod tests {
             language: Language::En,
             ..AppSettings::default()
         };
-        let (updated_baseline, updated_draft) =
-            sync_external_saved(&baseline, &draft, &new_saved);
+        let (updated_baseline, updated_draft) = sync_external_saved(&baseline, &draft, &new_saved);
         assert_eq!(updated_baseline, new_saved);
         assert_eq!(updated_draft.theme, Theme::Dark);
         assert_eq!(updated_draft.language, Language::En);
@@ -1313,6 +1350,9 @@ mod tests {
                 .contains("ffmpeg")
         );
         assert_eq!(default_quality_label(FormatPreset::Best), "Best available");
-        assert_eq!(SettingsEngine::ALL, [SettingsEngine::YtDlp, SettingsEngine::Ffmpeg]);
+        assert_eq!(
+            SettingsEngine::ALL,
+            [SettingsEngine::YtDlp, SettingsEngine::Ffmpeg]
+        );
     }
 }

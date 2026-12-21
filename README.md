@@ -30,38 +30,40 @@ trunk build
 
 ## Checks and tests
 
-The repository is a Cargo workspace with three packages:
+The repository is a Cargo workspace with four packages:
 
 - `fetchly-ui` (root) — Leptos CSR UI, checked for `wasm32-unknown-unknown`
 - `fetchly-shared` (`crates/shared`) — serde-only shared domain types/DTOs
 - `fetchly` (`src-tauri`) — Tauri 2 core, checked natively
+- `fetchly-fake-engine` (`test-support/fake-engine`) — offline deterministic stand-in for `yt-dlp` used by tests
+
+These local commands mirror `.github/workflows/ci.yml`:
 
 ```bash
 # Formatting
 cargo fmt --check
 
-# Type-check core and shared packages
-cargo check -p fetchly -p fetchly-shared
-cargo check -p fetchly-shared --target wasm32-unknown-unknown
+# Lints
+cargo clippy -p fetchly-shared -p fetchly -p fetchly-fake-engine --all-targets -- -D warnings
+cargo clippy -p fetchly-ui --all-targets -- -D warnings
+
+# Tests (all offline; no network access required — fixtures and fake engine only)
+cargo test -p fetchly-shared
+cargo test -p fetchly-fake-engine
+cargo test -p fetchly
 
 # Type-check UI for WASM
 cargo check -p fetchly-ui --target wasm32-unknown-unknown
-
-# Lints (native workspace packages and WASM UI)
-cargo clippy -p fetchly -p fetchly-shared --all-targets -- -D warnings
-cargo clippy -p fetchly-ui --all-targets -- -D warnings
-cargo clippy -p fetchly-ui --target wasm32-unknown-unknown -- -D warnings
-
-# Tests (all offline; no network access required)
-cargo test -p fetchly-shared
-cargo test -p fetchly
-cargo test -p fetchly-ui
 
 # Build the UI bundle
 trunk build
 ```
 
 `Cargo.lock` is committed for reproducible application builds; update it with `cargo update` when intentionally changing dependencies.
+
+## Continuous integration
+
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs on `ubuntu-latest` for every push and pull request with least-privilege `contents: read` permissions, a 45-minute timeout, Cargo/Trunk caching, and no secrets. It installs Rust 1.98.1 with the `wasm32-unknown-unknown` target, Trunk 0.22.2, and the Linux Tauri 2/WebKitGTK build dependencies, then runs formatting, clippy, the offline tests (shared, fake engine, core), the WASM UI check, and `trunk build`. Automated tests never access YouTube or other external sites; they rely only on local fixtures and the fake engine. If a step fails, the captured logs and environment diagnostics are uploaded as the `ci-failure-logs` artifact.
 
 ## Local logs
 

@@ -1,7 +1,8 @@
-//! Configuration tests for T-003/T-206: CSP must allow the official YouTube
-//! embed frame and `i.ytimg.com` thumbnails without opening the app to
+//! Configuration tests for T-003/T-206/T-601: CSP must allow the official
+//! YouTube embed frame and `i.ytimg.com` thumbnails without opening the app to
 //! arbitrary scripts/frames, and Tauri capabilities must stay least privilege
-//! (the opener is scoped to validated YouTube watch URLs only). These tests
+//! (the opener is scoped to validated YouTube watch URLs only and Settings only
+//! receives the minimal `dialog:allow-open` picker permission). These tests
 //! only read local files.
 
 use std::{collections::BTreeMap, fs, path::PathBuf};
@@ -194,7 +195,11 @@ fn capabilities_stay_least_privilege() {
             scoped_permissions.push(permission);
         }
     }
-    assert_eq!(plain_permissions, vec!["core:default"]);
+    assert_eq!(
+        plain_permissions,
+        vec!["core:default", "dialog:allow-open"],
+        "plain permissions must stay core defaults plus the minimal dialog open picker permission"
+    );
     assert_eq!(
         scoped_permissions.len(),
         1,
@@ -233,18 +238,32 @@ fn capabilities_stay_least_privilege() {
             .iter()
             .map(|permission| permission["identifier"].as_str().unwrap().to_string()),
     );
+    let dialog_permissions: Vec<&str> = all_names
+        .iter()
+        .filter_map(|name| name.strip_prefix("dialog:"))
+        .collect();
+    assert_eq!(
+        dialog_permissions,
+        vec!["allow-open"],
+        "dialogs are limited to the open picker only (no save/message/default permissions)"
+    );
     for forbidden in [
         "fs:",
         "shell:",
         "http:",
         "process:",
         "clipboard-manager:",
-        "dialog:",
         "global-shortcut:",
         "opener:default",
         "opener:allow-default-urls",
         "opener:allow-open-path",
         "opener:allow-reveal-item-in-dir",
+        "dialog:default",
+        "dialog:allow-save",
+        "dialog:allow-message",
+        "dialog:allow-ask",
+        "dialog:allow-confirm",
+        "dialog:allow-open-url",
     ] {
         assert!(
             !all_names.iter().any(|name| name.starts_with(forbidden)),

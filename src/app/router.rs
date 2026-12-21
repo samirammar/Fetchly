@@ -124,7 +124,7 @@ impl Route {
                 "Browse completed downloads, search and filter by playlist, and use safe file actions."
             }
             Self::Settings => {
-                "Download, engine, language, and theme preferences arrive in T-601. Theme and language switches are available in the top bar now."
+                "Configure downloads, default quality, concurrency, notifications, external engine paths, language, and theme."
             }
             Self::About => "Version, engine status, and diagnostics arrive in T-605.",
         }
