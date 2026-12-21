@@ -1,6 +1,8 @@
-//! Configuration tests for T-003: CSP must allow the official YouTube embed
-//! frame without opening the app to arbitrary scripts/frames, and Tauri
-//! capabilities must stay least privilege. These tests only read local files.
+//! Configuration tests for T-003/T-206: CSP must allow the official YouTube
+//! embed frame and `i.ytimg.com` thumbnails without opening the app to
+//! arbitrary scripts/frames, and Tauri capabilities must stay least privilege
+//! (the opener is scoped to validated YouTube watch URLs only). These tests
+//! only read local files.
 
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
@@ -40,6 +42,18 @@ fn assert_youtube_only_frames(directives: &BTreeMap<String, Vec<String>>) {
     );
 }
 
+fn assert_thumbnail_images(directives: &BTreeMap<String, Vec<String>>) {
+    assert_eq!(
+        directives.get("img-src"),
+        Some(&vec![
+            "'self'".to_string(),
+            "data:".to_string(),
+            "https://i.ytimg.com".to_string()
+        ]),
+        "img-src must allow only self/data and i.ytimg.com thumbnails"
+    );
+}
+
 fn assert_no_broad_sources(directives: &BTreeMap<String, Vec<String>>) {
     for (name, sources) in directives {
         for source in sources {
@@ -70,6 +84,7 @@ fn production_csp_is_strict_and_allows_the_official_embed() {
     let parsed = directives(&csp);
 
     assert_youtube_only_frames(&parsed);
+    assert_thumbnail_images(&parsed);
     assert_no_broad_sources(&parsed);
 
     assert_eq!(parsed.get("default-src"), Some(&vec!["'self'".to_string()]));
@@ -111,6 +126,7 @@ fn dev_csp_keeps_youtube_frames_and_allows_trunk_localhost() {
     let parsed = directives(&csp);
 
     assert_youtube_only_frames(&parsed);
+    assert_thumbnail_images(&parsed);
     assert_no_broad_sources(&parsed);
 
     let script_src = parsed.get("script-src").expect("script-src present");
@@ -154,17 +170,55 @@ fn capabilities_stay_least_privilege() {
     let permissions = capability["permissions"]
         .as_array()
         .expect("capability permissions array");
-    let names = permissions
-        .iter()
-        .map(|permission| {
-            permission
-                .as_str()
-                .expect("permission entry must be a string")
-                .to_string()
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(names, vec!["core:default"]);
 
+    let mut plain_permissions = Vec::new();
+    let mut scoped_permissions = Vec::new();
+    for permission in permissions {
+        if let Some(name) = permission.as_str() {
+            plain_permissions.push(name.to_string());
+        } else {
+            scoped_permissions.push(permission);
+        }
+    }
+    assert_eq!(plain_permissions, vec!["core:default"]);
+    assert_eq!(
+        scoped_permissions.len(),
+        1,
+        "only the scoped YouTube opener permission may be extended"
+    );
+
+    let opener = scoped_permissions[0];
+    assert_eq!(opener["identifier"], "opener:allow-open-url");
+    assert!(
+        opener.get("deny").is_none(),
+        "the opener scope must not define deny entries"
+    );
+    let allow = opener["allow"]
+        .as_array()
+        .expect("opener allow scope array");
+    assert_eq!(
+        allow,
+        &vec![serde_json::json!({
+            "url": "https://www.youtube.com/watch[?]v=*"
+        })],
+        "opener scope must allow only canonical YouTube watch URLs"
+    );
+    for entry in allow {
+        let object = entry.as_object().expect("scope entry object");
+        assert_eq!(object.len(), 1, "scope entry must only contain url");
+        let url = object["url"].as_str().expect("url pattern string");
+        assert!(url.starts_with("https://www.youtube.com/watch[?]v="));
+        assert!(!url.contains("http://"));
+        assert!(!url.contains("youtu.be"));
+        assert!(!url.contains("evil"));
+    }
+
+    let mut all_names = plain_permissions;
+    all_names.extend(
+        scoped_permissions
+            .iter()
+            .map(|permission| permission["identifier"].as_str().unwrap().to_string()),
+    );
     for forbidden in [
         "fs:",
         "shell:",
@@ -173,10 +227,38 @@ fn capabilities_stay_least_privilege() {
         "clipboard-manager:",
         "dialog:",
         "global-shortcut:",
+        "opener:default",
+        "opener:allow-default-urls",
+        "opener:allow-open-path",
+        "opener:allow-reveal-item-in-dir",
     ] {
         assert!(
-            !names.iter().any(|name| name.starts_with(forbidden)),
+            !all_names.iter().any(|name| name.starts_with(forbidden)),
             "unexpected elevated permission {forbidden}"
+        );
+    }
+}
+
+#[test]
+fn opener_url_scope_matches_only_canonical_youtube_watch_urls() {
+    // The opener plugin matches scope entries with `glob::Pattern`; `[?]`
+    // matches the literal `?` query separator rather than a wildcard.
+    let pattern =
+        glob::Pattern::new("https://www.youtube.com/watch[?]v=*").expect("valid glob pattern");
+    assert!(pattern.matches("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
+    for rejected in [
+        "https://www.youtube.com.evil.com/watch?v=dQw4w9WgXcQ",
+        "https://evil.com/watch?v=dQw4w9WgXcQ",
+        "http://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        "https://youtu.be/dQw4w9WgXcQ",
+        "https://www.youtube.com/watchXv=dQw4w9WgXcQ",
+        "https://www.youtube.com/playlist?list=PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz",
+        "https://www.youtube.com/embed/dQw4w9WgXcQ",
+        "javascript:alert(1)",
+    ] {
+        assert!(
+            !pattern.matches(rejected),
+            "opener scope must reject {rejected}"
         );
     }
 }

@@ -25,6 +25,7 @@ web-sys = { version = "0.3", features = [
     "MessageEvent",
     "Node",
     "NodeList",
+    "SubmitEvent",
     "Window",
 ] }
 console_error_panic_hook = "0.1.7"

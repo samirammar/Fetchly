@@ -15,6 +15,7 @@
 
 use serde::de::DeserializeOwned;
 
+use fetchly_shared::media::is_valid_video_id;
 use fetchly_shared::{
     ApiError, AppInfo, AppSettings, EngineStatus, ErrorCode, ParsedYouTubeUrl, PlaylistInfo,
     SearchResult, SettingsPatch, VideoInfo,
@@ -36,6 +37,10 @@ pub const COMMAND_YOUTUBE_VIDEO_INFO: &str = "youtube_video_info";
 pub const COMMAND_YOUTUBE_PLAYLIST_INFO: &str = "youtube_playlist_info";
 /// Tauri command name for `youtube_search`.
 pub const COMMAND_YOUTUBE_SEARCH: &str = "youtube_search";
+/// Tauri plugin command name for the scoped opener plugin (`open_url`).
+pub const COMMAND_OPENER_OPEN_URL: &str = "plugin:opener|open_url";
+/// Canonical YouTube watch URL prefix used for opener requests.
+pub const YOUTUBE_WATCH_URL_PREFIX: &str = "https://www.youtube.com/watch?v=";
 
 /// Builds the argument object for `settings_update`.
 pub fn settings_update_args(patch: &SettingsPatch) -> serde_json::Value {
@@ -67,6 +72,22 @@ pub fn youtube_search_args(query: &str, limit: Option<u32>) -> serde_json::Value
     }
 }
 
+/// Builds the canonical YouTube watch URL for a validated 11-character video
+/// ID. Returns `None` for any other input so arbitrary strings never reach the
+/// scoped opener.
+pub fn youtube_watch_url(video_id: &str) -> Option<String> {
+    if is_valid_video_id(video_id) {
+        Some(format!("{YOUTUBE_WATCH_URL_PREFIX}{video_id}"))
+    } else {
+        None
+    }
+}
+
+/// Builds the argument object for the scoped opener plugin `open_url` command.
+pub fn opener_open_url_args(url: &str) -> serde_json::Value {
+    serde_json::json!({ "url": url })
+}
+
 /// Decodes an `ApiError` JSON value, rebuilding the message/action keys from
 /// the code so malformed or unexpected rejection values become `internal`.
 pub fn decode_api_error_value(value: serde_json::Value) -> ApiError {
@@ -89,14 +110,13 @@ pub fn decode_error_json(raw: &str) -> ApiError {
 }
 
 #[cfg(target_arch = "wasm32")]
-async fn invoke_json<T: DeserializeOwned>(
-    command: &str,
-    args: Option<serde_json::Value>,
-) -> Result<T, ApiError> {
+mod wasm_invoke {
     use wasm_bindgen::{JsCast, JsValue};
     use wasm_bindgen_futures::JsFuture;
 
-    fn internal_error() -> ApiError {
+    use super::{ApiError, ErrorCode, decode_error_json};
+
+    pub(super) fn internal_error() -> ApiError {
         ApiError::new(ErrorCode::Internal)
     }
 
@@ -133,20 +153,53 @@ async fn invoke_json<T: DeserializeOwned>(
         }
     }
 
-    let invoke = invoke_function()?;
-    let payload = to_js_payload(args)?;
-    let result = invoke
-        .call2(&JsValue::UNDEFINED, &JsValue::from_str(command), &payload)
-        .map_err(rejection_to_error)?;
-    let promise = result
-        .dyn_into::<js_sys::Promise>()
-        .map_err(|_| internal_error())?;
-    let value = JsFuture::from(promise).await.map_err(rejection_to_error)?;
-    let raw = js_sys::JSON::stringify(&value)
-        .map_err(|_| internal_error())?
-        .as_string()
-        .ok_or_else(internal_error)?;
-    serde_json::from_str(&raw).map_err(|_| internal_error())
+    pub(super) async fn invoke_raw(
+        command: &str,
+        args: Option<serde_json::Value>,
+    ) -> Result<JsValue, ApiError> {
+        let invoke = invoke_function()?;
+        let payload = to_js_payload(args)?;
+        let result = invoke
+            .call2(&JsValue::UNDEFINED, &JsValue::from_str(command), &payload)
+            .map_err(rejection_to_error)?;
+        let promise = result
+            .dyn_into::<js_sys::Promise>()
+            .map_err(|_| internal_error())?;
+        JsFuture::from(promise).await.map_err(rejection_to_error)
+    }
+
+    pub(super) async fn invoke_json<T: serde::de::DeserializeOwned>(
+        command: &str,
+        args: Option<serde_json::Value>,
+    ) -> Result<T, ApiError> {
+        let value = invoke_raw(command, args).await?;
+        let raw = js_sys::JSON::stringify(&value)
+            .map_err(|_| internal_error())?
+            .as_string()
+            .ok_or_else(internal_error)?;
+        serde_json::from_str(&raw).map_err(|_| internal_error())
+    }
+
+    pub(super) async fn invoke_unit(
+        command: &str,
+        args: Option<serde_json::Value>,
+    ) -> Result<(), ApiError> {
+        let _ = invoke_raw(command, args).await?;
+        Ok(())
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn invoke_json<T: DeserializeOwned>(
+    command: &str,
+    args: Option<serde_json::Value>,
+) -> Result<T, ApiError> {
+    wasm_invoke::invoke_json(command, args).await
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn invoke_unit(command: &str, args: Option<serde_json::Value>) -> Result<(), ApiError> {
+    wasm_invoke::invoke_unit(command, args).await
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -154,6 +207,11 @@ async fn invoke_json<T: DeserializeOwned>(
     _command: &str,
     _args: Option<serde_json::Value>,
 ) -> Result<T, ApiError> {
+    Err(ApiError::new(ErrorCode::Internal))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn invoke_unit(_command: &str, _args: Option<serde_json::Value>) -> Result<(), ApiError> {
     Err(ApiError::new(ErrorCode::Internal))
 }
 
@@ -213,6 +271,18 @@ pub async fn youtube_search(
     .await
 }
 
+/// Opens a validated video's canonical YouTube watch URL in the default
+/// browser through the least-privilege opener plugin. Invalid IDs are rejected
+/// in the UI and never reach the plugin command; the Tauri capability scope
+/// additionally restricts URLs to `https://www.youtube.com/watch?v=*`.
+pub async fn open_youtube_video(video_id: &str) -> Result<(), ApiError> {
+    let Some(url) = youtube_watch_url(video_id) else {
+        return Err(ApiError::from(ErrorCode::InvalidInput)
+            .with_details("videoId: invalid YouTube video ID"));
+    };
+    invoke_unit(COMMAND_OPENER_OPEN_URL, Some(opener_open_url_args(&url))).await
+}
+
 #[cfg(test)]
 mod tests {
     use fetchly_shared::{EVENT_DOWNLOAD_PROGRESS, Theme};
@@ -246,6 +316,27 @@ mod tests {
             youtube_video_info_args("https://www.youtube.com/watch?v=jNQXAC9IVRw"),
             serde_json::json!({ "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw" })
         );
+    }
+
+    #[test]
+    fn opener_helpers_only_build_validated_youtube_watch_urls() {
+        assert_eq!(
+            youtube_watch_url("dQw4w9WgXcQ").as_deref(),
+            Some("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        );
+        for invalid in [
+            "",
+            "short",
+            "dQw4w9WgXcQ!",
+            "https://evil.com/watch?v=dQw4w9WgXcQ",
+        ] {
+            assert_eq!(youtube_watch_url(invalid), None, "input: {invalid:?}");
+        }
+        assert_eq!(
+            opener_open_url_args("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+            serde_json::json!({ "url": "https://www.youtube.com/watch?v=dQw4w9WgXcQ" })
+        );
+        assert_eq!(COMMAND_OPENER_OPEN_URL, "plugin:opener|open_url");
     }
 
     #[test]

@@ -1,33 +1,43 @@
-//! Placeholder page content for the seven shell routes (T-106).
+//! Route outlet: the functional Watch page (T-206) and placeholders for the
+//! remaining shell routes (T-106).
 //!
-//! Functional page content is delivered in Phases 2–6; each route currently
-//! renders a descriptive placeholder so navigation, theming, and RTL layout
-//! can be verified end to end.
+//! Functional page content for the other routes is delivered in Phases 2–6;
+//! each placeholder route renders a descriptive placeholder so navigation,
+//! theming, and RTL layout can be verified end to end.
 
 use leptos::prelude::*;
 
 use crate::app::router::{Route, navigate};
 use crate::components::{Button, ButtonVariant, EmptyState, IconName, Skeleton, SkeletonVariant};
+use crate::features::watch::WatchPage;
 
-/// Renders the placeholder for the active route.
+/// Renders the active route: Watch is functional, the rest are placeholders.
 #[component]
 pub fn RoutePages(#[prop(into)] route: Signal<Route>) -> impl IntoView {
     view! {
-        <div class="page">
-            <header class="page-header">
-                <p class="eyebrow">"Fetchly · Phase 1 foundation"</p>
-                <h1 class="page-title">{move || route.get().title()}</h1>
-                <p class="page-description">{move || route.get().description()}</p>
-            </header>
-            {move || {
-                let current = route.get();
+        {move || {
+            let current = route.get();
+            if current == Route::Watch {
+                view! { <WatchPage/> }.into_any()
+            } else {
                 view! {
-                    <section class="card page-card" aria-label=format!("{} content", current.title())>
-                        {placeholder_for(current)}
-                    </section>
+                    <div class="page">
+                        <header class="page-header">
+                            <p class="eyebrow">"Fetchly · Phase 1 foundation"</p>
+                            <h1 class="page-title">{current.title()}</h1>
+                            <p class="page-description">{current.description()}</p>
+                        </header>
+                        <section
+                            class="card page-card"
+                            aria-label=format!("{} content", current.title())
+                        >
+                            {placeholder_for(current)}
+                        </section>
+                    </div>
                 }
-            }}
-        </div>
+                .into_any()
+            }
+        }}
     }
 }
 

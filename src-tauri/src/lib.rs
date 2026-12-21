@@ -22,6 +22,7 @@ use crate::app::commands::youtube as youtube_commands;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let state = match tauri::async_runtime::block_on(AppState::initialize(app.handle())) {
                 Ok(state) => state,
