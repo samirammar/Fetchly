@@ -76,13 +76,16 @@ use crate::domain::download_state::{
     self, DEFAULT_MAX_RETRIES, DownloadAction, DownloadStateError,
 };
 use crate::domain::quality::requires_ffmpeg;
-use crate::domain::youtube_url::{YouTubeUrlError, canonical_video_watch_url};
+use crate::domain::youtube_url::{
+    YouTubeUrlError, canonical_playlist_url, canonical_video_watch_url,
+};
 use crate::repositories::{
-    DownloadsRepository, SqliteDownloadsRepository, SqliteLibraryRepository,
-    SqliteSettingsRepository,
+    DownloadsRepository, LibraryRepository, PlaylistBatchMetadata, SqliteDownloadsRepository,
+    SqliteLibraryRepository, SqliteSettingsRepository,
 };
 use crate::services::engine_manager::{EngineError, EngineKind, resolve_engine_path};
 use crate::services::output_planner::{self, DuplicateCheck, DuplicateReason, OutputPlannerError};
+use crate::services::playlist_planner;
 use crate::services::settings_service::{SettingsError, SettingsService};
 
 /// Default throttling interval for per-job progress persistence and events
@@ -98,10 +101,29 @@ pub const REASON_INTERRUPTED_BY_SHUTDOWN: &str = "interrupted_by_shutdown";
 /// changes, transient capacity waits, shutdown safety).
 const SCHEDULER_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
-/// Input used to create a new single-video download job.
+/// Observer notified synchronously after the manager persists and emits job
+/// state/progress updates (T-402).
+///
+/// Observers must be fast and must not block or perform filesystem/engine work;
+/// playlist summary tracking only schedules async coalesced refreshes here.
+/// Notifications are delivered after the corresponding `download://state` /
+/// `download://progress` event emission and while no async lock is required to
+/// be acquired by the observer.
+pub trait JobEventObserver: Send + Sync {
+    /// Called for every job state snapshot emitted by the manager.
+    fn on_job_state(&self, job: &DownloadJob);
+
+    /// Called for every throttled job progress event with the job's playlist
+    /// ID (when the job belongs to a playlist group).
+    fn on_job_progress(&self, playlist_id: Option<&str>, event: &DownloadProgressEvent);
+}
+
+/// Input used to create a new single-video or playlist item download job.
 ///
 /// Metadata fields are optional; `dest_dir` is core-supplied (never exposed to
 /// the UI as an input) and defaults to the effective download root when absent.
+/// Playlist item jobs set both `playlist_id` and the 1-based original
+/// `playlist_index` (T-402).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewDownloadJob {
     /// Validated 11-character YouTube video ID.
@@ -116,6 +138,10 @@ pub struct NewDownloadJob {
     pub duration_seconds: Option<u32>,
     /// Optional core-supplied destination directory (T-304 planned path).
     pub dest_dir: Option<PathBuf>,
+    /// Playlist ID when this job belongs to a playlist batch.
+    pub playlist_id: Option<String>,
+    /// 1-based original playlist entry index for playlist item jobs.
+    pub playlist_index: Option<u32>,
 }
 
 impl NewDownloadJob {
@@ -128,6 +154,8 @@ impl NewDownloadJob {
             channel: None,
             duration_seconds: None,
             dest_dir: None,
+            playlist_id: None,
+            playlist_index: None,
         }
     }
 
@@ -154,6 +182,13 @@ impl NewDownloadJob {
         self.dest_dir = Some(dest_dir.into());
         self
     }
+
+    /// Marks the job as an item of a playlist download group.
+    pub fn with_playlist(mut self, playlist_id: impl Into<String>, playlist_index: u32) -> Self {
+        self.playlist_id = Some(playlist_id.into());
+        self.playlist_index = Some(playlist_index);
+        self
+    }
 }
 
 /// Safe errors returned by [`DownloadManager`] operations.
@@ -172,6 +207,15 @@ pub enum DownloadManagerError {
     /// A core-supplied destination directory or request field was invalid.
     #[error("invalid download request: {0}")]
     InvalidRequest(#[from] DownloadRequestError),
+    /// A playlist job input was invalid (missing pairing, index 0, invalid ID,
+    /// or playlist fields sent through single-video creation).
+    #[error("invalid playlist job input ({field}): {reason}")]
+    InvalidPlaylistInput {
+        /// Stable field category for safe details.
+        field: &'static str,
+        /// Static reason (never echoes user input).
+        reason: &'static str,
+    },
     /// The requested action is not allowed in the job's current state or the
     /// retry bound was reached.
     #[error(transparent)]
@@ -196,6 +240,7 @@ struct ManagerConfig {
     yt_dlp_binary: Option<PathBuf>,
     ffmpeg_path: Option<PathBuf>,
     runner: Option<Arc<dyn StreamingProcessRunner>>,
+    observer: Option<Arc<dyn JobEventObserver>>,
     progress_interval: Duration,
     max_retries: u32,
     download_timeout: Duration,
@@ -207,6 +252,7 @@ impl Default for ManagerConfig {
             yt_dlp_binary: None,
             ffmpeg_path: None,
             runner: None,
+            observer: None,
             progress_interval: DEFAULT_PROGRESS_INTERVAL,
             max_retries: DEFAULT_MAX_RETRIES,
             download_timeout: crate::adapters::download_engine::DEFAULT_DOWNLOAD_TIMEOUT,
@@ -360,6 +406,13 @@ impl DownloadManager {
         self
     }
 
+    /// Registers an observer notified after every persisted/emitted job state
+    /// or throttled progress update (T-402 playlist summary tracking).
+    pub fn with_job_observer(mut self, observer: Arc<dyn JobEventObserver>) -> Self {
+        self.config_mut().observer = Some(observer);
+        self
+    }
+
     /// Overrides the progress persistence/event throttle interval.
     pub fn with_progress_interval(mut self, interval: Duration) -> Self {
         self.config_mut().progress_interval = interval;
@@ -416,12 +469,18 @@ impl DownloadManager {
         &self,
         input: NewDownloadJob,
     ) -> Result<DownloadJob, DownloadManagerError> {
+        if input.playlist_id.is_some() || input.playlist_index.is_some() {
+            return Err(DownloadManagerError::InvalidPlaylistInput {
+                field: "playlist_id",
+                reason: "playlist jobs must be created as a batch",
+            });
+        }
         if self.inner.is_shutting_down() {
             return Err(DownloadManagerError::ShuttingDown);
         }
         let _canonical = canonical_video_watch_url(&input.video_id)?;
         let settings = self.inner.settings.load().await?;
-        let raw_dest_dir = match input.dest_dir {
+        let raw_dest_dir = match input.dest_dir.clone() {
             Some(path) => path,
             None => self.inner.paths.resolve_download_dir(&settings),
         };
@@ -446,36 +505,124 @@ impl DownloadManager {
                 return Err(DownloadManagerError::DuplicateDownload(reason));
             }
 
-            let job = DownloadJob {
-                id: Uuid::new_v4().to_string(),
-                video_id: input.video_id,
-                playlist_id: None,
-                playlist_index: None,
-                title: input.title,
-                channel: input.channel,
-                duration_seconds: input.duration_seconds,
-                preset: input.preset,
-                status: DownloadStatus::Queued,
-                progress: None,
-                downloaded_bytes: None,
-                total_bytes: None,
-                speed_bps: None,
-                eta_seconds: None,
-                dest_dir: Some(dest_dir.to_string_lossy().into_owned()),
-                file_path: None,
-                error_code: None,
-                error_message: None,
-                retry_count: 0,
-                created_at: utc_now(),
-                started_at: None,
-                finished_at: None,
-            };
+            let job = build_job(input, dest_dir, utc_now());
             self.inner.repo.insert(&job).await?;
             emit_state(&self.inner, &job, None);
             job
         };
         self.enqueue_job(job.id.clone());
         Ok(job)
+    }
+
+    /// Creates and enqueues a playlist download batch atomically (T-402).
+    ///
+    /// All inputs are validated before any write. Under the manager transition
+    /// lock the fresh persisted job/library snapshot is checked once for
+    /// duplicate videos (the planner already skips known duplicates; a race is
+    /// rejected atomically with `DuplicateDownload`). The playlist metadata
+    /// row, playlist group record (including skipped count), and every item job
+    /// are then inserted in one SQLite transaction; any failure rolls back the
+    /// whole batch and writes no rows or events. On success every queued job is
+    /// announced via `download://state` and enqueued in input order through the
+    /// global queue/concurrency limit. An empty batch still persists playlist
+    /// group metadata (for example when every selected entry was skipped).
+    pub async fn create_playlist_jobs_batch(
+        &self,
+        metadata: PlaylistBatchMetadata,
+        inputs: Vec<NewDownloadJob>,
+    ) -> Result<Vec<DownloadJob>, DownloadManagerError> {
+        if self.inner.is_shutting_down() {
+            return Err(DownloadManagerError::ShuttingDown);
+        }
+        canonical_playlist_url(&metadata.playlist_id).map_err(|_| {
+            DownloadManagerError::InvalidPlaylistInput {
+                field: "playlist_id",
+                reason: "YouTube playlist ID is invalid",
+            }
+        })?;
+        let settings = self.inner.settings.load().await?;
+        let default_dest_dir = self.inner.paths.resolve_download_dir(&settings);
+
+        let mut prepared = Vec::with_capacity(inputs.len());
+        let mut seen_video_ids = std::collections::HashSet::with_capacity(inputs.len());
+        for input in inputs {
+            if input.playlist_id.as_deref() != Some(metadata.playlist_id.as_str()) {
+                return Err(DownloadManagerError::InvalidPlaylistInput {
+                    field: "playlist_id",
+                    reason: "job must belong to the batch playlist",
+                });
+            }
+            match input.playlist_index {
+                Some(0) | None => {
+                    return Err(DownloadManagerError::InvalidPlaylistInput {
+                        field: "playlist_index",
+                        reason: "playlist index must be at least 1",
+                    });
+                }
+                Some(_) => {}
+            }
+            canonical_video_watch_url(&input.video_id)?;
+            if !seen_video_ids.insert(input.video_id.clone()) {
+                return Err(DownloadManagerError::InvalidPlaylistInput {
+                    field: "video_id",
+                    reason: "playlist batch contains duplicate video IDs",
+                });
+            }
+            let raw_dest_dir = input
+                .dest_dir
+                .clone()
+                .unwrap_or_else(|| default_dest_dir.clone());
+            let dest_dir = validate_dest_dir(&raw_dest_dir)?;
+            prepared.push((input, dest_dir));
+        }
+
+        let jobs = {
+            let _guard = self.inner.transition_lock.lock().await;
+            if self.inner.is_shutting_down() {
+                return Err(DownloadManagerError::ShuttingDown);
+            }
+            if !prepared.is_empty() {
+                let existing_jobs = self.inner.repo.list().await?;
+                let library_items = self.inner.library.list().await?;
+                for (input, _) in &prepared {
+                    let duplicate = output_planner::check_duplicate_with(
+                        &input.video_id,
+                        &existing_jobs,
+                        &library_items,
+                        |path| {
+                            fs::metadata(path)
+                                .map(|metadata| metadata.is_file())
+                                .unwrap_or(false)
+                        },
+                    );
+                    if let DuplicateCheck::Blocked(reason) = duplicate {
+                        tracing::warn!(
+                            reason = reason.as_str(),
+                            "playlist batch rejected as duplicate"
+                        );
+                        return Err(DownloadManagerError::DuplicateDownload(reason));
+                    }
+                }
+            }
+
+            let created_at = utc_now();
+            let jobs: Vec<DownloadJob> = prepared
+                .into_iter()
+                .map(|(input, dest_dir)| build_job(input, dest_dir, created_at.clone()))
+                .collect();
+            self.inner
+                .repo
+                .insert_playlist_batch(&metadata, &jobs)
+                .await?;
+            for job in &jobs {
+                emit_state(&self.inner, job, None);
+            }
+            jobs
+        };
+        for job in &jobs {
+            self.enqueue_job(job.id.clone());
+        }
+        Ok(jobs)
     }
 
     /// Returns a persisted job snapshot.
@@ -787,6 +934,33 @@ async fn wait_for_active(mut receiver: watch::Receiver<bool>) {
     let _ = receiver.wait_for(|done| *done).await;
 }
 
+fn build_job(input: NewDownloadJob, dest_dir: PathBuf, created_at: String) -> DownloadJob {
+    DownloadJob {
+        id: Uuid::new_v4().to_string(),
+        video_id: input.video_id,
+        playlist_id: input.playlist_id,
+        playlist_index: input.playlist_index,
+        title: input.title,
+        channel: input.channel,
+        duration_seconds: input.duration_seconds,
+        preset: input.preset,
+        status: DownloadStatus::Queued,
+        progress: None,
+        downloaded_bytes: None,
+        total_bytes: None,
+        speed_bps: None,
+        eta_seconds: None,
+        dest_dir: Some(dest_dir.to_string_lossy().into_owned()),
+        file_path: None,
+        error_code: None,
+        error_message: None,
+        retry_count: 0,
+        created_at,
+        started_at: None,
+        finished_at: None,
+    }
+}
+
 fn emit_state(inner: &Inner, job: &DownloadJob, reason: Option<&'static str>) {
     let payload = DownloadStateEvent {
         job: job.clone(),
@@ -799,15 +973,25 @@ fn emit_state(inner: &Inner, job: &DownloadJob, reason: Option<&'static str>) {
             "failed to emit download state event"
         );
     }
+    if let Some(observer) = &inner.config.observer {
+        observer.on_job_state(job);
+    }
 }
 
-fn emit_progress_payload(inner: &Inner, payload: &DownloadProgressEvent) {
+fn emit_progress_payload(
+    inner: &Inner,
+    playlist_id: Option<&str>,
+    payload: &DownloadProgressEvent,
+) {
     if inner.events.emit_download_progress(payload).is_err() {
         tracing::warn!(
             job_id = %payload.job_id,
             reason = "event_emit_failed",
             "failed to emit download progress event"
         );
+    }
+    if let Some(observer) = &inner.config.observer {
+        observer.on_job_progress(playlist_id, payload);
     }
 }
 
@@ -1175,11 +1359,11 @@ async fn run_job_engine(
 
     // Plan a conflict-free template immediately before the engine runs. The
     // planner ignores `*.part` files, so paused jobs resume with the same
-    // template/path.
-    let planned = match output_planner::plan_output_template(&dest_dir, &job.title, &job.video_id) {
+    // template/path. Playlist jobs use their numbered entry template
+    // (`NNN - %(title)s [%(id)s]...`) plus the same conflict suffix rules.
+    let planned = match plan_job_output_template(&dest_dir, job) {
         Ok(planned) => planned,
-        Err(error) => {
-            let code = planner_error_code(&error);
+        Err(code) => {
             tracing::warn!(
                 job_id = %job.id,
                 message_key = code.message_key(),
@@ -1206,6 +1390,7 @@ async fn run_job_engine(
     let writer = tokio::spawn(progress_writer_loop(
         Arc::clone(inner),
         job.id.clone(),
+        job.playlist_id.clone(),
         Arc::clone(&tracker),
         inner.config.progress_interval,
     ));
@@ -1248,6 +1433,34 @@ async fn run_job_engine(
                 progress,
             }
         }
+    }
+}
+
+fn plan_job_output_template(
+    dest_dir: &Path,
+    job: &DownloadJob,
+) -> Result<output_planner::PlannedTemplate, ErrorCode> {
+    if job.playlist_id.is_some() || job.playlist_index.is_some() {
+        let Some(index) = job.playlist_index else {
+            return Err(ErrorCode::InvalidInput);
+        };
+        let base_stem = output_planner::playlist_entry_file_stem(index, &job.title, &job.video_id)
+            .map_err(|error| planner_error_code(&error))?;
+        let unique = output_planner::resolve_unique_stem(dest_dir, &base_stem)
+            .map_err(|error| planner_error_code(&error))?;
+        let output_template = playlist_planner::playlist_entry_output_template_with_conflict(
+            index,
+            unique.conflict_number,
+        )
+        .map_err(|error| error.code())?;
+        Ok(output_planner::PlannedTemplate {
+            output_template,
+            predicted_stem: unique.stem,
+            conflict_number: unique.conflict_number,
+        })
+    } else {
+        output_planner::plan_output_template(dest_dir, &job.title, &job.video_id)
+            .map_err(|error| planner_error_code(&error))
     }
 }
 
@@ -1553,6 +1766,7 @@ fn next_flush_step(
 async fn progress_writer_loop(
     inner: Arc<Inner>,
     job_id: String,
+    playlist_id: Option<String>,
     tracker: Arc<ProgressTracker>,
     interval: Duration,
 ) {
@@ -1566,7 +1780,7 @@ async fn progress_writer_loop(
                 snapshot,
                 stop_after,
             } => {
-                apply_progress_update(&inner, &job_id, &snapshot).await;
+                apply_progress_update(&inner, &job_id, playlist_id.as_deref(), &snapshot).await;
                 if stop_after {
                     break;
                 }
@@ -1582,7 +1796,12 @@ async fn progress_writer_loop(
     }
 }
 
-async fn apply_progress_update(inner: &Inner, job_id: &str, snapshot: &ProgressSnapshot) {
+async fn apply_progress_update(
+    inner: &Inner,
+    job_id: &str,
+    playlist_id: Option<&str>,
+    snapshot: &ProgressSnapshot,
+) {
     match inner
         .repo
         .update_progress(
@@ -1617,12 +1836,12 @@ async fn apply_progress_update(inner: &Inner, job_id: &str, snapshot: &ProgressS
         eta_seconds: snapshot.eta_seconds,
         stage: snapshot.stage,
     };
-    emit_progress_payload(inner, &payload);
+    emit_progress_payload(inner, playlist_id, &payload);
 }
 
 /// Returns the current UTC time as an ISO-8601 timestamp with milliseconds
 /// (for example `2026-12-21T12:00:00.000Z`).
-fn utc_now() -> String {
+pub(crate) fn utc_now() -> String {
     let duration = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();

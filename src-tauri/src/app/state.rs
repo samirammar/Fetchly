@@ -10,7 +10,10 @@ use crate::app::events::{EventEmitter, TauriEventEmitter};
 use crate::app::paths::{AppPaths, PathError};
 use crate::database::{DatabaseError, initialize_app_database};
 use crate::repositories::SqliteSettingsRepository;
-use crate::services::{DownloadManager, EngineManager, SettingsError, SettingsService};
+use crate::services::{
+    DEFAULT_SUMMARY_INTERVAL, DownloadManager, EngineManager, JobEventObserver,
+    PlaylistDownloadService, PlaylistSummaryTracker, SettingsError, SettingsService,
+};
 
 /// Display name reported by the `app_info` command.
 pub const APP_DISPLAY_NAME: &str = "Fetchly";
@@ -50,6 +53,7 @@ pub struct AppState {
     settings: SettingsService<SqliteSettingsRepository>,
     engines: EngineManager,
     downloads: DownloadManager,
+    playlist_tracker: Arc<PlaylistSummaryTracker>,
     events: Arc<dyn EventEmitter>,
     paths: AppPaths,
     app_info: AppInfo,
@@ -87,20 +91,29 @@ impl AppState {
         // Load once at startup so storage errors fail early and corrupt stored
         // values are normalized to documented defaults before serving IPC.
         let _ = settings.load().await?;
+        let playlist_tracker = Arc::new(PlaylistSummaryTracker::new(
+            pool.clone(),
+            Arc::clone(&events),
+            DEFAULT_SUMMARY_INTERVAL,
+        ));
         // Constructing the download manager does not start the scheduler or scan
         // persisted jobs; nothing is auto-resumed at startup (T-404 owns
-        // reconciliation).
+        // reconciliation). Playlist summary events observe manager updates
+        // through the tracker hook.
+        let observer: Arc<dyn JobEventObserver> = playlist_tracker.clone();
         let downloads = DownloadManager::new(
             pool.clone(),
             settings.clone(),
             paths.clone(),
             Arc::clone(&events),
-        );
+        )
+        .with_job_observer(observer);
         Ok(Self {
             pool,
             settings,
             engines: EngineManager::production(),
             downloads,
+            playlist_tracker,
             events,
             paths,
             app_info,
@@ -136,17 +149,25 @@ impl AppState {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             identifier: "com.samirammar.fetchly".to_owned(),
         };
+        let playlist_tracker = Arc::new(PlaylistSummaryTracker::new(
+            pool.clone(),
+            Arc::clone(&events),
+            DEFAULT_SUMMARY_INTERVAL,
+        ));
+        let observer: Arc<dyn JobEventObserver> = playlist_tracker.clone();
         let downloads = DownloadManager::new(
             pool.clone(),
             settings.clone(),
             paths.clone(),
             Arc::clone(&events),
-        );
+        )
+        .with_job_observer(observer);
         Ok(Self {
             pool,
             settings,
             engines,
             downloads,
+            playlist_tracker,
             events,
             paths,
             app_info,
@@ -171,6 +192,22 @@ impl AppState {
     /// Managed download queue service (T-303).
     pub fn downloads(&self) -> &DownloadManager {
         &self.downloads
+    }
+
+    /// Playlist download service (T-402) wired with the shared summary
+    /// tracker attached to the download manager.
+    pub fn playlist_downloads(&self) -> PlaylistDownloadService {
+        PlaylistDownloadService::new(
+            self.pool.clone(),
+            self.settings.clone(),
+            self.paths.clone(),
+            Arc::clone(&self.playlist_tracker),
+        )
+    }
+
+    /// Shared playlist summary event tracker (T-402).
+    pub fn playlist_tracker(&self) -> Arc<PlaylistSummaryTracker> {
+        Arc::clone(&self.playlist_tracker)
     }
 
     /// Structured event emitter.

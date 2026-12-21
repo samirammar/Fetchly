@@ -52,6 +52,12 @@ pub fn run() {
             downloads_commands::download_cancel,
             downloads_commands::download_retry,
             downloads_commands::playlist_plan,
+            downloads_commands::download_start_playlist,
+            downloads_commands::playlist_pause,
+            downloads_commands::playlist_resume,
+            downloads_commands::playlist_cancel,
+            downloads_commands::playlist_retry_failed,
+            downloads_commands::playlist_summary,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

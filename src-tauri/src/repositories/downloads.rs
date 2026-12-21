@@ -16,11 +16,97 @@ use super::{
 };
 use crate::database::DatabaseError;
 
+/// Persisted metadata for one playlist download group (T-402).
+///
+/// Per-status job counters are aggregated from `downloads` rows; this record
+/// stores the planning-time skipped count and the last metadata update time.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaylistGroupRecord {
+    /// Playlist ID identifying the group.
+    pub playlist_id: String,
+    /// Entries skipped during the latest planning pass for the group.
+    pub skipped_count: u32,
+    /// Last metadata update time (UTC ISO-8601).
+    pub updated_at: String,
+}
+
+/// Metadata written atomically with a playlist job batch (T-402).
+///
+/// The playlist row is upserted (preserving an existing `created_at`), the
+/// group record is upserted, and all jobs are inserted in the same SQLite
+/// transaction.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaylistBatchMetadata {
+    /// Playlist ID; must also match every job's `playlist_id`.
+    pub playlist_id: String,
+    /// Playlist title from flat metadata.
+    pub title: String,
+    /// Playlist channel/uploader when known.
+    pub uploader: Option<String>,
+    /// Source-reported total item count (may exceed the returned entries).
+    pub item_count: u32,
+    /// Canonical playlist URL when available.
+    pub source_url: Option<String>,
+    /// Entries skipped during planning (no jobs are created for them).
+    pub skipped_count: u32,
+    /// Batch timestamp (UTC ISO-8601) used for created/updated metadata.
+    pub updated_at: String,
+}
+
+/// Aggregated job status counters and progress sum for one playlist group.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlaylistJobAggregate {
+    /// Jobs waiting in the queue.
+    pub queued: u32,
+    /// Jobs currently running.
+    pub running: u32,
+    /// Jobs paused and resumable.
+    pub paused: u32,
+    /// Jobs completed and verified.
+    pub completed: u32,
+    /// Jobs that failed.
+    pub failed: u32,
+    /// Jobs canceled by the user.
+    pub canceled: u32,
+    /// Sum of completion fractions: completed jobs count as `1.0`, running
+    /// and paused jobs contribute their persisted fraction (or `0.0` when
+    /// unknown), and queued/failed/canceled jobs contribute `0.0`.
+    pub progress_sum: f64,
+}
+
+impl PlaylistJobAggregate {
+    /// Total number of persisted jobs in the group.
+    pub fn total_jobs(&self) -> u32 {
+        self.queued
+            .saturating_add(self.running)
+            .saturating_add(self.paused)
+            .saturating_add(self.completed)
+            .saturating_add(self.failed)
+            .saturating_add(self.canceled)
+    }
+}
+
 /// Persistence contract for download jobs.
 pub trait DownloadsRepository: Send + Sync {
     /// Inserts a new job row; fails if the ID already exists or a referenced
     /// playlist does not exist.
     fn insert(&self, job: &DownloadJob) -> impl Future<Output = RepositoryResult<()>> + Send;
+
+    /// Inserts all jobs in a single SQLite transaction; any failure rolls back
+    /// every row from the batch.
+    fn insert_batch(
+        &self,
+        jobs: &[DownloadJob],
+    ) -> impl Future<Output = RepositoryResult<()>> + Send;
+
+    /// Atomically upserts the playlist metadata row, upserts the playlist
+    /// download group record, and inserts all batch jobs in one SQLite
+    /// transaction. Any failure rolls back every write, including metadata.
+    fn insert_playlist_batch(
+        &self,
+        metadata: &PlaylistBatchMetadata,
+        jobs: &[DownloadJob],
+    ) -> impl Future<Output = RepositoryResult<()>> + Send;
 
     /// Returns a job by ID.
     fn get(&self, id: &str) -> impl Future<Output = RepositoryResult<Option<DownloadJob>>> + Send;
@@ -60,6 +146,24 @@ pub trait DownloadsRepository: Send + Sync {
     /// Deletes a job by ID. A linked library row keeps existing with its
     /// `download_id` cleared by the foreign key. Never touches media files.
     fn delete(&self, id: &str) -> impl Future<Output = RepositoryResult<bool>> + Send;
+
+    /// Returns the persisted group metadata for a playlist ID.
+    fn get_playlist_group(
+        &self,
+        playlist_id: &str,
+    ) -> impl Future<Output = RepositoryResult<Option<PlaylistGroupRecord>>> + Send;
+
+    /// Returns all persisted playlist group records ordered by playlist ID.
+    fn list_playlist_groups(
+        &self,
+    ) -> impl Future<Output = RepositoryResult<Vec<PlaylistGroupRecord>>> + Send;
+
+    /// Aggregates real per-status job counts and the progress sum for one
+    /// playlist ID in a single SQL query.
+    fn aggregate_playlist_jobs(
+        &self,
+        playlist_id: &str,
+    ) -> impl Future<Output = RepositoryResult<PlaylistJobAggregate>> + Send;
 }
 
 /// SQLite-backed [`DownloadsRepository`].
@@ -158,58 +262,137 @@ fn row_to_job(row: &SqliteRow) -> RepositoryResult<DownloadJob> {
     })
 }
 
+async fn insert_job_on(
+    connection: &mut sqlx::SqliteConnection,
+    job: &DownloadJob,
+) -> RepositoryResult<()> {
+    let status = enum_to_db(&job.status, "status")?;
+    let error_code = job
+        .error_code
+        .as_ref()
+        .map(|code| enum_to_db(code, "error_code"))
+        .transpose()?;
+    let progress = validate_progress(job.progress)?;
+    let playlist_index = playlist_index_to_db(job.playlist_index)?;
+    let downloaded_bytes = opt_u64_to_db("downloaded_bytes", job.downloaded_bytes)?;
+    let total_bytes = opt_u64_to_db("total_bytes", job.total_bytes)?;
+    let speed_bps = opt_u64_to_db("speed_bps", job.speed_bps)?;
+    let eta_sec = opt_u64_to_db("eta_sec", job.eta_seconds)?;
+    let audio_only = if job.preset.is_audio_only() {
+        1_i64
+    } else {
+        0_i64
+    };
+
+    sqlx::query(
+        "INSERT INTO downloads (id, video_id, playlist_id, playlist_index, title, channel, \
+         duration_sec, preset, audio_only, status, progress, downloaded_bytes, total_bytes, \
+         speed_bps, eta_sec, dest_dir, file_path, error_code, error_message, retry_count, \
+         created_at, started_at, finished_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )
+    .bind(&job.id)
+    .bind(&job.video_id)
+    .bind(&job.playlist_id)
+    .bind(playlist_index)
+    .bind(&job.title)
+    .bind(&job.channel)
+    .bind(job.duration_seconds.map(i64::from))
+    .bind(job.preset.as_str())
+    .bind(audio_only)
+    .bind(status)
+    .bind(progress)
+    .bind(downloaded_bytes)
+    .bind(total_bytes)
+    .bind(speed_bps)
+    .bind(eta_sec)
+    .bind(&job.dest_dir)
+    .bind(&job.file_path)
+    .bind(error_code)
+    .bind(&job.error_message)
+    .bind(i64::from(job.retry_count))
+    .bind(&job.created_at)
+    .bind(&job.started_at)
+    .bind(&job.finished_at)
+    .execute(&mut *connection)
+    .await?;
+    Ok(())
+}
+
+fn row_to_playlist_group(row: &SqliteRow) -> RepositoryResult<PlaylistGroupRecord> {
+    let skipped_count: i64 = row.try_get("skipped_count")?;
+    Ok(PlaylistGroupRecord {
+        playlist_id: row.try_get("playlist_id")?,
+        skipped_count: u32_from_db("skipped_count", skipped_count)?,
+        updated_at: row.try_get("updated_at")?,
+    })
+}
+
 impl DownloadsRepository for SqliteDownloadsRepository {
     async fn insert(&self, job: &DownloadJob) -> RepositoryResult<()> {
-        let status = enum_to_db(&job.status, "status")?;
-        let error_code = job
-            .error_code
-            .as_ref()
-            .map(|code| enum_to_db(code, "error_code"))
-            .transpose()?;
-        let progress = validate_progress(job.progress)?;
-        let playlist_index = playlist_index_to_db(job.playlist_index)?;
-        let downloaded_bytes = opt_u64_to_db("downloaded_bytes", job.downloaded_bytes)?;
-        let total_bytes = opt_u64_to_db("total_bytes", job.total_bytes)?;
-        let speed_bps = opt_u64_to_db("speed_bps", job.speed_bps)?;
-        let eta_sec = opt_u64_to_db("eta_sec", job.eta_seconds)?;
-        let audio_only = if job.preset.is_audio_only() {
-            1_i64
-        } else {
-            0_i64
-        };
+        let mut connection = self.pool.acquire().await?;
+        insert_job_on(&mut connection, job).await
+    }
+
+    async fn insert_batch(&self, jobs: &[DownloadJob]) -> RepositoryResult<()> {
+        let mut transaction = self.pool.begin().await?;
+        for job in jobs {
+            insert_job_on(&mut transaction, job).await?;
+        }
+        transaction.commit().await?;
+        Ok(())
+    }
+
+    async fn insert_playlist_batch(
+        &self,
+        metadata: &PlaylistBatchMetadata,
+        jobs: &[DownloadJob],
+    ) -> RepositoryResult<()> {
+        for job in jobs {
+            if job.playlist_id.as_deref() != Some(metadata.playlist_id.as_str()) {
+                return Err(DatabaseError::InvalidValue {
+                    field: "playlist_id",
+                    reason: "job must belong to the batch playlist",
+                });
+            }
+        }
+
+        let mut transaction = self.pool.begin().await?;
+        sqlx::query(
+            "INSERT INTO playlists (id, title, uploader, item_count, source_url, created_at) \
+             VALUES (?, ?, ?, ?, ?, ?) \
+             ON CONFLICT(id) DO UPDATE SET \
+                 title = excluded.title, \
+                 uploader = excluded.uploader, \
+                 item_count = excluded.item_count, \
+                 source_url = excluded.source_url",
+        )
+        .bind(&metadata.playlist_id)
+        .bind(&metadata.title)
+        .bind(&metadata.uploader)
+        .bind(i64::from(metadata.item_count))
+        .bind(&metadata.source_url)
+        .bind(&metadata.updated_at)
+        .execute(&mut *transaction)
+        .await?;
 
         sqlx::query(
-            "INSERT INTO downloads (id, video_id, playlist_id, playlist_index, title, channel, \
-             duration_sec, preset, audio_only, status, progress, downloaded_bytes, total_bytes, \
-             speed_bps, eta_sec, dest_dir, file_path, error_code, error_message, retry_count, \
-             created_at, started_at, finished_at) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO playlist_download_groups (playlist_id, skipped_count, updated_at) \
+             VALUES (?, ?, ?) \
+             ON CONFLICT(playlist_id) DO UPDATE SET \
+                 skipped_count = excluded.skipped_count, \
+                 updated_at = excluded.updated_at",
         )
-        .bind(&job.id)
-        .bind(&job.video_id)
-        .bind(&job.playlist_id)
-        .bind(playlist_index)
-        .bind(&job.title)
-        .bind(&job.channel)
-        .bind(job.duration_seconds.map(i64::from))
-        .bind(job.preset.as_str())
-        .bind(audio_only)
-        .bind(status)
-        .bind(progress)
-        .bind(downloaded_bytes)
-        .bind(total_bytes)
-        .bind(speed_bps)
-        .bind(eta_sec)
-        .bind(&job.dest_dir)
-        .bind(&job.file_path)
-        .bind(error_code)
-        .bind(&job.error_message)
-        .bind(i64::from(job.retry_count))
-        .bind(&job.created_at)
-        .bind(&job.started_at)
-        .bind(&job.finished_at)
-        .execute(&self.pool)
+        .bind(&metadata.playlist_id)
+        .bind(i64::from(metadata.skipped_count))
+        .bind(&metadata.updated_at)
+        .execute(&mut *transaction)
         .await?;
+
+        for job in jobs {
+            insert_job_on(&mut transaction, job).await?;
+        }
+        transaction.commit().await?;
         Ok(())
     }
 
@@ -346,6 +529,75 @@ impl DownloadsRepository for SqliteDownloadsRepository {
             .execute(&self.pool)
             .await?;
         Ok(result.rows_affected() > 0)
+    }
+
+    async fn get_playlist_group(
+        &self,
+        playlist_id: &str,
+    ) -> RepositoryResult<Option<PlaylistGroupRecord>> {
+        let row = sqlx::query(
+            "SELECT playlist_id, skipped_count, updated_at \
+             FROM playlist_download_groups WHERE playlist_id = ?",
+        )
+        .bind(playlist_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.as_ref().map(row_to_playlist_group).transpose()
+    }
+
+    async fn list_playlist_groups(&self) -> RepositoryResult<Vec<PlaylistGroupRecord>> {
+        let rows = sqlx::query(
+            "SELECT playlist_id, skipped_count, updated_at \
+             FROM playlist_download_groups ORDER BY playlist_id ASC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(row_to_playlist_group).collect()
+    }
+
+    async fn aggregate_playlist_jobs(
+        &self,
+        playlist_id: &str,
+    ) -> RepositoryResult<PlaylistJobAggregate> {
+        let row = sqlx::query(
+            "SELECT \
+                 COALESCE(SUM(CASE WHEN status = 'queued' THEN 1 ELSE 0 END), 0) AS queued, \
+                 COALESCE(SUM(CASE WHEN status = 'running' THEN 1 ELSE 0 END), 0) AS running, \
+                 COALESCE(SUM(CASE WHEN status = 'paused' THEN 1 ELSE 0 END), 0) AS paused, \
+                 COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), 0) AS completed, \
+                 COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failed, \
+                 COALESCE(SUM(CASE WHEN status = 'canceled' THEN 1 ELSE 0 END), 0) AS canceled, \
+                 CAST(COALESCE(SUM(CASE \
+                     WHEN status = 'completed' THEN 1.0 \
+                     WHEN status IN ('running', 'paused') THEN COALESCE(progress, 0.0) \
+                     ELSE 0.0 \
+                 END), 0.0) AS REAL) AS progress_sum \
+             FROM downloads WHERE playlist_id = ?",
+        )
+        .bind(playlist_id)
+        .fetch_one(&self.pool)
+        .await?;
+
+        let queued: i64 = row.try_get("queued")?;
+        let running: i64 = row.try_get("running")?;
+        let paused: i64 = row.try_get("paused")?;
+        let completed: i64 = row.try_get("completed")?;
+        let failed: i64 = row.try_get("failed")?;
+        let canceled: i64 = row.try_get("canceled")?;
+        let progress_sum: f64 = row.try_get("progress_sum")?;
+        Ok(PlaylistJobAggregate {
+            queued: u32_from_db("queued", queued)?,
+            running: u32_from_db("running", running)?,
+            paused: u32_from_db("paused", paused)?,
+            completed: u32_from_db("completed", completed)?,
+            failed: u32_from_db("failed", failed)?,
+            canceled: u32_from_db("canceled", canceled)?,
+            progress_sum: if progress_sum.is_finite() {
+                progress_sum.max(0.0)
+            } else {
+                0.0
+            },
+        })
     }
 }
 

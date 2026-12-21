@@ -11,7 +11,9 @@
 //! snake_case Rust parameters): `videoIdOrUrl`, `preset`, and `jobId`.
 
 use fetchly_shared::media::is_valid_video_id;
-use fetchly_shared::{ApiError, DownloadJob, ErrorCode, FormatPreset, PlaylistInfo, PlaylistPlan};
+use fetchly_shared::{
+    ApiError, DownloadJob, ErrorCode, FormatPreset, PlaylistInfo, PlaylistPlan, PlaylistSummary,
+};
 use tauri::State;
 
 use crate::app::state::AppState;
@@ -36,6 +38,21 @@ pub const COMMAND_DOWNLOAD_CANCEL: &str = "download_cancel";
 pub const COMMAND_DOWNLOAD_RETRY: &str = "download_retry";
 /// Tauri command name: dry-run playlist plan preview (`playlist_plan`).
 pub const COMMAND_PLAYLIST_PLAN: &str = "playlist_plan";
+/// Tauri command name: start a full/partial playlist download
+/// (`download_start_playlist`).
+pub const COMMAND_DOWNLOAD_START_PLAYLIST: &str = "download_start_playlist";
+/// Tauri command name: pause a playlist download group (`playlist_pause`).
+pub const COMMAND_PLAYLIST_PAUSE: &str = "playlist_pause";
+/// Tauri command name: resume a playlist download group (`playlist_resume`).
+pub const COMMAND_PLAYLIST_RESUME: &str = "playlist_resume";
+/// Tauri command name: cancel a playlist download group (`playlist_cancel`).
+pub const COMMAND_PLAYLIST_CANCEL: &str = "playlist_cancel";
+/// Tauri command name: retry failed items of a playlist group
+/// (`playlist_retry_failed`).
+pub const COMMAND_PLAYLIST_RETRY_FAILED: &str = "playlist_retry_failed";
+/// Tauri command name: aggregate summary for a playlist group
+/// (`playlist_summary`).
+pub const COMMAND_PLAYLIST_SUMMARY: &str = "playlist_summary";
 
 /// Resolves a video ID or supported YouTube URL to a canonical 11-character
 /// YouTube video ID.
@@ -242,6 +259,156 @@ pub async fn playlist_plan(
     .await
 }
 
+/// Testable helper: validates the playlist input/selection/preset, fetches
+/// flat playlist metadata once, plans, and atomically creates/enqueues the
+/// playlist item jobs.
+///
+/// Only a playlist ID/URL, optional original entry indexes
+/// (`selectedIndices`; omitted for the whole playlist), and a preset wire
+/// value are accepted from the UI; paths, templates, and raw engine options
+/// are core-managed.
+pub async fn start_playlist_download(
+    state: &AppState,
+    playlist_id_or_url: &str,
+    selected_indices: Option<&[u32]>,
+    preset: &str,
+) -> Result<PlaylistSummary, ApiError> {
+    let preset = parse_quality_preset(preset)?;
+    let service = state.playlist_downloads();
+    service
+        .start_playlist(
+            state.downloads(),
+            playlist_id_or_url,
+            selected_indices,
+            preset,
+        )
+        .await
+        .map_err(ApiError::from)
+}
+
+/// Testable helper: validates the playlist ID and pauses active group items.
+pub async fn pause_playlist_downloads(
+    state: &AppState,
+    playlist_id: &str,
+) -> Result<PlaylistSummary, ApiError> {
+    let service = state.playlist_downloads();
+    service
+        .pause_playlist(state.downloads(), playlist_id)
+        .await
+        .map_err(ApiError::from)
+}
+
+/// Testable helper: validates the playlist ID and resumes paused/queued group
+/// items.
+pub async fn resume_playlist_downloads(
+    state: &AppState,
+    playlist_id: &str,
+) -> Result<PlaylistSummary, ApiError> {
+    let service = state.playlist_downloads();
+    service
+        .resume_playlist(state.downloads(), playlist_id)
+        .await
+        .map_err(ApiError::from)
+}
+
+/// Testable helper: validates the playlist ID and cancels active group items.
+pub async fn cancel_playlist_downloads(
+    state: &AppState,
+    playlist_id: &str,
+) -> Result<PlaylistSummary, ApiError> {
+    let service = state.playlist_downloads();
+    service
+        .cancel_playlist(state.downloads(), playlist_id)
+        .await
+        .map_err(ApiError::from)
+}
+
+/// Testable helper: validates the playlist ID and retries failed group items.
+pub async fn retry_failed_playlist_downloads(
+    state: &AppState,
+    playlist_id: &str,
+) -> Result<PlaylistSummary, ApiError> {
+    let service = state.playlist_downloads();
+    service
+        .retry_failed_playlist(state.downloads(), playlist_id)
+        .await
+        .map_err(ApiError::from)
+}
+
+/// Testable helper: validates the playlist ID and returns its aggregate
+/// summary.
+pub async fn get_playlist_summary(
+    state: &AppState,
+    playlist_id: &str,
+) -> Result<PlaylistSummary, ApiError> {
+    let service = state.playlist_downloads();
+    service.summary(playlist_id).await.map_err(ApiError::from)
+}
+
+/// Starts a full or partial playlist download from a playlist ID or supported
+/// YouTube URL, returning the resulting aggregate group summary. Optional
+/// `selectedIndices` preserve original playlist entry numbering.
+#[tauri::command]
+pub async fn download_start_playlist(
+    state: State<'_, AppState>,
+    playlist_id_or_url: String,
+    selected_indices: Option<Vec<u32>>,
+    preset: String,
+) -> Result<PlaylistSummary, ApiError> {
+    start_playlist_download(
+        state.inner(),
+        &playlist_id_or_url,
+        selected_indices.as_deref(),
+        &preset,
+    )
+    .await
+}
+
+/// Pauses all queued/running items of a playlist download group.
+#[tauri::command]
+pub async fn playlist_pause(
+    state: State<'_, AppState>,
+    playlist_id: String,
+) -> Result<PlaylistSummary, ApiError> {
+    pause_playlist_downloads(state.inner(), &playlist_id).await
+}
+
+/// Resumes paused/queued items of a playlist download group.
+#[tauri::command]
+pub async fn playlist_resume(
+    state: State<'_, AppState>,
+    playlist_id: String,
+) -> Result<PlaylistSummary, ApiError> {
+    resume_playlist_downloads(state.inner(), &playlist_id).await
+}
+
+/// Cancels queued/running/paused items of a playlist download group.
+#[tauri::command]
+pub async fn playlist_cancel(
+    state: State<'_, AppState>,
+    playlist_id: String,
+) -> Result<PlaylistSummary, ApiError> {
+    cancel_playlist_downloads(state.inner(), &playlist_id).await
+}
+
+/// Retries failed items of a playlist download group within the retry bound.
+#[tauri::command]
+pub async fn playlist_retry_failed(
+    state: State<'_, AppState>,
+    playlist_id: String,
+) -> Result<PlaylistSummary, ApiError> {
+    retry_failed_playlist_downloads(state.inner(), &playlist_id).await
+}
+
+/// Returns the live aggregate summary for one playlist download group.
+#[tauri::command]
+pub async fn playlist_summary(
+    state: State<'_, AppState>,
+    playlist_id: String,
+) -> Result<PlaylistSummary, ApiError> {
+    get_playlist_summary(state.inner(), &playlist_id).await
+}
+
 /// Starts a single-video download from a YouTube video ID or supported URL at
 /// the chosen quality preset, returning the initial persisted job snapshot.
 #[tauri::command]
@@ -349,6 +516,12 @@ mod tests {
         assert_eq!(COMMAND_DOWNLOAD_CANCEL, "download_cancel");
         assert_eq!(COMMAND_DOWNLOAD_RETRY, "download_retry");
         assert_eq!(COMMAND_PLAYLIST_PLAN, "playlist_plan");
+        assert_eq!(COMMAND_DOWNLOAD_START_PLAYLIST, "download_start_playlist");
+        assert_eq!(COMMAND_PLAYLIST_PAUSE, "playlist_pause");
+        assert_eq!(COMMAND_PLAYLIST_RESUME, "playlist_resume");
+        assert_eq!(COMMAND_PLAYLIST_CANCEL, "playlist_cancel");
+        assert_eq!(COMMAND_PLAYLIST_RETRY_FAILED, "playlist_retry_failed");
+        assert_eq!(COMMAND_PLAYLIST_SUMMARY, "playlist_summary");
     }
 
     #[test]
@@ -812,6 +985,114 @@ mod tests {
             error.details.as_deref(),
             Some("entry: playlist entry indexes must be unique")
         );
+
+        assert!(list_downloads(state.downloads()).await.unwrap().is_empty());
+        state.pool().close().await;
+    }
+
+    #[tokio::test]
+    async fn playlist_start_and_group_helpers_validate_inputs_before_side_effects() {
+        let state = test_state().await;
+
+        let error = start_playlist_download(
+            &state,
+            "https://www.youtube.com/playlist?list=PLfetchlyTestSmall01",
+            None,
+            "4k",
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("preset: unknown quality preset")
+        );
+
+        for (input, expected_code, expected_details) in [
+            (
+                "https://www.youtube.com/watch?v=AAAAAAAAAAA",
+                ErrorCode::InvalidUrl,
+                "url: URL does not reference a playlist",
+            ),
+            (
+                "https://youtube.com.evil.com/playlist?list=secret&raw=1",
+                ErrorCode::InvalidUrl,
+                "url: URL host is not a supported YouTube domain",
+            ),
+            (
+                "short",
+                ErrorCode::InvalidUrl,
+                "url: URL is not a valid absolute URL",
+            ),
+        ] {
+            let error = start_playlist_download(&state, input, None, "720p")
+                .await
+                .unwrap_err();
+            assert_eq!(error.code, expected_code, "input: {input}");
+            assert_eq!(error.details.as_deref(), Some(expected_details));
+            let serialized = serde_json::to_string(&error).unwrap();
+            assert!(!serialized.contains("secret"));
+            assert!(!serialized.contains("evil.com"));
+        }
+
+        for (selection, expected_detail) in [
+            (
+                Some(Vec::<u32>::new()),
+                "selection: select at least one playlist entry",
+            ),
+            (
+                Some(vec![0, 2]),
+                "selection: playlist entry indexes must be at least 1",
+            ),
+        ] {
+            let error = start_playlist_download(
+                &state,
+                "PLfetchlyTestSmall01",
+                selection.as_deref(),
+                "720p",
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error.code, ErrorCode::InvalidInput);
+            assert_eq!(error.details.as_deref(), Some(expected_detail));
+        }
+
+        for error in [
+            pause_playlist_downloads(&state, "short").await.unwrap_err(),
+            resume_playlist_downloads(&state, "secret\nid")
+                .await
+                .unwrap_err(),
+            cancel_playlist_downloads(&state, "").await.unwrap_err(),
+            retry_failed_playlist_downloads(&state, "bad id")
+                .await
+                .unwrap_err(),
+            get_playlist_summary(&state, "short").await.unwrap_err(),
+        ] {
+            assert_eq!(error.code, ErrorCode::InvalidInput);
+            assert_eq!(
+                error.details.as_deref(),
+                Some("playlist_id: YouTube playlist ID is invalid")
+            );
+            assert!(!serde_json::to_string(&error).unwrap().contains("secret"));
+        }
+
+        let missing = "PLmissingPlaylist01";
+        for error in [
+            pause_playlist_downloads(&state, missing).await.unwrap_err(),
+            resume_playlist_downloads(&state, missing)
+                .await
+                .unwrap_err(),
+            cancel_playlist_downloads(&state, missing)
+                .await
+                .unwrap_err(),
+            retry_failed_playlist_downloads(&state, missing)
+                .await
+                .unwrap_err(),
+            get_playlist_summary(&state, missing).await.unwrap_err(),
+        ] {
+            assert_eq!(error.code, ErrorCode::NotFound);
+            assert_eq!(error.details, None);
+        }
 
         assert!(list_downloads(state.downloads()).await.unwrap().is_empty());
         state.pool().close().await;

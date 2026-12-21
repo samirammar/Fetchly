@@ -4,12 +4,13 @@
 pub mod download_manager;
 pub mod engine_manager;
 pub mod output_planner;
+pub mod playlist_download;
 pub mod playlist_planner;
 pub mod settings_service;
 
 pub use download_manager::{
-    DEFAULT_PROGRESS_INTERVAL, DownloadManager, DownloadManagerError, NewDownloadJob,
-    REASON_CANCELED_BY_USER, REASON_INTERRUPTED_BY_SHUTDOWN, REASON_PAUSED_BY_USER,
+    DEFAULT_PROGRESS_INTERVAL, DownloadManager, DownloadManagerError, JobEventObserver,
+    NewDownloadJob, REASON_CANCELED_BY_USER, REASON_INTERRUPTED_BY_SHUTDOWN, REASON_PAUSED_BY_USER,
 };
 pub use engine_manager::{
     DEFAULT_PROBE_TIMEOUT, EngineError, EngineKind, EngineManager, FFMPEG_BINARY_NAME,
@@ -18,6 +19,11 @@ pub use engine_manager::{
 pub use output_planner::{
     BASE_OUTPUT_TEMPLATE, DuplicateCheck, DuplicateReason, OutputPlannerError, PlannedOutput,
     PlannedTemplate, check_duplicate_in_repositories, plan_output_template,
+};
+pub use playlist_download::{
+    DEFAULT_SUMMARY_INTERVAL, PlaylistDownloadError, PlaylistDownloadService,
+    PlaylistMetadataProvider, PlaylistSummaryTracker, resolve_playlist_input, validate_playlist_id,
+    validate_selected_indices,
 };
 pub use playlist_planner::{
     PlaylistPlanError, plan_playlist, playlist_entry_output_template,

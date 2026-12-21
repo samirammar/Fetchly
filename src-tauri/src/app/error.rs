@@ -20,8 +20,8 @@ use crate::database::DatabaseError;
 use crate::domain::download_state::DownloadStateError;
 use crate::domain::youtube_url::YouTubeUrlError;
 use crate::services::{
-    DownloadManagerError, DuplicateReason, EngineError, OutputPlannerError, PlaylistPlanError,
-    SettingsError,
+    DownloadManagerError, DuplicateReason, EngineError, OutputPlannerError, PlaylistDownloadError,
+    PlaylistPlanError, SettingsError,
 };
 
 fn duplicate_download_api_error(reason: DuplicateReason) -> ApiError {
@@ -202,6 +202,10 @@ impl From<DownloadManagerError> for ApiError {
                 ApiError::new(ErrorCode::InvalidInput)
                     .with_details(format!("{}: {request_error}", request_error.field()))
             }
+            DownloadManagerError::InvalidPlaylistInput { field, reason } => {
+                tracing::warn!(field, reason, "playlist job input rejected");
+                ApiError::new(ErrorCode::InvalidInput).with_details(format!("{field}: {reason}"))
+            }
             DownloadManagerError::InvalidState(DownloadStateError::InvalidTransition {
                 from,
                 action,
@@ -298,6 +302,43 @@ impl From<OutputPlannerError> for ApiError {
                     "output planner filesystem access failed"
                 );
                 ApiError::new(code)
+            }
+        }
+    }
+}
+
+impl From<PlaylistDownloadError> for ApiError {
+    fn from(error: PlaylistDownloadError) -> Self {
+        match error {
+            PlaylistDownloadError::InvalidUrl(url_error) => url_error.into(),
+            PlaylistDownloadError::NotAPlaylist => {
+                tracing::warn!(
+                    reason = "not_a_playlist",
+                    "playlist download rejected URL without a playlist"
+                );
+                ApiError::new(ErrorCode::InvalidUrl)
+                    .with_details("url: URL does not reference a playlist")
+            }
+            PlaylistDownloadError::InvalidInput { field, reason } => {
+                tracing::warn!(field, reason, "playlist download input rejected");
+                ApiError::new(ErrorCode::InvalidInput).with_details(format!("{field}: {reason}"))
+            }
+            PlaylistDownloadError::Metadata(error) => error.into(),
+            PlaylistDownloadError::Plan(error) => error.into(),
+            PlaylistDownloadError::Download(error) => error.into(),
+            PlaylistDownloadError::Database(error) => error.into(),
+            PlaylistDownloadError::Settings(error) => error.into(),
+            PlaylistDownloadError::Engine(error) => error.into(),
+            PlaylistDownloadError::NotFound => {
+                tracing::warn!(reason = "not_found", "playlist download group not found");
+                ApiError::new(ErrorCode::NotFound)
+            }
+            PlaylistDownloadError::SummaryUnavailable => {
+                tracing::error!(
+                    reason = "summary_unavailable",
+                    "playlist summary could not be aggregated after batch creation"
+                );
+                ApiError::new(ErrorCode::Internal)
             }
         }
     }
@@ -968,6 +1009,17 @@ mod tests {
             Some("dest_dir: destination directory must be an absolute path")
         );
 
+        let error: ApiError = DownloadManagerError::InvalidPlaylistInput {
+            field: "playlist_index",
+            reason: "playlist index must be at least 1",
+        }
+        .into();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("playlist_index: playlist index must be at least 1")
+        );
+
         let error: ApiError =
             DownloadManagerError::InvalidState(DownloadStateError::InvalidTransition {
                 from: fetchly_shared::DownloadStatus::Completed,
@@ -1106,6 +1158,60 @@ mod tests {
             error.details.as_deref(),
             Some("playlist_id: YouTube playlist ID is invalid")
         );
+    }
+
+    #[test]
+    fn playlist_download_errors_map_to_safe_api_errors_without_paths_or_input() {
+        let error: ApiError = PlaylistDownloadError::NotAPlaylist.into();
+        assert_eq!(error.code, ErrorCode::InvalidUrl);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("url: URL does not reference a playlist")
+        );
+
+        let error: ApiError = PlaylistDownloadError::InvalidInput {
+            field: "selection",
+            reason: "select at least one playlist entry",
+        }
+        .into();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("selection: select at least one playlist entry")
+        );
+
+        let error: ApiError =
+            PlaylistDownloadError::Metadata(PlaylistMetadataError::EngineFailed {
+                code: ErrorCode::PlaylistUnavailable,
+                exit_code: Some(1),
+            })
+            .into();
+        assert_eq!(error.code, ErrorCode::PlaylistUnavailable);
+        assert_eq!(error.details, None);
+
+        let error: ApiError = PlaylistDownloadError::Plan(PlaylistPlanError::InvalidInput {
+            field: "entry",
+            reason: "playlist entry indexes must be unique",
+        })
+        .into();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("entry: playlist entry indexes must be unique")
+        );
+
+        let error: ApiError =
+            PlaylistDownloadError::Download(DownloadManagerError::NotFound).into();
+        assert_eq!(error.code, ErrorCode::NotFound);
+        assert_eq!(error.details, None);
+
+        let error: ApiError = PlaylistDownloadError::NotFound.into();
+        assert_eq!(error.code, ErrorCode::NotFound);
+        assert_eq!(error.details, None);
+
+        let error: ApiError = PlaylistDownloadError::SummaryUnavailable.into();
+        assert_eq!(error.code, ErrorCode::Internal);
+        assert_eq!(error.details, None);
     }
 
     #[test]

@@ -9,6 +9,10 @@
 //!   with `{ "jobId": "<uuid>" }`
 //! - `playlist_plan` with `{ "playlist": { ... }, "selectedIndices": [...], "preset": "720p" }`
 //!   (`selectedIndices` is omitted for the whole playlist)
+//! - `download_start_playlist` with `{ "playlistIdOrUrl": "...", "selectedIndices": [...], "preset": "720p" }`
+//!   (`selectedIndices` is omitted for the whole playlist)
+//! - `playlist_pause` / `playlist_resume` / `playlist_cancel` /
+//!   `playlist_retry_failed` / `playlist_summary` with `{ "playlistId": "<id>" }`
 //!
 //! Event names and payloads are the fixed contract in
 //! `fetchly_shared::events` (`download://progress`, `download://state`,
@@ -26,7 +30,7 @@
 use fetchly_shared::{
     ApiError, DownloadJob, DownloadProgressEvent, DownloadStateEvent, EVENT_DOWNLOAD_PROGRESS,
     EVENT_DOWNLOAD_STATE, EVENT_PLAYLIST_SUMMARY, ErrorCode, FormatPreset, PlaylistInfo,
-    PlaylistPlan, PlaylistSummaryEvent,
+    PlaylistPlan, PlaylistSummary, PlaylistSummaryEvent,
 };
 
 use super::invoke_json;
@@ -45,6 +49,20 @@ pub const COMMAND_DOWNLOAD_CANCEL: &str = "download_cancel";
 pub const COMMAND_DOWNLOAD_RETRY: &str = "download_retry";
 /// Tauri command name: dry-run playlist plan preview (`playlist_plan`).
 pub const COMMAND_PLAYLIST_PLAN: &str = "playlist_plan";
+/// Tauri command name: start a playlist download (`download_start_playlist`).
+pub const COMMAND_DOWNLOAD_START_PLAYLIST: &str = "download_start_playlist";
+/// Tauri command name: pause a playlist download group (`playlist_pause`).
+pub const COMMAND_PLAYLIST_PAUSE: &str = "playlist_pause";
+/// Tauri command name: resume a playlist download group (`playlist_resume`).
+pub const COMMAND_PLAYLIST_RESUME: &str = "playlist_resume";
+/// Tauri command name: cancel a playlist download group (`playlist_cancel`).
+pub const COMMAND_PLAYLIST_CANCEL: &str = "playlist_cancel";
+/// Tauri command name: retry failed items of a playlist group
+/// (`playlist_retry_failed`).
+pub const COMMAND_PLAYLIST_RETRY_FAILED: &str = "playlist_retry_failed";
+/// Tauri command name: aggregate summary for a playlist group
+/// (`playlist_summary`).
+pub const COMMAND_PLAYLIST_SUMMARY: &str = "playlist_summary";
 
 /// Maximum length of an event identifier accepted from the event bus.
 const MAX_EVENT_ID_BYTES: usize = 128;
@@ -106,6 +124,102 @@ pub fn playlist_plan_args(
         );
     }
     serde_json::Value::Object(args)
+}
+
+/// Builds the argument object for `download_start_playlist` (T-402).
+///
+/// Tauri exposes Rust's `playlist_id_or_url` parameter as `playlistIdOrUrl`
+/// and `selected_indices` as `selectedIndices`; `selectedIndices` is omitted
+/// when downloading the whole playlist. Only the playlist ID/URL, optional
+/// original entry indexes, and the preset wire value are sent — never paths,
+/// templates, or engine options.
+pub fn download_start_playlist_args(
+    playlist_id_or_url: &str,
+    selected_indices: Option<&[u32]>,
+    preset: FormatPreset,
+) -> serde_json::Value {
+    let mut args = serde_json::Map::new();
+    args.insert(
+        "playlistIdOrUrl".to_owned(),
+        serde_json::Value::String(playlist_id_or_url.to_owned()),
+    );
+    args.insert(
+        "preset".to_owned(),
+        serde_json::Value::String(preset.as_str().to_owned()),
+    );
+    if let Some(indices) = selected_indices {
+        args.insert(
+            "selectedIndices".to_owned(),
+            serde_json::Value::Array(
+                indices
+                    .iter()
+                    .map(|index| serde_json::Value::from(*index))
+                    .collect(),
+            ),
+        );
+    }
+    serde_json::Value::Object(args)
+}
+
+/// Builds the argument object for `playlist_pause`, `playlist_resume`,
+/// `playlist_cancel`, `playlist_retry_failed`, and `playlist_summary`.
+///
+/// Tauri exposes Rust's `playlist_id` parameter as the camelCase key
+/// `playlistId`.
+pub fn playlist_id_args(playlist_id: &str) -> serde_json::Value {
+    serde_json::json!({ "playlistId": playlist_id })
+}
+
+/// Invokes `download_start_playlist` with a playlist ID/URL, an optional
+/// partial selection of original entry indexes, and a quality preset,
+/// returning the resulting aggregate group summary.
+pub async fn download_start_playlist(
+    playlist_id_or_url: &str,
+    selected_indices: Option<&[u32]>,
+    preset: FormatPreset,
+) -> Result<PlaylistSummary, ApiError> {
+    invoke_json(
+        COMMAND_DOWNLOAD_START_PLAYLIST,
+        Some(download_start_playlist_args(
+            playlist_id_or_url,
+            selected_indices,
+            preset,
+        )),
+    )
+    .await
+}
+
+/// Invokes `playlist_pause` and returns the updated group summary.
+pub async fn playlist_pause(playlist_id: &str) -> Result<PlaylistSummary, ApiError> {
+    invoke_json(COMMAND_PLAYLIST_PAUSE, Some(playlist_id_args(playlist_id))).await
+}
+
+/// Invokes `playlist_resume` and returns the updated group summary.
+pub async fn playlist_resume(playlist_id: &str) -> Result<PlaylistSummary, ApiError> {
+    invoke_json(COMMAND_PLAYLIST_RESUME, Some(playlist_id_args(playlist_id))).await
+}
+
+/// Invokes `playlist_cancel` and returns the updated group summary.
+pub async fn playlist_cancel(playlist_id: &str) -> Result<PlaylistSummary, ApiError> {
+    invoke_json(COMMAND_PLAYLIST_CANCEL, Some(playlist_id_args(playlist_id))).await
+}
+
+/// Invokes `playlist_retry_failed` and returns the updated group summary.
+pub async fn playlist_retry_failed(playlist_id: &str) -> Result<PlaylistSummary, ApiError> {
+    invoke_json(
+        COMMAND_PLAYLIST_RETRY_FAILED,
+        Some(playlist_id_args(playlist_id)),
+    )
+    .await
+}
+
+/// Invokes `playlist_summary` and returns the live aggregate group summary.
+pub async fn playlist_summary(playlist_id: &str) -> Result<PlaylistSummary, ApiError> {
+    invoke_json(
+        COMMAND_PLAYLIST_SUMMARY,
+        Some(playlist_id_args(playlist_id)),
+    )
+    .await
 }
 
 /// Invokes `playlist_plan` with flat playlist metadata and an optional partial
@@ -563,6 +677,61 @@ mod tests {
         assert_eq!(COMMAND_DOWNLOAD_CANCEL, "download_cancel");
         assert_eq!(COMMAND_DOWNLOAD_RETRY, "download_retry");
         assert_eq!(COMMAND_PLAYLIST_PLAN, "playlist_plan");
+        assert_eq!(COMMAND_DOWNLOAD_START_PLAYLIST, "download_start_playlist");
+        assert_eq!(COMMAND_PLAYLIST_PAUSE, "playlist_pause");
+        assert_eq!(COMMAND_PLAYLIST_RESUME, "playlist_resume");
+        assert_eq!(COMMAND_PLAYLIST_CANCEL, "playlist_cancel");
+        assert_eq!(COMMAND_PLAYLIST_RETRY_FAILED, "playlist_retry_failed");
+        assert_eq!(COMMAND_PLAYLIST_SUMMARY, "playlist_summary");
+    }
+
+    #[test]
+    fn download_start_playlist_args_send_only_playlist_selection_and_preset() {
+        let whole = download_start_playlist_args(
+            "https://www.youtube.com/playlist?list=PLfetchlyTestSmall01",
+            None,
+            FormatPreset::P720,
+        );
+        let object = whole.as_object().expect("args object");
+        assert_eq!(object.len(), 2);
+        assert_eq!(
+            object["playlistIdOrUrl"],
+            "https://www.youtube.com/playlist?list=PLfetchlyTestSmall01"
+        );
+        assert_eq!(object["preset"], "720p");
+        assert!(object.get("selectedIndices").is_none());
+        assert!(!object.contains_key("playlist_id_or_url"));
+        assert!(!object.contains_key("selected_indices"));
+        assert!(!object.contains_key("destDir"));
+        assert!(!object.contains_key("outputTemplate"));
+        assert!(!object.contains_key("ffmpegPath"));
+
+        let partial = download_start_playlist_args(
+            "PLfetchlyTestSmall01",
+            Some(&[4, 1]),
+            FormatPreset::AudioM4a,
+        );
+        assert_eq!(partial["playlistIdOrUrl"], "PLfetchlyTestSmall01");
+        assert_eq!(partial["preset"], "audioM4a");
+        assert_eq!(partial["selectedIndices"], serde_json::json!([4, 1]));
+        assert_eq!(partial.as_object().unwrap().len(), 3);
+
+        let empty =
+            download_start_playlist_args("PLfetchlyTestSmall01", Some(&[]), FormatPreset::Best);
+        assert_eq!(empty["selectedIndices"], serde_json::json!([]));
+        assert_eq!(empty["preset"], "best");
+    }
+
+    #[test]
+    fn playlist_id_args_send_only_the_camel_case_playlist_id() {
+        let args = playlist_id_args("PLfetchlyTestSmall01");
+        assert_eq!(
+            args,
+            serde_json::json!({ "playlistId": "PLfetchlyTestSmall01" })
+        );
+        let object = args.as_object().unwrap();
+        assert_eq!(object.len(), 1);
+        assert!(!object.contains_key("playlist_id"));
     }
 
     fn sample_playlist_info() -> PlaylistInfo {
