@@ -23,7 +23,10 @@ pub mod media;
 pub mod settings;
 
 pub use app::AppInfo;
-pub use download::{DownloadJob, DownloadStage, DownloadStatus, PlaylistSummary};
+pub use download::{
+    DownloadJob, DownloadStage, DownloadStatus, PlannedItem, PlaylistPlan, PlaylistSkipReason,
+    PlaylistSummary, SkippedItem,
+};
 pub use error::{ApiError, ErrorCode};
 pub use events::{
     DownloadProgressEvent, DownloadStateEvent, EVENT_DOWNLOAD_PROGRESS, EVENT_DOWNLOAD_STATE,

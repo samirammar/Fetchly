@@ -4,6 +4,7 @@
 pub mod download_manager;
 pub mod engine_manager;
 pub mod output_planner;
+pub mod playlist_planner;
 pub mod settings_service;
 
 pub use download_manager::{
@@ -17,5 +18,9 @@ pub use engine_manager::{
 pub use output_planner::{
     BASE_OUTPUT_TEMPLATE, DuplicateCheck, DuplicateReason, OutputPlannerError, PlannedOutput,
     PlannedTemplate, check_duplicate_in_repositories, plan_output_template,
+};
+pub use playlist_planner::{
+    PlaylistPlanError, plan_playlist, playlist_entry_output_template,
+    playlist_entry_output_template_with_conflict, verify_plan_within_root,
 };
 pub use settings_service::{SettingsError, SettingsService, validate_settings};

@@ -450,7 +450,13 @@ pub fn validate_dest_dir(raw: &Path) -> Result<PathBuf, DownloadRequestError> {
     Ok(normalized)
 }
 
-fn validate_output_template(template: &str) -> Result<(), DownloadRequestError> {
+/// Validates a core-supplied output template against the T-302 template
+/// contract (single relative filename, length cap, T-302 allowed placeholders,
+/// required `%(ext)s`, no path separators/`..`/forbidden literal characters).
+///
+/// Exposed for core planners (T-401 playlist planning) so generated templates
+/// are validated authoritatively without spawning any process.
+pub fn validate_output_template(template: &str) -> Result<(), DownloadRequestError> {
     if template.is_empty() {
         return Err(DownloadRequestError::OutputTemplateEmpty);
     }

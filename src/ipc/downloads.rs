@@ -7,6 +7,8 @@
 //! - `downloads_list` with no arguments
 //! - `download_pause` / `download_resume` / `download_cancel` / `download_retry`
 //!   with `{ "jobId": "<uuid>" }`
+//! - `playlist_plan` with `{ "playlist": { ... }, "selectedIndices": [...], "preset": "720p" }`
+//!   (`selectedIndices` is omitted for the whole playlist)
 //!
 //! Event names and payloads are the fixed contract in
 //! `fetchly_shared::events` (`download://progress`, `download://state`,
@@ -23,7 +25,8 @@
 
 use fetchly_shared::{
     ApiError, DownloadJob, DownloadProgressEvent, DownloadStateEvent, EVENT_DOWNLOAD_PROGRESS,
-    EVENT_DOWNLOAD_STATE, EVENT_PLAYLIST_SUMMARY, ErrorCode, FormatPreset, PlaylistSummaryEvent,
+    EVENT_DOWNLOAD_STATE, EVENT_PLAYLIST_SUMMARY, ErrorCode, FormatPreset, PlaylistInfo,
+    PlaylistPlan, PlaylistSummaryEvent,
 };
 
 use super::invoke_json;
@@ -40,6 +43,8 @@ pub const COMMAND_DOWNLOAD_RESUME: &str = "download_resume";
 pub const COMMAND_DOWNLOAD_CANCEL: &str = "download_cancel";
 /// Tauri command name: retry a failed/canceled job (`download_retry`).
 pub const COMMAND_DOWNLOAD_RETRY: &str = "download_retry";
+/// Tauri command name: dry-run playlist plan preview (`playlist_plan`).
+pub const COMMAND_PLAYLIST_PLAN: &str = "playlist_plan";
 
 /// Maximum length of an event identifier accepted from the event bus.
 const MAX_EVENT_ID_BYTES: usize = 128;
@@ -67,6 +72,55 @@ pub fn download_start_single_args(
 /// Tauri exposes Rust's `job_id` parameter as the camelCase JSON key `jobId`.
 pub fn download_job_id_args(job_id: &str) -> serde_json::Value {
     serde_json::json!({ "jobId": job_id })
+}
+
+/// Builds the argument object for `playlist_plan` (T-401 dry-run preview).
+///
+/// Tauri exposes Rust's `selected_indices` parameter as `selectedIndices`; the
+/// field is omitted when downloading the whole playlist. Only playlist
+/// metadata, an optional list of original entry indexes, and the preset wire
+/// value are sent — never paths, templates, or engine options.
+pub fn playlist_plan_args(
+    playlist: &PlaylistInfo,
+    selected_indices: Option<&[u32]>,
+    preset: FormatPreset,
+) -> serde_json::Value {
+    let mut args = serde_json::Map::new();
+    args.insert(
+        "playlist".to_owned(),
+        serde_json::to_value(playlist).unwrap_or(serde_json::Value::Null),
+    );
+    args.insert(
+        "preset".to_owned(),
+        serde_json::Value::String(preset.as_str().to_owned()),
+    );
+    if let Some(indices) = selected_indices {
+        args.insert(
+            "selectedIndices".to_owned(),
+            serde_json::Value::Array(
+                indices
+                    .iter()
+                    .map(|index| serde_json::Value::from(*index))
+                    .collect(),
+            ),
+        );
+    }
+    serde_json::Value::Object(args)
+}
+
+/// Invokes `playlist_plan` with flat playlist metadata and an optional partial
+/// selection of original entry indexes, returning a dry-run plan. No job,
+/// file, database write, or engine process is created by the preview.
+pub async fn playlist_plan(
+    playlist: &PlaylistInfo,
+    selected_indices: Option<&[u32]>,
+    preset: FormatPreset,
+) -> Result<PlaylistPlan, ApiError> {
+    invoke_json(
+        COMMAND_PLAYLIST_PLAN,
+        Some(playlist_plan_args(playlist, selected_indices, preset)),
+    )
+    .await
 }
 
 /// Invokes `download_start_single` with a video ID or supported YouTube URL and
@@ -508,6 +562,64 @@ mod tests {
         assert_eq!(COMMAND_DOWNLOAD_RESUME, "download_resume");
         assert_eq!(COMMAND_DOWNLOAD_CANCEL, "download_cancel");
         assert_eq!(COMMAND_DOWNLOAD_RETRY, "download_retry");
+        assert_eq!(COMMAND_PLAYLIST_PLAN, "playlist_plan");
+    }
+
+    fn sample_playlist_info() -> PlaylistInfo {
+        use fetchly_shared::{PlaylistEntry, PlaylistInfo};
+
+        PlaylistInfo {
+            id: "PLfetchlyTestSmall01".into(),
+            title: "Public Domain Short Films".into(),
+            channel: Some("Public Domain Stuff".into()),
+            item_count: 2,
+            entries: vec![
+                PlaylistEntry {
+                    video_id: Some("B-yqjttO1_Q".into()),
+                    index: 1,
+                    title: "The Private Life of a Cat (1947)".into(),
+                    channel: None,
+                    duration_seconds: Some(1322),
+                    available: true,
+                    unavailable_reason: None,
+                },
+                PlaylistEntry {
+                    video_id: None,
+                    index: 2,
+                    title: "[Deleted video]".into(),
+                    channel: None,
+                    duration_seconds: None,
+                    available: false,
+                    unavailable_reason: Some("deleted".into()),
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn playlist_plan_args_send_only_metadata_selection_and_preset() {
+        let playlist = sample_playlist_info();
+        let whole = playlist_plan_args(&playlist, None, FormatPreset::P720);
+        let object = whole.as_object().expect("args object");
+        assert_eq!(object.len(), 2);
+        assert_eq!(object["preset"], "720p");
+        assert_eq!(object["playlist"]["id"], "PLfetchlyTestSmall01");
+        assert_eq!(object["playlist"]["entries"][0]["videoId"], "B-yqjttO1_Q");
+        assert!(object.get("selectedIndices").is_none());
+        assert!(!object.contains_key("selected_indices"));
+        assert!(!object.contains_key("downloadRoot"));
+        assert!(!object.contains_key("destDir"));
+        assert!(!object.contains_key("outputTemplate"));
+        assert!(!object.contains_key("ffmpegPath"));
+
+        let partial = playlist_plan_args(&playlist, Some(&[3, 1]), FormatPreset::AudioM4a);
+        assert_eq!(partial["preset"], "audioM4a");
+        assert_eq!(partial["selectedIndices"], serde_json::json!([3, 1]));
+        assert_eq!(partial.as_object().unwrap().len(), 3);
+
+        let empty_selection = playlist_plan_args(&playlist, Some(&[]), FormatPreset::Best);
+        assert_eq!(empty_selection["selectedIndices"], serde_json::json!([]));
+        assert_eq!(empty_selection["preset"], "best");
     }
 
     #[test]

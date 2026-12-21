@@ -20,7 +20,8 @@ use crate::database::DatabaseError;
 use crate::domain::download_state::DownloadStateError;
 use crate::domain::youtube_url::YouTubeUrlError;
 use crate::services::{
-    DownloadManagerError, DuplicateReason, EngineError, OutputPlannerError, SettingsError,
+    DownloadManagerError, DuplicateReason, EngineError, OutputPlannerError, PlaylistPlanError,
+    SettingsError,
 };
 
 fn duplicate_download_api_error(reason: DuplicateReason) -> ApiError {
@@ -298,6 +299,33 @@ impl From<OutputPlannerError> for ApiError {
                 );
                 ApiError::new(code)
             }
+        }
+    }
+}
+
+impl From<PlaylistPlanError> for ApiError {
+    fn from(error: PlaylistPlanError) -> Self {
+        match error {
+            PlaylistPlanError::InvalidInput { field, reason } => {
+                tracing::warn!(field, reason, "playlist planner rejected input");
+                ApiError::new(ErrorCode::InvalidInput).with_details(format!("{field}: {reason}"))
+            }
+            PlaylistPlanError::PathOutsideRoot => {
+                tracing::warn!(
+                    reason = "path_outside_root",
+                    "playlist planner rejected a path outside the download root"
+                );
+                ApiError::new(ErrorCode::PathOutsideRoot)
+                    .with_details("path: generated path escapes the download root")
+            }
+            PlaylistPlanError::InvalidOutputTemplate => {
+                tracing::error!(
+                    reason = "invalid_output_template",
+                    "playlist planner generated an invalid output template"
+                );
+                ApiError::new(ErrorCode::Internal)
+            }
+            PlaylistPlanError::OutputPlanner(planner_error) => planner_error.into(),
         }
     }
 }
@@ -1044,6 +1072,40 @@ mod tests {
         .into();
         assert_eq!(error.code, ErrorCode::Internal);
         assert_eq!(error.details, None);
+    }
+
+    #[test]
+    fn playlist_plan_errors_map_to_safe_api_errors_without_paths_or_titles() {
+        let error: ApiError = PlaylistPlanError::InvalidInput {
+            field: "entry",
+            reason: "playlist entry indexes must be unique",
+        }
+        .into();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(error.message_key, "invalid_input");
+        assert_eq!(
+            error.details.as_deref(),
+            Some("entry: playlist entry indexes must be unique")
+        );
+
+        let error: ApiError = PlaylistPlanError::PathOutsideRoot.into();
+        assert_eq!(error.code, ErrorCode::PathOutsideRoot);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("path: generated path escapes the download root")
+        );
+
+        let error: ApiError = PlaylistPlanError::InvalidOutputTemplate.into();
+        assert_eq!(error.code, ErrorCode::Internal);
+        assert_eq!(error.details, None);
+
+        let error: ApiError =
+            PlaylistPlanError::OutputPlanner(OutputPlannerError::InvalidPlaylistId).into();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("playlist_id: YouTube playlist ID is invalid")
+        );
     }
 
     #[test]

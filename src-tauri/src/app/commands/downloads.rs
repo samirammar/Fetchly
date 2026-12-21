@@ -11,12 +11,16 @@
 //! snake_case Rust parameters): `videoIdOrUrl`, `preset`, and `jobId`.
 
 use fetchly_shared::media::is_valid_video_id;
-use fetchly_shared::{ApiError, DownloadJob, ErrorCode, FormatPreset};
+use fetchly_shared::{ApiError, DownloadJob, ErrorCode, FormatPreset, PlaylistInfo, PlaylistPlan};
 use tauri::State;
 
 use crate::app::state::AppState;
 use crate::domain::youtube_url::parse_youtube_url;
+use crate::repositories::{
+    DownloadsRepository, LibraryRepository, SqliteDownloadsRepository, SqliteLibraryRepository,
+};
 use crate::services::download_manager::{DownloadManager, NewDownloadJob};
+use crate::services::playlist_planner;
 
 /// Tauri command name: start a single-video download (`download_start_single`).
 pub const COMMAND_DOWNLOAD_START_SINGLE: &str = "download_start_single";
@@ -30,6 +34,8 @@ pub const COMMAND_DOWNLOAD_RESUME: &str = "download_resume";
 pub const COMMAND_DOWNLOAD_CANCEL: &str = "download_cancel";
 /// Tauri command name: retry a failed/canceled job (`download_retry`).
 pub const COMMAND_DOWNLOAD_RETRY: &str = "download_retry";
+/// Tauri command name: dry-run playlist plan preview (`playlist_plan`).
+pub const COMMAND_PLAYLIST_PLAN: &str = "playlist_plan";
 
 /// Resolves a video ID or supported YouTube URL to a canonical 11-character
 /// YouTube video ID.
@@ -172,6 +178,70 @@ pub async fn retry_download(
     downloads.retry(job_id).await.map_err(ApiError::from)
 }
 
+/// Testable helper: builds a dry-run [`PlaylistPlan`] for caller-provided flat
+/// playlist metadata and an optional partial selection of original entry
+/// indices (T-401).
+///
+/// Read-only by contract: it reads settings (for the core-managed download
+/// root), persisted jobs, and library records only — it never writes to
+/// SQLite, emits no events, creates no jobs, creates no files/directories, and
+/// spawns no engine process (playlist metadata is supplied by the caller,
+/// typically from `youtube_playlist_info`). All validation and skip/naming
+/// rules are authoritative in the pure planner; the UI never sends paths,
+/// templates, or raw engine options.
+pub async fn plan_playlist_preview(
+    state: &AppState,
+    playlist: &PlaylistInfo,
+    selected_indices: Option<&[u32]>,
+    preset: &str,
+) -> Result<PlaylistPlan, ApiError> {
+    let preset = parse_quality_preset(preset)?;
+    let settings = state.settings().load().await.map_err(ApiError::from)?;
+    let download_root = state.paths().resolve_download_dir(&settings);
+    let downloads = SqliteDownloadsRepository::new(state.pool().clone())
+        .list()
+        .await
+        .map_err(ApiError::from)?;
+    let library_items = SqliteLibraryRepository::new(state.pool().clone())
+        .list()
+        .await
+        .map_err(ApiError::from)?;
+    let plan = playlist_planner::plan_playlist(
+        playlist,
+        selected_indices,
+        preset,
+        &download_root,
+        &downloads,
+        &library_items,
+        |path| {
+            std::fs::metadata(path)
+                .map(|metadata| metadata.is_file())
+                .unwrap_or(false)
+        },
+    )
+    .map_err(ApiError::from)?;
+    playlist_planner::verify_plan_within_root(&download_root, &plan).map_err(ApiError::from)?;
+    Ok(plan)
+}
+
+/// Returns a dry-run download plan for a playlist selection without creating
+/// jobs, modifying the database, starting any process, or creating files.
+#[tauri::command]
+pub async fn playlist_plan(
+    state: State<'_, AppState>,
+    playlist: PlaylistInfo,
+    selected_indices: Option<Vec<u32>>,
+    preset: String,
+) -> Result<PlaylistPlan, ApiError> {
+    plan_playlist_preview(
+        state.inner(),
+        &playlist,
+        selected_indices.as_deref(),
+        &preset,
+    )
+    .await
+}
+
 /// Starts a single-video download from a YouTube video ID or supported URL at
 /// the chosen quality preset, returning the initial persisted job snapshot.
 #[tauri::command]
@@ -278,6 +348,7 @@ mod tests {
         assert_eq!(COMMAND_DOWNLOAD_RESUME, "download_resume");
         assert_eq!(COMMAND_DOWNLOAD_CANCEL, "download_cancel");
         assert_eq!(COMMAND_DOWNLOAD_RETRY, "download_retry");
+        assert_eq!(COMMAND_PLAYLIST_PLAN, "playlist_plan");
     }
 
     #[test]
@@ -597,5 +668,152 @@ mod tests {
             assert_eq!(parse_quality_preset(wire).unwrap(), preset);
         }
         assert_eq!(expected.len(), FormatPreset::ALL.len());
+    }
+
+    fn sample_playlist_info() -> PlaylistInfo {
+        use fetchly_shared::PlaylistEntry;
+
+        PlaylistInfo {
+            id: "PLfetchlyTestSmall01".into(),
+            title: "Public Domain Short Films".into(),
+            channel: None,
+            item_count: 3,
+            entries: vec![
+                PlaylistEntry {
+                    video_id: Some("dQw4w9WgXcQ".into()),
+                    index: 1,
+                    title: "First".into(),
+                    channel: None,
+                    duration_seconds: Some(10),
+                    available: true,
+                    unavailable_reason: None,
+                },
+                PlaylistEntry {
+                    video_id: None,
+                    index: 2,
+                    title: "[Deleted video]".into(),
+                    channel: None,
+                    duration_seconds: None,
+                    available: false,
+                    unavailable_reason: Some("deleted".into()),
+                },
+                PlaylistEntry {
+                    video_id: Some("jNQXAC9IVRw".into()),
+                    index: 3,
+                    title: "Third".into(),
+                    channel: None,
+                    duration_seconds: None,
+                    available: true,
+                    unavailable_reason: None,
+                },
+            ],
+        }
+    }
+
+    #[tokio::test]
+    async fn playlist_plan_preview_returns_plan_without_creating_jobs_or_mutating_state() {
+        let state = test_state().await;
+        let playlist = sample_playlist_info();
+
+        let plan = plan_playlist_preview(&state, &playlist, None, "720p")
+            .await
+            .expect("preview plan");
+        assert_eq!(plan.playlist_id, "PLfetchlyTestSmall01");
+        assert_eq!(
+            plan.folder_name,
+            "Public Domain Short Films [PLfetchlyTestSmall01]"
+        );
+        assert_eq!(plan.preset, FormatPreset::P720);
+        assert_eq!(plan.planned_count, 2);
+        assert_eq!(plan.skipped_count, 1);
+        assert_eq!(plan.total_selected, 3);
+        assert_eq!(plan.items[0].file_name, "001 - First [dQw4w9WgXcQ].mp4");
+        assert_eq!(plan.items[1].file_name, "003 - Third [jNQXAC9IVRw].mp4");
+        assert_eq!(
+            plan.skipped[0].reason,
+            fetchly_shared::PlaylistSkipReason::Unavailable
+        );
+        assert_eq!(
+            plan.skipped[0].unavailable_reason.as_deref(),
+            Some("deleted")
+        );
+
+        let value = serde_json::to_value(&plan).unwrap();
+        assert_eq!(value["playlistId"], "PLfetchlyTestSmall01");
+        assert_eq!(
+            value["folderName"],
+            "Public Domain Short Films [PLfetchlyTestSmall01]"
+        );
+        assert_eq!(
+            value["items"][0]["outputTemplate"],
+            "001 - %(title)s [%(id)s].%(ext)s"
+        );
+        assert_eq!(value["skipped"][0]["reason"], "unavailable");
+        assert!(value.get("downloadRoot").is_none());
+
+        let partial = plan_playlist_preview(&state, &playlist, Some(&[3]), "audioM4a")
+            .await
+            .expect("partial plan");
+        assert_eq!(partial.total_selected, 1);
+        assert_eq!(partial.planned_count, 1);
+        assert_eq!(partial.skipped_count, 0);
+        assert_eq!(partial.items[0].index, 3);
+        assert_eq!(partial.items[0].file_name, "003 - Third [jNQXAC9IVRw].m4a");
+
+        assert!(list_downloads(state.downloads()).await.unwrap().is_empty());
+        state.pool().close().await;
+    }
+
+    #[tokio::test]
+    async fn playlist_plan_preview_validates_preset_and_metadata_with_static_errors() {
+        let state = test_state().await;
+        let playlist = sample_playlist_info();
+
+        let error = plan_playlist_preview(&state, &playlist, None, "4k")
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("preset: unknown quality preset")
+        );
+
+        let mut bad_id = playlist.clone();
+        bad_id.id = "short".into();
+        let error = plan_playlist_preview(&state, &bad_id, None, "720p")
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("playlist_id: YouTube playlist ID is invalid")
+        );
+        let serialized = serde_json::to_string(&error).unwrap();
+        assert!(!serialized.contains("short"));
+
+        let mut zero_index = playlist.clone();
+        zero_index.entries[0].index = 0;
+        let error = plan_playlist_preview(&state, &zero_index, None, "720p")
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("entry: playlist entry index must be at least 1")
+        );
+
+        let mut duplicate_index = playlist.clone();
+        duplicate_index.entries[2].index = 1;
+        let error = plan_playlist_preview(&state, &duplicate_index, None, "720p")
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("entry: playlist entry indexes must be unique")
+        );
+
+        assert!(list_downloads(state.downloads()).await.unwrap().is_empty());
+        state.pool().close().await;
     }
 }

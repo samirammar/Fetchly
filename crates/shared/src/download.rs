@@ -173,6 +173,132 @@ pub struct PlaylistSummary {
     pub updated_at: String,
 }
 
+/// Why a playlist entry was skipped during planning (T-401).
+///
+/// Every skipped item carries one of these stable reasons so the UI can explain
+/// why an item will not be downloaded. Wire values are camelCase.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PlaylistSkipReason {
+    /// The source metadata marks the entry unavailable (deleted/private/
+    /// unavailable) and it cannot be downloaded.
+    Unavailable,
+    /// The entry is known to be a live stream, which v1 does not download.
+    ///
+    /// Flat playlist metadata currently has no per-entry live flag, so this
+    /// reason is only produced when the metadata explicitly reports a live
+    /// availability reason; live rejection otherwise remains authoritative at
+    /// download time (`liveUnsupported`).
+    LiveUnsupported,
+    /// The entry has no valid 11-character YouTube video ID.
+    MissingVideoId,
+    /// Another earlier entry in the same selection has the same video ID; the
+    /// first occurrence is kept and later occurrences are skipped.
+    DuplicateInPlaylist,
+    /// An available library record with an existing file already holds the
+    /// video.
+    AlreadyInLibrary,
+    /// A queued, running, or paused download job already exists for the video.
+    ActiveDownload,
+    /// A completed download job with an existing file already exists for the
+    /// video.
+    CompletedDownload,
+}
+
+/// One playlist entry excluded from a download plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkippedItem {
+    /// 1-based original playlist index of the skipped entry.
+    pub index: u32,
+    /// Validated video ID when the entry exposed one; `None` when missing or
+    /// invalid. Invalid IDs are never echoed back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_id: Option<String>,
+    /// Entry title from playlist metadata (may be empty or a placeholder such
+    /// as `[Deleted video]`).
+    #[serde(default)]
+    pub title: String,
+    /// Stable reason the entry is skipped.
+    pub reason: PlaylistSkipReason,
+    /// Short, sanitized metadata reason for unavailable/live skips (for
+    /// example `deleted`, `private`, `unavailable`, `missing_id`, or `live`);
+    /// never raw engine text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable_reason: Option<String>,
+    /// Original index of the first occurrence of the same video ID when
+    /// `reason == DuplicateInPlaylist`; `None` otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duplicate_of_index: Option<u32>,
+}
+
+/// One entry that will be downloaded by a playlist plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlannedItem {
+    /// 1-based original playlist index (preserved for partial selections;
+    /// numbering gaps are allowed).
+    pub index: u32,
+    /// Validated 11-character YouTube video ID.
+    pub video_id: String,
+    /// Entry title from flat playlist metadata; the actual download resolves
+    /// the final title.
+    #[serde(default)]
+    pub title: String,
+    /// Channel/uploader name when the flat metadata provides one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    /// Duration in whole seconds when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duration_seconds: Option<u32>,
+    /// Sanitized predicted file name inside the playlist folder, using the
+    /// preset's default extension (`.mp4` or `.m4a`). The engine resolves the
+    /// final title/extension and T-304 conflict handling may add a ` (N)`
+    /// suffix at download time.
+    pub file_name: String,
+    /// Core-managed T-302-safe output template for this entry (for example
+    /// `001 - %(title)s [%(id)s].%(ext)s`). The UI must never send templates
+    /// back to the core.
+    pub output_template: String,
+}
+
+/// Dry-run download plan for a playlist selection (T-401).
+///
+/// Contains only safe relative names inside the core-managed download root;
+/// the absolute root is never included. The plan is read-only and does not
+/// create jobs or files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaylistPlan {
+    /// Validated YouTube playlist ID.
+    pub playlist_id: String,
+    /// Playlist title from metadata; empty string when unavailable.
+    #[serde(default)]
+    pub playlist_title: String,
+    /// Sanitized playlist folder name `<Playlist title> [<playlist_id>]`
+    /// relative to the download root.
+    pub folder_name: String,
+    /// Requested quality preset applied to every planned item.
+    #[serde(default)]
+    pub preset: FormatPreset,
+    /// Items that will be downloaded, preserving original playlist order.
+    #[serde(default)]
+    pub items: Vec<PlannedItem>,
+    /// Entries that will be skipped, preserving original playlist order.
+    #[serde(default)]
+    pub skipped: Vec<SkippedItem>,
+    /// Number of entries considered after applying the selection; equals
+    /// `planned_count + skipped_count`.
+    #[serde(default)]
+    pub total_selected: u32,
+    /// Number of planned items (`items.len()`).
+    #[serde(default)]
+    pub planned_count: u32,
+    /// Number of skipped entries (`skipped.len()`).
+    #[serde(default)]
+    pub skipped_count: u32,
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
@@ -322,5 +448,96 @@ mod tests {
             "processing"
         );
         assert_eq!(DownloadStage::default(), DownloadStage::Downloading);
+    }
+
+    #[test]
+    fn playlist_skip_reason_values_serialize_camel_case() {
+        for (reason, wire) in [
+            (PlaylistSkipReason::Unavailable, "unavailable"),
+            (PlaylistSkipReason::LiveUnsupported, "liveUnsupported"),
+            (PlaylistSkipReason::MissingVideoId, "missingVideoId"),
+            (
+                PlaylistSkipReason::DuplicateInPlaylist,
+                "duplicateInPlaylist",
+            ),
+            (PlaylistSkipReason::AlreadyInLibrary, "alreadyInLibrary"),
+            (PlaylistSkipReason::ActiveDownload, "activeDownload"),
+            (PlaylistSkipReason::CompletedDownload, "completedDownload"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(reason).unwrap(),
+                Value::String(wire.into())
+            );
+            let parsed: PlaylistSkipReason = serde_json::from_str(&format!("\"{wire}\"")).unwrap();
+            assert_eq!(parsed, reason);
+        }
+    }
+
+    #[test]
+    fn playlist_plan_roundtrips_with_camel_case_and_omits_absent_fields() {
+        let plan = PlaylistPlan {
+            playlist_id: "PLfetchlyTestSmall01".into(),
+            playlist_title: "Public Domain Short Films".into(),
+            folder_name: "Public Domain Short Films [PLfetchlyTestSmall01]".into(),
+            preset: FormatPreset::P720,
+            items: vec![PlannedItem {
+                index: 1,
+                video_id: "dQw4w9WgXcQ".into(),
+                title: "Example video".into(),
+                channel: Some("Example channel".into()),
+                duration_seconds: Some(213),
+                file_name: "001 - Example video [dQw4w9WgXcQ].mp4".into(),
+                output_template: "001 - %(title)s [%(id)s].%(ext)s".into(),
+            }],
+            skipped: vec![SkippedItem {
+                index: 2,
+                video_id: None,
+                title: "[Deleted video]".into(),
+                reason: PlaylistSkipReason::Unavailable,
+                unavailable_reason: Some("deleted".into()),
+                duplicate_of_index: None,
+            }],
+            total_selected: 2,
+            planned_count: 1,
+            skipped_count: 1,
+        };
+        let value = serde_json::to_value(&plan).unwrap();
+        assert_eq!(value["playlistId"], "PLfetchlyTestSmall01");
+        assert_eq!(value["playlistTitle"], "Public Domain Short Films");
+        assert_eq!(
+            value["folderName"],
+            "Public Domain Short Films [PLfetchlyTestSmall01]"
+        );
+        assert_eq!(value["preset"], "720p");
+        assert_eq!(value["items"][0]["videoId"], "dQw4w9WgXcQ");
+        assert_eq!(value["items"][0]["durationSeconds"], 213);
+        assert_eq!(
+            value["items"][0]["outputTemplate"],
+            "001 - %(title)s [%(id)s].%(ext)s"
+        );
+        assert_eq!(value["skipped"][0]["reason"], "unavailable");
+        assert_eq!(value["skipped"][0]["unavailableReason"], "deleted");
+        assert!(value["skipped"][0].get("videoId").is_none());
+        assert!(value["skipped"][0].get("duplicateOfIndex").is_none());
+        assert_eq!(value["totalSelected"], 2);
+        assert_eq!(value["plannedCount"], 1);
+        assert_eq!(value["skippedCount"], 1);
+        assert!(value.get("downloadRoot").is_none());
+        assert!(value.get("destDir").is_none());
+        assert_eq!(serde_json::from_value::<PlaylistPlan>(value).unwrap(), plan);
+
+        let sparse: PlaylistPlan = serde_json::from_value(json!({
+            "playlistId": "PLfetchlyTestSmall01",
+            "folderName": "Folder [PLfetchlyTestSmall01]",
+            "extraField": true
+        }))
+        .unwrap();
+        assert_eq!(sparse.playlist_title, "");
+        assert_eq!(sparse.preset, FormatPreset::Best);
+        assert!(sparse.items.is_empty());
+        assert!(sparse.skipped.is_empty());
+        assert_eq!(sparse.total_selected, 0);
+        assert_eq!(sparse.planned_count, 0);
+        assert_eq!(sparse.skipped_count, 0);
     }
 }
