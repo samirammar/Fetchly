@@ -16,6 +16,7 @@ pub mod services;
 use tauri::Manager;
 
 use crate::app::AppState;
+use crate::app::commands::downloads as downloads_commands;
 use crate::app::commands::system as system_commands;
 use crate::app::commands::youtube as youtube_commands;
 
@@ -44,6 +45,12 @@ pub fn run() {
             youtube_commands::youtube_video_info,
             youtube_commands::youtube_playlist_info,
             youtube_commands::youtube_search,
+            downloads_commands::download_start_single,
+            downloads_commands::downloads_list,
+            downloads_commands::download_pause,
+            downloads_commands::download_resume,
+            downloads_commands::download_cancel,
+            downloads_commands::download_retry,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

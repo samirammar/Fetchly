@@ -21,6 +21,10 @@ use fetchly_shared::{
     SearchResult, SettingsPatch, VideoInfo,
 };
 
+pub mod downloads;
+#[allow(unused_imports)]
+pub use downloads::*;
+
 /// Tauri command name for `app_info`.
 pub const COMMAND_APP_INFO: &str = "app_info";
 /// Tauri command name for `settings_get`.
