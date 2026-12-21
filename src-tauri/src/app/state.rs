@@ -12,7 +12,8 @@ use crate::database::{DatabaseError, initialize_app_database};
 use crate::repositories::SqliteSettingsRepository;
 use crate::services::{
     DEFAULT_SUMMARY_INTERVAL, DownloadManager, EngineManager, JobEventObserver, LibraryService,
-    PlaylistDownloadService, PlaylistSummaryTracker, SettingsError, SettingsService,
+    NotificationService, PlaylistDownloadService, PlaylistSummaryTracker, SettingsError,
+    SettingsService,
 };
 
 /// Display name reported by the `app_info` command.
@@ -54,6 +55,7 @@ pub struct AppState {
     engines: EngineManager,
     downloads: DownloadManager,
     playlist_tracker: Arc<PlaylistSummaryTracker>,
+    notifications: NotificationService,
     events: Arc<dyn EventEmitter>,
     paths: AppPaths,
     app_info: AppInfo,
@@ -118,6 +120,7 @@ impl AppState {
             engines: EngineManager::production(),
             downloads,
             playlist_tracker,
+            notifications: NotificationService::new(),
             events,
             paths,
             app_info,
@@ -173,6 +176,7 @@ impl AppState {
             engines,
             downloads,
             playlist_tracker,
+            notifications: NotificationService::new(),
             events,
             paths,
             app_info,
@@ -221,6 +225,11 @@ impl AppState {
     /// Shared playlist summary event tracker (T-402).
     pub fn playlist_tracker(&self) -> Arc<PlaylistSummaryTracker> {
         Arc::clone(&self.playlist_tracker)
+    }
+
+    /// Download notification decision service (T-604).
+    pub fn notifications(&self) -> &NotificationService {
+        &self.notifications
     }
 
     /// Structured event emitter.

@@ -1,9 +1,10 @@
-//! Configuration tests for T-003/T-206/T-601: CSP must allow the official
+//! Configuration tests for T-003/T-206/T-601/T-604: CSP must allow the official
 //! YouTube embed frame and `i.ytimg.com` thumbnails without opening the app to
 //! arbitrary scripts/frames, and Tauri capabilities must stay least privilege
-//! (the opener is scoped to validated YouTube watch URLs only and Settings only
-//! receives the minimal `dialog:allow-open` picker permission). These tests
-//! only read local files.
+//! (the opener is scoped to validated YouTube watch URLs only, Settings only
+//! receives the minimal `dialog:allow-open` picker permission, and
+//! notifications receive only the exact notify/permission/listener commands
+//! used by the T-604 host). These tests only read local files.
 
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
@@ -197,8 +198,16 @@ fn capabilities_stay_least_privilege() {
     }
     assert_eq!(
         plain_permissions,
-        vec!["core:default", "dialog:allow-open"],
-        "plain permissions must stay core defaults plus the minimal dialog open picker permission"
+        vec![
+            "core:default",
+            "dialog:allow-open",
+            "notification:allow-notify",
+            "notification:allow-is-permission-granted",
+            "notification:allow-request-permission",
+            "notification:allow-register-listener",
+            "notification:allow-remove-listener",
+        ],
+        "plain permissions must stay core defaults plus the minimal dialog picker and notification permissions"
     );
     assert_eq!(
         scoped_permissions.len(),
@@ -247,6 +256,21 @@ fn capabilities_stay_least_privilege() {
         vec!["allow-open"],
         "dialogs are limited to the open picker only (no save/message/default permissions)"
     );
+    let notification_permissions: Vec<&str> = all_names
+        .iter()
+        .filter_map(|name| name.strip_prefix("notification:"))
+        .collect();
+    assert_eq!(
+        notification_permissions,
+        vec![
+            "allow-notify",
+            "allow-is-permission-granted",
+            "allow-request-permission",
+            "allow-register-listener",
+            "allow-remove-listener",
+        ],
+        "notifications are limited to displaying, permission check/request, and tap listener registration"
+    );
     for forbidden in [
         "fs:",
         "shell:",
@@ -264,6 +288,19 @@ fn capabilities_stay_least_privilege() {
         "dialog:allow-ask",
         "dialog:allow-confirm",
         "dialog:allow-open-url",
+        "notification:default",
+        "notification:allow-register-action-types",
+        "notification:allow-batch",
+        "notification:allow-cancel",
+        "notification:allow-get-active",
+        "notification:allow-get-pending",
+        "notification:allow-check-permissions",
+        "notification:allow-show",
+        "notification:allow-list-channels",
+        "notification:allow-create-channel",
+        "notification:allow-delete-channel",
+        "notification:allow-remove-active",
+        "notification:allow-permission-state",
     ] {
         assert!(
             !all_names.iter().any(|name| name.starts_with(forbidden)),

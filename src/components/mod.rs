@@ -14,6 +14,7 @@ pub mod modal;
 pub mod progress_bar;
 pub mod skeleton;
 pub mod spinner;
+pub mod toast;
 
 pub use button::{Button, ButtonSize, ButtonVariant};
 pub use empty_state::EmptyState;
@@ -23,3 +24,4 @@ pub use modal::Modal;
 pub use progress_bar::ProgressBar;
 pub use skeleton::{Skeleton, SkeletonVariant};
 pub use spinner::{Spinner, SpinnerSize};
+pub use toast::ToastHost;

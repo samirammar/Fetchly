@@ -14,11 +14,12 @@
 #![allow(dead_code)]
 
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use fetchly_shared::media::{is_valid_playlist_id, is_valid_video_id};
 use fetchly_shared::{
-    ApiError, AppInfo, AppSettings, EngineStatus, ErrorCode, ParsedYouTubeUrl, PlaylistInfo,
-    SearchResult, SettingsPatch, VideoInfo,
+    ApiError, AppInfo, AppSettings, DownloadJob, DownloadStatus, EngineStatus, ErrorCode,
+    ParsedYouTubeUrl, PlaylistInfo, PlaylistSummary, SearchResult, SettingsPatch, VideoInfo,
 };
 
 pub mod downloads;
@@ -50,6 +51,15 @@ pub const COMMAND_YOUTUBE_SEARCH: &str = "youtube_search";
 pub const COMMAND_OPENER_OPEN_URL: &str = "plugin:opener|open_url";
 /// Tauri plugin command name for the dialog plugin `open` command (T-601).
 pub const COMMAND_DIALOG_OPEN: &str = "plugin:dialog|open";
+/// Tauri command name for the core notification decision service (T-604).
+pub const COMMAND_NOTIFICATION_DECIDE: &str = "notification_decide";
+/// Tauri plugin command name for showing a system notification (T-604).
+pub const COMMAND_NOTIFICATION_NOTIFY: &str = "plugin:notification|notify";
+/// Tauri plugin command name for checking notification permission (T-604).
+pub const COMMAND_NOTIFICATION_IS_PERMISSION_GRANTED: &str =
+    "plugin:notification|is_permission_granted";
+/// Tauri plugin command name for requesting notification permission (T-604).
+pub const COMMAND_NOTIFICATION_REQUEST_PERMISSION: &str = "plugin:notification|request_permission";
 /// Canonical YouTube watch URL prefix used for opener requests.
 pub const YOUTUBE_WATCH_URL_PREFIX: &str = "https://www.youtube.com/watch?v=";
 /// Canonical YouTube playlist URL prefix used for playlist metadata requests.
@@ -297,6 +307,437 @@ async fn invoke_dialog_open(directory: bool) -> Result<Option<String>, ApiError>
 #[cfg(not(target_arch = "wasm32"))]
 async fn invoke_dialog_open(_directory: bool) -> Result<Option<String>, ApiError> {
     Err(ApiError::new(ErrorCode::Internal))
+}
+
+/// Navigation target for a notification action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NotificationTarget {
+    /// Downloads page (queue/group view).
+    Downloads,
+    /// Library page (completed downloads).
+    Library,
+}
+
+impl NotificationTarget {
+    /// Stable wire token stored in notification `extra.target`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Downloads => "downloads",
+            Self::Library => "library",
+        }
+    }
+
+    /// Parses the wire token safely; unknown values yield `None`.
+    pub fn parse_wire(value: &str) -> Option<Self> {
+        match value {
+            "downloads" => Some(Self::Downloads),
+            "library" => Some(Self::Library),
+            _ => None,
+        }
+    }
+}
+
+/// In-app toast decision kind mirrored from the core notification service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ToastKind {
+    /// Single-video download started.
+    DownloadStarted,
+    /// Single-video download completed.
+    DownloadCompleted,
+    /// Single-video download failed.
+    DownloadFailed,
+    /// Playlist download group started.
+    PlaylistStarted,
+    /// Playlist download group completed successfully.
+    PlaylistCompleted,
+    /// Playlist download group finished partially.
+    PlaylistPartial,
+    /// Playlist download group failed.
+    PlaylistFailed,
+}
+
+/// OS system notification decision kind mirrored from the core service.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SystemNotificationKind {
+    /// Single-video download completed.
+    DownloadCompleted,
+    /// Single-video download failed.
+    DownloadFailed,
+    /// Playlist download group completed successfully.
+    PlaylistCompleted,
+    /// Playlist download group finished partially.
+    PlaylistPartial,
+    /// Playlist download group failed.
+    PlaylistFailed,
+}
+
+/// Aggregated playlist counters carried by playlist decisions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationCounts {
+    /// Total planned items (jobs + skipped).
+    #[serde(default)]
+    pub total: u32,
+    /// Completed jobs.
+    #[serde(default)]
+    pub completed: u32,
+    /// Failed jobs.
+    #[serde(default)]
+    pub failed: u32,
+    /// Canceled jobs.
+    #[serde(default)]
+    pub canceled: u32,
+    /// Skipped entries.
+    #[serde(default)]
+    pub skipped: u32,
+}
+
+/// One in-app toast decision decoded from the core.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToastNotice {
+    /// Dedupe/coalescing key unique per notification cycle.
+    pub id: String,
+    /// Visual/semantic kind.
+    pub kind: ToastKind,
+    /// Navigation target for notification actions.
+    pub target: NotificationTarget,
+    /// Sanitized, bounded display title when available.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Safe video identifier when available.
+    #[serde(default)]
+    pub video_id: Option<String>,
+    /// Safe playlist identifier when available.
+    #[serde(default)]
+    pub playlist_id: Option<String>,
+    /// Aggregated counts for playlist decisions.
+    #[serde(default)]
+    pub counts: Option<NotificationCounts>,
+    /// Stable error code for failed downloads.
+    #[serde(default)]
+    pub error_code: Option<ErrorCode>,
+}
+
+/// One optional OS system notification decision decoded from the core.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemNotification {
+    /// Dedupe key unique per notification cycle.
+    pub id: String,
+    /// Semantic kind used to build localized bounded title/body.
+    pub kind: SystemNotificationKind,
+    /// Navigation target when activated.
+    pub target: NotificationTarget,
+    /// Sanitized, bounded display title when available.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// Aggregated counts for playlist decisions.
+    #[serde(default)]
+    pub counts: Option<NotificationCounts>,
+    /// Stable error code for failed downloads.
+    #[serde(default)]
+    pub error_code: Option<ErrorCode>,
+}
+
+/// Decision returned by `notification_decide`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationDecision {
+    /// In-app toasts to enqueue.
+    #[serde(default)]
+    pub toasts: Vec<ToastNotice>,
+    /// Optional OS system notification.
+    #[serde(default)]
+    pub system: Option<SystemNotification>,
+}
+
+/// Stable camelCase wire string for a download status.
+pub const fn download_status_wire(status: DownloadStatus) -> &'static str {
+    match status {
+        DownloadStatus::Queued => "queued",
+        DownloadStatus::Running => "running",
+        DownloadStatus::Completed => "completed",
+        DownloadStatus::Failed => "failed",
+        DownloadStatus::Paused => "paused",
+        DownloadStatus::Canceled => "canceled",
+    }
+}
+
+/// Builds the safe structured `download` notification event payload from a
+/// job snapshot. Only identifiers, the bounded-safe title/status input, and a
+/// stable error code are sent; paths, templates, and raw engine output are
+/// never included.
+pub fn notification_download_event(job: &DownloadJob) -> serde_json::Value {
+    let mut event = serde_json::Map::new();
+    event.insert("kind".into(), "download".into());
+    event.insert("jobId".into(), job.id.clone().into());
+    event.insert("videoId".into(), job.video_id.clone().into());
+    if let Some(playlist_id) = job.playlist_id.as_deref().filter(|id| !id.is_empty()) {
+        event.insert("playlistId".into(), playlist_id.into());
+    }
+    event.insert("title".into(), job.title.clone().into());
+    event.insert("status".into(), download_status_wire(job.status).into());
+    if let Some(code) = job.error_code
+        && let Ok(wire) = serde_json::to_value(code)
+    {
+        event.insert("errorCode".into(), wire);
+    }
+    serde_json::Value::Object(event)
+}
+
+/// Builds the safe structured `playlistSummary` notification event payload
+/// from a group summary. Progress fraction and timestamps are intentionally
+/// omitted so progress-only summary ticks produce identical payloads that the
+/// UI forwarder and core aggregator can coalesce.
+pub fn notification_playlist_summary_event(summary: &PlaylistSummary) -> serde_json::Value {
+    let mut event = serde_json::Map::new();
+    event.insert("kind".into(), "playlistSummary".into());
+    event.insert("playlistId".into(), summary.playlist_id.clone().into());
+    if let Some(title) = summary
+        .title
+        .as_deref()
+        .filter(|title| !title.trim().is_empty())
+    {
+        event.insert("title".into(), title.into());
+    }
+    event.insert("total".into(), summary.total.into());
+    event.insert("queued".into(), summary.queued.into());
+    event.insert("running".into(), summary.running.into());
+    event.insert("paused".into(), summary.paused.into());
+    event.insert("completed".into(), summary.completed.into());
+    event.insert("failed".into(), summary.failed.into());
+    event.insert("canceled".into(), summary.canceled.into());
+    event.insert("skipped".into(), summary.skipped.into());
+    serde_json::Value::Object(event)
+}
+
+/// Builds the `notification_decide` argument object `{ "event": { ... } }`.
+pub fn notification_decide_args(event: serde_json::Value) -> serde_json::Value {
+    serde_json::json!({ "event": event })
+}
+
+/// Invokes `notification_decide` with a safe structured event payload and
+/// returns the core's toast/system decision.
+pub async fn notification_decide(
+    event: serde_json::Value,
+) -> Result<NotificationDecision, ApiError> {
+    invoke_json(
+        COMMAND_NOTIFICATION_DECIDE,
+        Some(notification_decide_args(event)),
+    )
+    .await
+}
+
+/// Builds the minimal `plugin:notification|notify` argument object.
+///
+/// Only title, body, and the safe navigation target extra are sent; no raw
+/// paths or engine output are ever placed in OS notification payloads.
+pub fn notification_notify_args(
+    title: &str,
+    body: &str,
+    target: NotificationTarget,
+) -> serde_json::Value {
+    serde_json::json!({
+        "options": {
+            "title": title,
+            "body": body,
+            "extra": { "target": target.as_str() }
+        }
+    })
+}
+
+/// Shows an OS notification through the least-privilege notification plugin.
+pub async fn notification_notify(
+    title: &str,
+    body: &str,
+    target: NotificationTarget,
+) -> Result<(), ApiError> {
+    invoke_unit(
+        COMMAND_NOTIFICATION_NOTIFY,
+        Some(notification_notify_args(title, body, target)),
+    )
+    .await
+}
+
+/// Checks whether OS notification permission is granted (`Some(true)`),
+/// denied (`Some(false)`), or still needs prompting (`None`).
+pub async fn notification_is_permission_granted() -> Result<Option<bool>, ApiError> {
+    invoke_json(COMMAND_NOTIFICATION_IS_PERMISSION_GRANTED, None).await
+}
+
+/// Requests OS notification permission and returns the permission state wire
+/// value (`granted`, `denied`, `prompt`, `prompt-with-rationale`).
+pub async fn notification_request_permission() -> Result<String, ApiError> {
+    invoke_json(COMMAND_NOTIFICATION_REQUEST_PERMISSION, None).await
+}
+
+/// Returns whether a `request_permission` wire value grants notifications.
+pub fn notification_permission_granted(state: &str) -> bool {
+    state == "granted"
+}
+
+/// Decodes a plugin `actionPerformed` payload. Only a `tap` action with a
+/// known `extra.target` navigates; malformed or unknown payloads are safe
+/// no-ops.
+pub fn decode_notification_action_value(value: serde_json::Value) -> Option<NotificationTarget> {
+    let action_id = value.get("actionId")?.as_str()?;
+    if action_id != "tap" {
+        return None;
+    }
+    let target = value
+        .get("notification")?
+        .get("extra")?
+        .get("target")?
+        .as_str()?;
+    NotificationTarget::parse_wire(target)
+}
+
+/// Active listener for notification tap actions.
+///
+/// Call [`Self::unsubscribe`] or drop the handle to detach the plugin
+/// listener. Unsubscribing is idempotent and runs the unregister action once.
+pub struct NotificationActionSubscription {
+    active: bool,
+    unregister: Option<Box<dyn FnMut()>>,
+}
+
+impl NotificationActionSubscription {
+    fn new(unregister: Box<dyn FnMut()>) -> Self {
+        Self {
+            active: true,
+            unregister: Some(unregister),
+        }
+    }
+
+    /// Returns `true` while the listener is still registered.
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
+    /// Detaches the listener. Returns `true` when this call performed the
+    /// cleanup and `false` when already inactive.
+    pub fn unsubscribe(&mut self) -> bool {
+        if !self.active {
+            return false;
+        }
+        self.active = false;
+        if let Some(mut unregister) = self.unregister.take() {
+            unregister();
+        }
+        true
+    }
+}
+
+impl Drop for NotificationActionSubscription {
+    fn drop(&mut self) {
+        self.unsubscribe();
+    }
+}
+
+/// Registers a plugin `notification` `actionPerformed` listener so clicking a
+/// system notification can navigate to the safe `extra.target` route
+/// (Downloads or Library). On WASM this uses the global Tauri plugin listener
+/// bridge; failures are returned so callers can treat them as non-fatal. On
+/// native targets it returns `ErrorCode::Internal` because no WebView event
+/// bridge exists.
+pub async fn subscribe_notification_actions(
+    handler: impl Fn(NotificationTarget) + 'static,
+) -> Result<NotificationActionSubscription, ApiError> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        wasm_notification_actions::subscribe(handler).await
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = handler;
+        Err(ApiError::new(ErrorCode::Internal))
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+mod wasm_notification_actions {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use wasm_bindgen::closure::Closure;
+    use wasm_bindgen::{JsCast, JsValue};
+    use wasm_bindgen_futures::JsFuture;
+
+    use super::{
+        ApiError, ErrorCode, NotificationActionSubscription, NotificationTarget,
+        decode_notification_action_value,
+    };
+
+    fn internal_error() -> ApiError {
+        ApiError::new(ErrorCode::Internal)
+    }
+
+    fn add_plugin_listener_function() -> Result<js_sys::Function, ApiError> {
+        let window = web_sys::window().ok_or_else(internal_error)?;
+        let tauri = js_sys::Reflect::get(&window, &JsValue::from_str("__TAURI__"))
+            .map_err(|_| internal_error())?;
+        let core = js_sys::Reflect::get(&tauri, &JsValue::from_str("core"))
+            .map_err(|_| internal_error())?;
+        let add = js_sys::Reflect::get(&core, &JsValue::from_str("addPluginListener"))
+            .map_err(|_| internal_error())?;
+        add.dyn_into::<js_sys::Function>()
+            .map_err(|_| internal_error())
+    }
+
+    pub(super) async fn subscribe<F>(handler: F) -> Result<NotificationActionSubscription, ApiError>
+    where
+        F: Fn(NotificationTarget) + 'static,
+    {
+        let add_plugin_listener = add_plugin_listener_function()?;
+        let handler = Rc::new(RefCell::new(handler));
+        let closure = Closure::<dyn FnMut(JsValue)>::new(move |raw_event: JsValue| {
+            let Some(raw) = js_sys::JSON::stringify(&raw_event)
+                .ok()
+                .and_then(|value| value.as_string())
+            else {
+                return;
+            };
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
+                return;
+            };
+            let Some(target) = decode_notification_action_value(value) else {
+                return;
+            };
+            if let Ok(callback) = handler.try_borrow() {
+                callback(target);
+            }
+        });
+        let promise_value = add_plugin_listener
+            .call3(
+                &JsValue::UNDEFINED,
+                &JsValue::from_str("notification"),
+                &JsValue::from_str("actionPerformed"),
+                closure.as_ref().unchecked_ref(),
+            )
+            .map_err(|_| internal_error())?;
+        let promise: js_sys::Promise = promise_value.dyn_into().map_err(|_| internal_error())?;
+        let listener = JsFuture::from(promise)
+            .await
+            .map_err(|_| internal_error())?;
+        let unregister = js_sys::Reflect::get(&listener, &JsValue::from_str("unregister"))
+            .ok()
+            .and_then(|value| value.dyn_into::<js_sys::Function>().ok());
+        let mut unregister = unregister;
+        let mut closure = Some(closure);
+        let cleanup: Box<dyn FnMut()> = Box::new(move || {
+            if let Some(unregister) = unregister.take() {
+                let _ = unregister.call0(&listener);
+            }
+            if let Some(closure) = closure.take() {
+                drop(closure);
+            }
+        });
+        Ok(NotificationActionSubscription::new(cleanup))
+    }
 }
 
 /// Opens a native single-folder picker through the least-privilege dialog
@@ -666,6 +1107,215 @@ mod tests {
             assert!(!serialized.contains("raw"));
             assert!(!serialized.contains("TypeError"));
             assert!(!serialized.contains("notARealCode"));
+        }
+    }
+
+    #[test]
+    fn notification_command_names_match_core_and_plugin_contracts() {
+        assert_eq!(COMMAND_NOTIFICATION_DECIDE, "notification_decide");
+        assert_eq!(COMMAND_NOTIFICATION_NOTIFY, "plugin:notification|notify");
+        assert_eq!(
+            COMMAND_NOTIFICATION_IS_PERMISSION_GRANTED,
+            "plugin:notification|is_permission_granted"
+        );
+        assert_eq!(
+            COMMAND_NOTIFICATION_REQUEST_PERMISSION,
+            "plugin:notification|request_permission"
+        );
+        assert_eq!(NotificationTarget::Downloads.as_str(), "downloads");
+        assert_eq!(NotificationTarget::Library.as_str(), "library");
+        assert_eq!(
+            NotificationTarget::parse_wire("downloads"),
+            Some(NotificationTarget::Downloads)
+        );
+        assert_eq!(
+            NotificationTarget::parse_wire("library"),
+            Some(NotificationTarget::Library)
+        );
+        for invalid in ["", "settings", "LIBRARY", "downloads\nevil"] {
+            assert_eq!(NotificationTarget::parse_wire(invalid), None);
+        }
+        assert!(notification_permission_granted("granted"));
+        for state in ["denied", "prompt", "prompt-with-rationale", ""] {
+            assert!(!notification_permission_granted(state));
+        }
+    }
+
+    fn sample_notification_job() -> DownloadJob {
+        DownloadJob {
+            id: "11111111-1111-4111-8111-111111111111".into(),
+            video_id: "dQw4w9WgXcQ".into(),
+            playlist_id: Some("PLfetchlyTestSmall01".into()),
+            playlist_index: Some(2),
+            title: "Example video".into(),
+            channel: Some("Channel".into()),
+            duration_seconds: Some(213),
+            preset: fetchly_shared::FormatPreset::P720,
+            status: DownloadStatus::Failed,
+            progress: Some(0.5),
+            downloaded_bytes: Some(1024),
+            total_bytes: Some(2048),
+            speed_bps: Some(256),
+            eta_seconds: Some(4),
+            dest_dir: Some("/home/user/Videos/Fetchly/Playlist".into()),
+            file_path: Some("/home/user/Videos/Fetchly/Playlist/001 - Example.mp4".into()),
+            error_code: Some(ErrorCode::Network),
+            error_message: Some("network_error".into()),
+            retry_count: 1,
+            created_at: "2026-12-21T00:00:00.000Z".into(),
+            started_at: Some("2026-12-21T00:00:01.000Z".into()),
+            finished_at: Some("2026-12-21T00:00:03.000Z".into()),
+        }
+    }
+
+    #[test]
+    fn notification_download_event_is_safe_and_camel_case() {
+        let mut job = sample_notification_job();
+        let event = notification_download_event(&job);
+        let object = event.as_object().expect("event object");
+        assert_eq!(event["kind"], "download");
+        assert_eq!(event["jobId"], job.id);
+        assert_eq!(event["videoId"], "dQw4w9WgXcQ");
+        assert_eq!(event["playlistId"], "PLfetchlyTestSmall01");
+        assert_eq!(event["title"], "Example video");
+        assert_eq!(event["status"], "failed");
+        assert_eq!(event["errorCode"], "network");
+        let serialized = serde_json::to_string(&event).unwrap();
+        for forbidden in [
+            "destDir",
+            "filePath",
+            "downloadDir",
+            "outputTemplate",
+            "/home/user",
+            "network_error",
+            "speedBps",
+            "etaSeconds",
+        ] {
+            assert!(!serialized.contains(forbidden), "leaked {forbidden}");
+        }
+        assert!(!object.contains_key("dest_dir"));
+
+        job.playlist_id = None;
+        job.error_code = None;
+        job.status = DownloadStatus::Completed;
+        let event = notification_download_event(&job);
+        assert!(event.get("playlistId").is_none());
+        assert!(event.get("errorCode").is_none());
+        assert_eq!(event["status"], "completed");
+
+        for (status, wire) in [
+            (DownloadStatus::Queued, "queued"),
+            (DownloadStatus::Running, "running"),
+            (DownloadStatus::Completed, "completed"),
+            (DownloadStatus::Failed, "failed"),
+            (DownloadStatus::Paused, "paused"),
+            (DownloadStatus::Canceled, "canceled"),
+        ] {
+            assert_eq!(download_status_wire(status), wire);
+        }
+
+        let args = notification_decide_args(event);
+        assert_eq!(args.as_object().unwrap().len(), 1);
+        assert!(args["event"].is_object());
+    }
+
+    #[test]
+    fn notification_playlist_summary_event_omits_progress_and_timestamps() {
+        let summary = PlaylistSummary {
+            playlist_id: "PLfetchlyTestSmall01".into(),
+            title: Some("Playlist".into()),
+            total: 5,
+            queued: 0,
+            running: 0,
+            paused: 0,
+            completed: 3,
+            failed: 1,
+            canceled: 0,
+            skipped: 1,
+            overall_progress: Some(0.8),
+            updated_at: "2026-12-21T00:00:05Z".into(),
+        };
+        let event = notification_playlist_summary_event(&summary);
+        assert_eq!(event["kind"], "playlistSummary");
+        assert_eq!(event["playlistId"], "PLfetchlyTestSmall01");
+        assert_eq!(event["title"], "Playlist");
+        assert_eq!(event["total"], 5);
+        assert_eq!(event["completed"], 3);
+        assert_eq!(event["failed"], 1);
+        assert_eq!(event["skipped"], 1);
+        for omitted in ["overallProgress", "updatedAt", "titleOverride"] {
+            assert!(event.get(omitted).is_none(), "unexpected field {omitted}");
+        }
+
+        let untitled = PlaylistSummary {
+            title: Some("  ".into()),
+            ..summary
+        };
+        let event = notification_playlist_summary_event(&untitled);
+        assert!(event.get("title").is_none());
+    }
+
+    #[test]
+    fn notification_notify_args_are_minimal_and_carry_only_safe_target() {
+        let args = notification_notify_args(
+            "Download complete",
+            "“Example” is ready in your library.",
+            NotificationTarget::Library,
+        );
+        assert_eq!(
+            args,
+            serde_json::json!({
+                "options": {
+                    "title": "Download complete",
+                    "body": "“Example” is ready in your library.",
+                    "extra": { "target": "library" }
+                }
+            })
+        );
+        let options = args["options"].as_object().unwrap();
+        assert_eq!(options.len(), 3);
+        assert!(!args.to_string().contains("/home"));
+    }
+
+    #[test]
+    fn notification_action_decoding_only_accepts_tap_with_known_target() {
+        let tap_library = serde_json::json!({
+            "actionId": "tap",
+            "inputValue": null,
+            "notification": {
+                "id": 1,
+                "title": "Download complete",
+                "body": "Ready",
+                "extra": { "target": "library" }
+            }
+        });
+        assert_eq!(
+            decode_notification_action_value(tap_library),
+            Some(NotificationTarget::Library)
+        );
+        let tap_downloads = serde_json::json!({
+            "actionId": "tap",
+            "notification": { "extra": { "target": "downloads" } }
+        });
+        assert_eq!(
+            decode_notification_action_value(tap_downloads),
+            Some(NotificationTarget::Downloads)
+        );
+        for rejected in [
+            serde_json::json!(null),
+            serde_json::json!({}),
+            serde_json::json!({"actionId": "dismiss", "notification": {"extra": {"target": "library"}}}),
+            serde_json::json!({"actionId": "tap"}),
+            serde_json::json!({"actionId": "tap", "notification": {}}),
+            serde_json::json!({"actionId": "tap", "notification": {"extra": {}}}),
+            serde_json::json!({"actionId": "tap", "notification": {"extra": {"target": "settings"}}}),
+            serde_json::json!({"actionId": "tap", "notification": {"extra": {"target": 3}}}),
+        ] {
+            assert_eq!(
+                decode_notification_action_value(rejected.clone()),
+                None,
+                "payload: {rejected}"
+            );
         }
     }
 }

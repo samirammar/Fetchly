@@ -4,6 +4,7 @@
 //! CSS-animated track for the indeterminate state, so no inline styles are
 //! needed (the production CSP forbids `style-src` inline styles).
 
+use fetchly_shared::Language;
 use leptos::prelude::*;
 
 use crate::i18n::{MessageKey, t};
@@ -22,6 +23,17 @@ pub fn progress_percent(value: Option<f64>) -> Option<u32> {
     normalize_progress(value).map(|value| (value * 100.0).round() as u32)
 }
 
+/// Returns the trimmed caller-provided label or the localized "Progress"
+/// fallback used as the progress bar's accessible name.
+pub fn progress_aria_label(label: &str, language: Language) -> String {
+    let trimmed = label.trim();
+    if trimmed.is_empty() {
+        t(language, MessageKey::CommonProgress).to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 /// Renders a progress bar with an optional label and percentage readout.
 #[component]
 pub fn ProgressBar(
@@ -32,14 +44,7 @@ pub fn ProgressBar(
     let language = language_signal();
     let percent = move || progress_percent(value.get());
     let has_label = move || !label.get().trim().is_empty();
-    let aria_label = move || {
-        let text = label.get();
-        if text.trim().is_empty() {
-            t(language.get(), MessageKey::CommonProgress).to_string()
-        } else {
-            text
-        }
-    };
+    let aria_label = move || progress_aria_label(&label.get(), language.get());
     view! {
         <div class="progress-wrap">
             {move || {
@@ -80,8 +85,11 @@ pub fn ProgressBar(
                             class="progress progress-indeterminate"
                             role="progressbar"
                             aria-label=aria_label()
+                            aria-valuemin="0"
+                            aria-valuemax="100"
+                            aria-busy="true"
                         >
-                            <div class="progress-indeterminate-bar"></div>
+                            <div class="progress-indeterminate-bar" aria-hidden="true"></div>
                         </div>
                     }
                         .into_any()
@@ -112,5 +120,22 @@ mod tests {
         assert_eq!(progress_percent(Some(0.5)), Some(50));
         assert_eq!(progress_percent(Some(1.0)), Some(100));
         assert_eq!(progress_percent(None), None);
+    }
+
+    #[test]
+    fn aria_label_uses_custom_text_or_localized_fallback() {
+        assert_eq!(
+            progress_aria_label("Downloading", Language::En),
+            "Downloading"
+        );
+        assert_eq!(
+            progress_aria_label("  Downloading  ", Language::En),
+            "Downloading"
+        );
+        assert_eq!(progress_aria_label("   ", Language::En), "Progress");
+        let arabic_fallback = progress_aria_label("", Language::Ar);
+        assert!(!arabic_fallback.trim().is_empty());
+        assert_ne!(arabic_fallback, "Progress");
+        assert_eq!(progress_aria_label("تنزيل", Language::Ar), "تنزيل");
     }
 }

@@ -41,13 +41,18 @@
   --sidebar-width: 250px;
   --content-max: 72rem;
 
-  /* Light theme colors */
+  /* Light theme colors.
+     Text, muted, accent, status, and focus tokens meet WCAG AA (>= 4.5:1)
+     on the theme surfaces. `--border` is decorative; interactive control
+     boundaries use `--border-strong` (>= 3:1 non-text contrast). */
   --bg: #f4f6fb;
   --surface: #ffffff;
   --surface-2: #f8f9fc;
   --text: #16181d;
   --text-muted: #555c6b;
   --border: #d8dce5;
+  --border-strong: #767f8f;
+  --disabled-opacity: 0.65;
   --accent: #0b57d0;
   --accent-hover: #0842a0;
   --accent-contrast: #ffffff;
@@ -90,6 +95,7 @@
   --text: #eef1f6;
   --text-muted: #a7b0c0;
   --border: #343a46;
+  --border-strong: #707b90;
   --accent: #8ab4f8;
   --accent-hover: #aecbfa;
   --accent-contrast: #0b1c3a;
@@ -119,6 +125,7 @@
     --text: #eef1f6;
     --text-muted: #a7b0c0;
     --border: #343a46;
+    --border-strong: #707b90;
     --accent: #8ab4f8;
     --accent-hover: #aecbfa;
     --accent-contrast: #0b1c3a;
@@ -169,6 +176,19 @@ select,
 textarea {
   font: inherit;
   color: inherit;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--text-muted);
+  opacity: 1;
+}
+
+input:disabled,
+select:disabled,
+textarea:disabled {
+  cursor: not-allowed;
+  opacity: var(--disabled-opacity);
 }
 
 .sr-only {
@@ -264,7 +284,7 @@ textarea {
   gap: 2px;
   padding: 2px;
   background: var(--surface-2);
-  border: var(--border-width) solid var(--border);
+  border: var(--border-width) solid var(--border-strong);
   border-radius: 999px;
 }
 
@@ -445,7 +465,7 @@ textarea {
   min-height: var(--control-height);
   padding: 0.5rem 0.95rem;
   border-radius: 10px;
-  border: var(--border-width) solid var(--border);
+  border: var(--border-width) solid var(--border-strong);
   background: var(--surface-2);
   color: var(--text);
   font-weight: 600;
@@ -472,7 +492,7 @@ textarea {
 }
 
 .btn:disabled {
-  opacity: 0.5;
+  opacity: var(--disabled-opacity);
   cursor: not-allowed;
 }
 
@@ -528,6 +548,9 @@ input:focus-visible,
 select:focus-visible,
 textarea:focus-visible,
 summary:focus-visible,
+[contenteditable]:focus-visible,
+audio:focus-visible,
+video:focus-visible,
 [tabindex]:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring);
   outline-offset: var(--focus-ring-offset);
@@ -686,8 +709,9 @@ summary:focus-visible,
   box-shadow: var(--shadow-lg);
 }
 
-.modal-dialog:focus {
-  outline: none;
+.modal-dialog:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .modal-header {
@@ -893,6 +917,11 @@ summary:focus-visible,
   border: var(--border-width) solid var(--border);
 }
 
+.youtube-player-frame:focus-within {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
 .youtube-player-iframe {
   position: absolute;
   inset-block-start: 0;
@@ -1033,7 +1062,7 @@ summary:focus-visible,
   min-height: var(--control-height);
   padding: 0.45rem 0.65rem;
   border-radius: 10px;
-  border: var(--border-width) solid var(--border);
+  border: var(--border-width) solid var(--border-strong);
   background: var(--surface-2);
   color: var(--text);
 }
@@ -1381,7 +1410,7 @@ summary:focus-visible,
   align-items: flex-start;
   gap: var(--space-2);
   padding: 0.55rem 0.7rem;
-  border: var(--border-width) solid var(--border);
+  border: var(--border-width) solid var(--border-strong);
   border-radius: 10px;
   background: var(--surface-2);
   cursor: pointer;
@@ -2015,7 +2044,7 @@ summary:focus-visible,
   min-height: var(--control-height);
   padding: 0.45rem 0.65rem;
   border-radius: 10px;
-  border: var(--border-width) solid var(--border);
+  border: var(--border-width) solid var(--border-strong);
   background: var(--surface-2);
   color: var(--text);
 }
@@ -2327,7 +2356,7 @@ summary:focus-visible,
   max-inline-size: 100%;
   padding: 3px;
   background: var(--surface);
-  border: var(--border-width) solid var(--border);
+  border: var(--border-width) solid var(--border-strong);
   border-radius: 999px;
 }
 
@@ -2915,7 +2944,7 @@ summary:focus-visible,
   flex: 0 0 auto;
   min-height: 2.25rem;
   padding: 0.25rem 0.75rem;
-  border: var(--border-width) solid var(--border);
+  border: var(--border-width) solid var(--border-strong);
   border-radius: 999px;
   background: var(--surface-2);
   color: var(--text);
@@ -2929,8 +2958,8 @@ summary:focus-visible,
 }
 
 .playlist-group-toggle:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .playlist-group-counters {
@@ -3310,7 +3339,7 @@ input[type="text"] {
   min-height: var(--control-height);
   padding: 0.45rem 0.65rem;
   border-radius: 10px;
-  border: var(--border-width) solid var(--border);
+  border: var(--border-width) solid var(--border-strong);
   background: var(--surface-2);
 }
 
@@ -3481,8 +3510,20 @@ details summary {
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
     scroll-behavior: auto !important;
+  }
+
+  html:focus-within {
+    scroll-behavior: auto !important;
+  }
+
+  .spinner-circle,
+  .progress-indeterminate-bar,
+  .skeleton {
+    animation: none !important;
   }
 }
 
@@ -3551,7 +3592,7 @@ details summary {
 .library-select {
   min-height: var(--control-height);
   padding: 0.45rem 0.65rem;
-  border: var(--border-width) solid var(--border);
+  border: var(--border-width) solid var(--border-strong);
   border-radius: 10px;
   background: var(--surface-2);
   color: var(--text);
@@ -4069,8 +4110,8 @@ details summary {
   justify-content: center;
   gap: var(--space-2);
   padding: var(--space-4);
-  background: rgba(0, 0, 0, 0.55);
-  color: #fff;
+  background: rgba(0, 0, 0, 0.72);
+  color: #ffffff;
   text-align: center;
 }
 
@@ -4354,7 +4395,7 @@ details summary {
   max-inline-size: 100%;
   min-block-size: var(--control-height);
   padding: 0.45rem 0.65rem;
-  border: var(--border-width) solid var(--border);
+  border: var(--border-width) solid var(--border-strong);
   border-radius: 10px;
   background: var(--surface-2);
   color: var(--text);
@@ -4410,7 +4451,7 @@ details summary {
   gap: var(--space-2);
   min-inline-size: 0;
   padding: var(--space-2) var(--space-3);
-  border: var(--border-width) solid var(--border);
+  border: var(--border-width) solid var(--border-strong);
   border-radius: var(--radius-md);
   background: var(--surface-2);
   cursor: pointer;

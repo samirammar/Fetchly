@@ -8,6 +8,7 @@ pub mod theme;
 
 use leptos::prelude::*;
 
+use crate::components::toast::ToastHost;
 use crate::state::settings::SettingsStore;
 use shell::AppShell;
 
@@ -23,5 +24,8 @@ pub fn App() -> impl IntoView {
 
     theme::init(settings);
 
-    view! { <AppShell/> }
+    view! {
+        <AppShell/>
+        <ToastHost/>
+    }
 }

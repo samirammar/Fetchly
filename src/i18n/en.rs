@@ -791,6 +791,22 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         PlaylistPreviewSkippedReasons => "Skipped reasons",
         PlaylistPreviewSkippedEntries => "Skipped entries",
         PlaylistPreviewPlaylistFolder => "Playlist folder",
+
+        // Download notifications (T-604).
+        NotificationRegionAria => "Download notifications",
+        NotificationStartedTitle => "Download started",
+        NotificationCompletedTitle => "Download completed",
+        NotificationFailedTitle => "Download failed",
+        NotificationPlaylistStartedTitle => "Playlist download started",
+        NotificationPlaylistCompletedTitle => "Playlist download completed",
+        NotificationPlaylistPartialTitle => "Playlist download finished with issues",
+        NotificationPlaylistFailedTitle => "Playlist download failed",
+        NotificationOpenLibrary => "Open Library",
+        NotificationSystemDownloadCompletedTitle => "Download complete",
+        NotificationSystemDownloadFailedTitle => "Download failed",
+        NotificationSystemPlaylistCompletedTitle => "Playlist complete",
+        NotificationSystemPlaylistPartialTitle => "Playlist finished with issues",
+        NotificationSystemPlaylistFailedTitle => "Playlist failed",
     }
 }
 
@@ -1073,4 +1089,68 @@ pub(super) fn library_date(year: u32, month: u32, day: u32, time: Option<&str>) 
         Some(time) => format!("{date} · {time} UTC"),
         None => date,
     }
+}
+
+pub(super) fn notification_download_started_body(title: &str) -> String {
+    format!("“{title}” is downloading.")
+}
+
+pub(super) fn notification_download_completed_body(title: &str) -> String {
+    format!("“{title}” is ready in your library.")
+}
+
+pub(super) fn notification_download_failed_body(title: &str, reason: &str) -> String {
+    format!("“{title}” failed: {reason}")
+}
+
+pub(super) fn notification_playlist_started_body(title: &str) -> String {
+    format!("Playlist “{title}” is downloading.")
+}
+
+pub(super) fn notification_playlist_completed_body(
+    title: &str,
+    completed: u32,
+    skipped: u32,
+) -> String {
+    if skipped > 0 {
+        format!("“{title}” finished: {completed} completed, {skipped} skipped.")
+    } else {
+        format!("“{title}” finished: {completed} completed.")
+    }
+}
+
+pub(super) fn notification_playlist_partial_body(
+    title: &str,
+    completed: u32,
+    failed: u32,
+    canceled: u32,
+    skipped: u32,
+) -> String {
+    let mut parts = vec![format!("{completed} completed")];
+    if failed > 0 {
+        parts.push(format!("{failed} failed"));
+    }
+    if canceled > 0 {
+        parts.push(format!("{canceled} canceled"));
+    }
+    if skipped > 0 {
+        parts.push(format!("{skipped} skipped"));
+    }
+    format!("“{title}” finished: {}.", parts.join(", "))
+}
+
+pub(super) fn notification_playlist_failed_body(
+    title: &str,
+    failed: u32,
+    canceled: u32,
+    skipped: u32,
+) -> String {
+    let mut parts = vec![format!("{failed} failed")];
+    if canceled > 0 {
+        parts.push(format!("{canceled} canceled"));
+    }
+    if skipped > 0 {
+        parts.push(format!("{skipped} skipped"));
+    }
+    format!("“{title}” finished with problems: {}.", parts.join(", "))
 }

@@ -610,6 +610,20 @@ pub enum MessageKey {
     PlaylistPreviewSkippedReasons,
     PlaylistPreviewSkippedEntries,
     PlaylistPreviewPlaylistFolder,
+    NotificationRegionAria,
+    NotificationStartedTitle,
+    NotificationCompletedTitle,
+    NotificationFailedTitle,
+    NotificationPlaylistStartedTitle,
+    NotificationPlaylistCompletedTitle,
+    NotificationPlaylistPartialTitle,
+    NotificationPlaylistFailedTitle,
+    NotificationOpenLibrary,
+    NotificationSystemDownloadCompletedTitle,
+    NotificationSystemDownloadFailedTitle,
+    NotificationSystemPlaylistCompletedTitle,
+    NotificationSystemPlaylistPartialTitle,
+    NotificationSystemPlaylistFailedTitle,
 }
 
 impl MessageKey {
@@ -1160,6 +1174,20 @@ impl MessageKey {
         MessageKey::PlaylistPreviewSkippedReasons,
         MessageKey::PlaylistPreviewSkippedEntries,
         MessageKey::PlaylistPreviewPlaylistFolder,
+        MessageKey::NotificationRegionAria,
+        MessageKey::NotificationStartedTitle,
+        MessageKey::NotificationCompletedTitle,
+        MessageKey::NotificationFailedTitle,
+        MessageKey::NotificationPlaylistStartedTitle,
+        MessageKey::NotificationPlaylistCompletedTitle,
+        MessageKey::NotificationPlaylistPartialTitle,
+        MessageKey::NotificationPlaylistFailedTitle,
+        MessageKey::NotificationOpenLibrary,
+        MessageKey::NotificationSystemDownloadCompletedTitle,
+        MessageKey::NotificationSystemDownloadFailedTitle,
+        MessageKey::NotificationSystemPlaylistCompletedTitle,
+        MessageKey::NotificationSystemPlaylistPartialTitle,
+        MessageKey::NotificationSystemPlaylistFailedTitle,
     ];
 }
 
@@ -1484,6 +1512,28 @@ localized_str!(playlist_preview_quality_line(preset_label: &str));
 localized_str!(playlist_started_status(queued: u32, running: u32, skipped: u32));
 localized_str!(playlist_started_message(jobs: u32, skipped: u32));
 localized_str!(library_date(year: u32, month: u32, day: u32, time: Option<&str>));
+localized_str!(notification_download_started_body(title: &str));
+localized_str!(notification_download_completed_body(title: &str));
+localized_str!(notification_download_failed_body(title: &str, reason: &str));
+localized_str!(notification_playlist_started_body(title: &str));
+localized_str!(notification_playlist_completed_body(
+    title: &str,
+    completed: u32,
+    skipped: u32
+));
+localized_str!(notification_playlist_partial_body(
+    title: &str,
+    completed: u32,
+    failed: u32,
+    canceled: u32,
+    skipped: u32
+));
+localized_str!(notification_playlist_failed_body(
+    title: &str,
+    failed: u32,
+    canceled: u32,
+    skipped: u32
+));
 
 /// Localized lookup-error note for the single-video dialog (safe error detail
 /// only).

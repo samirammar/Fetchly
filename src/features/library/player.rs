@@ -41,6 +41,9 @@ use crate::components::{
     Button, ButtonSize, ButtonVariant, Icon, IconName, Skeleton, SkeletonVariant, Spinner,
     SpinnerSize,
 };
+use crate::features::player::shortcuts::{
+    ShortcutReadiness, attach_document_shortcut_listener, shortcut_allowed,
+};
 use crate::i18n::{MessageKey, error_message, local_player_video_aria, t, time_of};
 use crate::ipc;
 use crate::state::settings::language_signal;
@@ -50,10 +53,14 @@ use super::filter::{
     playlist_badge_label_in, quality_label_in,
 };
 
+#[allow(unused_imports)]
+pub use crate::features::player::shortcuts::{
+    KeyContext, SEEK_STEP_SECONDS, ShortcutAction, clamped_seek_by, is_editable_target,
+    shortcut_action, shortcut_info,
+};
+
 /// Maximum accepted library record ID length (matches T-502).
 pub const MAX_LIBRARY_ID_LEN: usize = 64;
-/// Keyboard seek step in seconds for ArrowLeft/ArrowRight.
-pub const SEEK_STEP_SECONDS: f64 = 5.0;
 /// Dictionary key for the action returning to the library grid.
 pub const BACK_TO_LIBRARY_LABEL: MessageKey = MessageKey::LocalPlayerBack;
 /// Dictionary key for the retry action in recoverable error states.
@@ -167,17 +174,6 @@ pub fn clamp_seek_seconds(value: f64, duration: f64) -> f64 {
     value.clamp(0.0, duration)
 }
 
-/// Applies a relative seek (for example ±5 s) clamped to `0..=duration`.
-pub fn clamped_seek_by(current: f64, delta: f64, duration: f64) -> f64 {
-    if !current.is_finite() {
-        return clamp_seek_seconds(0.0, duration);
-    }
-    if !delta.is_finite() {
-        return clamp_seek_seconds(current, duration);
-    }
-    clamp_seek_seconds(current + delta, duration)
-}
-
 /// Playback progress fraction (`0.0..=1.0`), or `None` when the duration is
 /// unknown/invalid.
 pub fn progress_fraction(current: f64, duration: f64) -> Option<f64> {
@@ -204,56 +200,6 @@ pub fn volume_percent_from_fraction(fraction: f64) -> f64 {
         clamp_volume_percent(fraction * 100.0)
     } else {
         0.0
-    }
-}
-
-/// Keyboard shortcut actions handled by the local player.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ShortcutAction {
-    /// Space / Spacebar: toggle play/pause.
-    TogglePlay,
-    /// ArrowLeft: seek backward by [`SEEK_STEP_SECONDS`].
-    SeekBackward,
-    /// ArrowRight: seek forward by [`SEEK_STEP_SECONDS`].
-    SeekForward,
-    /// M / m: toggle mute.
-    ToggleMute,
-}
-
-/// Focus/modifier context for a keyboard event (pure for testing).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct KeyContext {
-    /// Focus is in an input/textarea/select/contenteditable (or another
-    /// interactive control whose own keyboard handling must win).
-    pub editable_target: bool,
-    /// Ctrl, Alt, or Meta is held; shortcuts must not fire.
-    pub has_modifier: bool,
-}
-
-/// Returns `true` when a key event target is text-editable or an interactive
-/// control that should keep its own keyboard behavior (buttons/links/ranges).
-pub fn is_editable_target(tag_name: &str, content_editable: bool) -> bool {
-    if content_editable {
-        return true;
-    }
-    matches!(
-        tag_name.trim().to_ascii_lowercase().as_str(),
-        "input" | "textarea" | "select" | "option" | "button" | "a"
-    )
-}
-
-/// Maps a keyboard key + context to a player shortcut action. Returns `None`
-/// for unknown keys, editable/control targets, and when Ctrl/Alt/Meta is held.
-pub fn shortcut_action(key: &str, context: KeyContext) -> Option<ShortcutAction> {
-    if context.editable_target || context.has_modifier {
-        return None;
-    }
-    match key {
-        " " | "Spacebar" => Some(ShortcutAction::TogglePlay),
-        "ArrowLeft" => Some(ShortcutAction::SeekBackward),
-        "ArrowRight" => Some(ShortcutAction::SeekForward),
-        "m" | "M" => Some(ShortcutAction::ToggleMute),
-        _ => None,
     }
 }
 
@@ -615,72 +561,6 @@ impl Drop for RuntimeListenerGuard {
             cleanup();
         }
     }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn key_context_from_event(event: &web_sys::KeyboardEvent) -> KeyContext {
-    use wasm_bindgen::{JsCast, JsValue};
-
-    let target_element = event
-        .target()
-        .and_then(|target| target.dyn_into::<web_sys::Element>().ok());
-    let editable_target = target_element.as_ref().is_some_and(|element| {
-        let reflected_editable =
-            js_sys::Reflect::get(element, &JsValue::from_str("isContentEditable"))
-                .ok()
-                .and_then(|value| value.as_bool())
-                .unwrap_or(false);
-        let attribute_editable = element
-            .get_attribute("contenteditable")
-            .is_some_and(|value| !value.trim().eq_ignore_ascii_case("false"));
-        is_editable_target(
-            &element.tag_name(),
-            reflected_editable || attribute_editable,
-        )
-    });
-    KeyContext {
-        editable_target,
-        has_modifier: event.ctrl_key() || event.alt_key() || event.meta_key(),
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn attach_shortcut_listener(dispatch: Rc<dyn Fn(ShortcutAction) -> bool>) -> RuntimeListenerGuard {
-    use wasm_bindgen::JsCast;
-    use wasm_bindgen::closure::Closure;
-
-    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
-        return RuntimeListenerGuard { cleanup: None };
-    };
-    let closure =
-        Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(move |event: web_sys::KeyboardEvent| {
-            let context = key_context_from_event(&event);
-            let Some(action) = shortcut_action(&event.key(), context) else {
-                return;
-            };
-            if dispatch(action) {
-                event.prevent_default();
-            }
-        });
-    if document
-        .add_event_listener_with_callback("keydown", closure.as_ref().unchecked_ref())
-        .is_err()
-    {
-        return RuntimeListenerGuard { cleanup: None };
-    }
-    let document_for_cleanup = document;
-    RuntimeListenerGuard {
-        cleanup: Some(Box::new(move || {
-            let _ = document_for_cleanup
-                .remove_event_listener_with_callback("keydown", closure.as_ref().unchecked_ref());
-            drop(closure);
-        })),
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn attach_shortcut_listener(_dispatch: Rc<dyn Fn(ShortcutAction) -> bool>) -> RuntimeListenerGuard {
-    RuntimeListenerGuard {}
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -1068,25 +948,26 @@ pub fn LocalPlayer(
     });
 
     let dispatch_shortcut: Rc<dyn Fn(ShortcutAction) -> bool> = Rc::new(move |action| {
+        let ready_item = matches!(load_state.get_untracked(), PlayerItemState::Ready(_));
         let current = media_state.get_untracked();
-        if current.has_error() {
+        let has_error = current.has_error();
+        let readiness = ShortcutReadiness {
+            active: ready_item && !has_error,
+            can_play: current.can_play(),
+            can_seek: current.can_seek(),
+            can_mute: video_ref.get_untracked().is_some() && !has_error,
+        };
+        if !shortcut_allowed(action, readiness) {
             return false;
         }
         match action {
             ShortcutAction::TogglePlay => {
-                if !current.can_play() {
-                    return false;
-                }
                 toggle_play.run(());
                 true
             }
             ShortcutAction::SeekBackward | ShortcutAction::SeekForward => {
-                if !current.can_seek() {
+                let Some(delta) = action.seek_delta() else {
                     return false;
-                }
-                let delta = match action {
-                    ShortcutAction::SeekBackward => -SEEK_STEP_SECONDS,
-                    _ => SEEK_STEP_SECONDS,
                 };
                 seek_to.run(clamped_seek_by(
                     current.current_time,
@@ -1096,9 +977,6 @@ pub fn LocalPlayer(
                 true
             }
             ShortcutAction::ToggleMute => {
-                if video_ref.get_untracked().is_none() {
-                    return false;
-                }
                 toggle_mute.run(());
                 true
             }
@@ -1106,7 +984,7 @@ pub fn LocalPlayer(
     });
 
     let listener_guards = StoredValue::new_local(Some((
-        attach_shortcut_listener(dispatch_shortcut),
+        attach_document_shortcut_listener(dispatch_shortcut),
         attach_fullscreen_listener(container_ref, is_fullscreen),
     )));
     let cleanup_mounted = Arc::clone(&mounted);
@@ -1768,6 +1646,7 @@ mod tests {
         let editable = KeyContext {
             editable_target: true,
             has_modifier: false,
+            composing: false,
         };
         for key in [" ", "ArrowLeft", "ArrowRight", "m", "M"] {
             assert_eq!(shortcut_action(key, editable), None, "editable key {key:?}");
@@ -1775,9 +1654,22 @@ mod tests {
         let modified = KeyContext {
             editable_target: false,
             has_modifier: true,
+            composing: false,
         };
         for key in [" ", "ArrowLeft", "ArrowRight", "m", "M"] {
             assert_eq!(shortcut_action(key, modified), None, "modified key {key:?}");
+        }
+        let composing = KeyContext {
+            editable_target: false,
+            has_modifier: false,
+            composing: true,
+        };
+        for key in [" ", "ArrowLeft", "ArrowRight", "m", "M"] {
+            assert_eq!(
+                shortcut_action(key, composing),
+                None,
+                "composing key {key:?}"
+            );
         }
 
         assert!(is_editable_target("INPUT", false));

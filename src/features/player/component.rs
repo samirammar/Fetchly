@@ -51,7 +51,7 @@ use leptos::prelude::*;
 use web_sys::HtmlDivElement;
 
 use crate::components::{Button, ButtonVariant, Icon, IconName};
-use crate::i18n::{MessageKey, player_error_code, t};
+use crate::i18n::{MessageKey, player_error_code, t, time_of};
 use crate::state::settings::language_signal;
 
 use super::bridge::{
@@ -59,6 +59,10 @@ use super::bridge::{
     clamped_seek_seconds, clamped_volume_percent, format_time, is_valid_video_id,
 };
 use super::runtime::PlayerBridge;
+use super::shortcuts::{
+    ShortcutAction, ShortcutReadiness, attach_document_shortcut_listener, clamped_seek_by,
+    shortcut_allowed,
+};
 
 /// Copyable reactive state store for one `YouTubePlayer`.
 ///
@@ -315,10 +319,6 @@ pub fn YouTubePlayer(
     // Drop the runtime bridge on component unmount: clears the handshake
     // interval, removes window/iframe listeners, stops the iframe, and removes
     // it from the DOM.
-    on_cleanup(move || {
-        bridge.set_value(None);
-    });
-
     let send_command: Rc<dyn Fn(PlayerCommand)> = Rc::new(move |command: PlayerCommand| {
         let sent = bridge.with_value(|slot| match slot.as_ref() {
             Some(player) => player.send_command(command),
@@ -332,6 +332,67 @@ pub fn YouTubePlayer(
             let after = store.snapshot();
             notify_transition(&before, &after, on_ready, on_state_change, on_error_change);
         }
+    });
+
+    // Keyboard shortcuts (Space/Arrows/M) using the shared T-603 guards. They
+    // only act while this player is connected, has an active video, and has
+    // no error; loading/switching videos disables controls and therefore
+    // ignores shortcuts until the new video is ready.
+    let shortcut_dispatch: Rc<dyn Fn(ShortcutAction) -> bool> = {
+        let send = Rc::clone(&send_command);
+        Rc::new(move |action: ShortcutAction| {
+            let session = store.snapshot();
+            let controls_enabled = session.controls_enabled();
+            let has_known_duration = session.duration.is_finite() && session.duration > 0.0;
+            let readiness = ShortcutReadiness {
+                active: controls_enabled,
+                can_play: controls_enabled,
+                can_seek: controls_enabled && has_known_duration,
+                can_mute: controls_enabled,
+            };
+            if !shortcut_allowed(action, readiness) {
+                return false;
+            }
+            match action {
+                ShortcutAction::TogglePlay => {
+                    let command = if session.is_playing() {
+                        PlayerCommand::Pause
+                    } else {
+                        PlayerCommand::Play
+                    };
+                    send(command);
+                    true
+                }
+                ShortcutAction::SeekBackward | ShortcutAction::SeekForward => {
+                    let Some(delta) = action.seek_delta() else {
+                        return false;
+                    };
+                    let target = clamped_seek_by(session.current_time, delta, session.duration);
+                    send(PlayerCommand::SeekTo {
+                        seconds: target,
+                        allow_seek_ahead: true,
+                    });
+                    store.update_session(|session| session.current_time = target);
+                    true
+                }
+                ShortcutAction::ToggleMute => {
+                    if session.muted {
+                        send(PlayerCommand::UnMute);
+                    } else {
+                        send(PlayerCommand::Mute);
+                    }
+                    store.update_session(|session| session.muted = !session.muted);
+                    true
+                }
+            }
+        })
+    };
+    let shortcut_listener =
+        StoredValue::new_local(Some(attach_document_shortcut_listener(shortcut_dispatch)));
+
+    on_cleanup(move || {
+        shortcut_listener.set_value(None);
+        bridge.set_value(None);
     });
 
     let controls_enabled = move || store.session().get().controls_enabled();
@@ -396,6 +457,7 @@ pub fn YouTubePlayer(
     view! {
         <section
             class=root_class
+            role="region"
             aria-label=move || t(language.get(), MessageKey::PlayerSectionAria)
         >
             <div class="youtube-player-stage">
@@ -410,7 +472,12 @@ pub fn YouTubePlayer(
                     .active_video_id
                     .filter(|video_id| is_valid_video_id(video_id));
                 Some(view! {
-                    <div class="youtube-player-error" role="alert" data-message-key=error.message_key()>
+                    <div
+                        class="youtube-player-error"
+                        role="alert"
+                        aria-atomic="true"
+                        data-message-key=error.message_key()
+                    >
                         <div class="youtube-player-error-head">
                             <Icon name=IconName::Alert/>
                             <p class="youtube-player-error-title">
@@ -532,6 +599,15 @@ pub fn YouTubePlayer(
                         prop:value=move || store.session().get().current_time.to_string()
                         disabled=move || !controls_enabled()
                         aria-label=move || t(language.get(), MessageKey::LocalPlayerSeek)
+                        aria-valuemin="0"
+                        aria-valuemax=move || store.session().get().duration.max(1.0).to_string()
+                        aria-valuenow=move || store.session().get().current_time.to_string()
+                        aria-valuetext=move || {
+                            let session = store.session().get();
+                            let current = format_time(session.current_time);
+                            let total = format_time(session.duration);
+                            time_of(language.get(), &current, &total)
+                        }
                         on:input=seek_handler
                     />
                     <span
@@ -560,6 +636,9 @@ pub fn YouTubePlayer(
                         prop:value=move || format!("{:.0}", store.session().get().volume)
                         disabled=move || !controls_enabled()
                         aria-label=move || t(language.get(), MessageKey::LocalPlayerVolume)
+                        aria-valuemin="0"
+                        aria-valuemax="100"
+                        aria-valuenow=move || format!("{:.0}", store.session().get().volume)
                         on:input=volume_handler
                     />
                     <span

@@ -6,6 +6,7 @@ pub mod download_manager;
 pub mod engine_manager;
 pub mod library_files;
 pub mod library_service;
+pub mod notification_service;
 pub mod output_planner;
 pub mod playlist_download;
 pub mod playlist_planner;
@@ -26,6 +27,12 @@ pub use library_files::{
 pub use library_service::{
     LibraryService, LibraryServiceError, MAX_LIBRARY_ID_BYTES, MAX_LIBRARY_QUERY_CHARS,
     index_completed_job_with,
+};
+pub use notification_service::{
+    MAX_NOTIFICATION_TITLE_CHARS, MAX_TRACKED_JOBS, MAX_TRACKED_PLAYLISTS, NotificationAggregator,
+    NotificationCounts, NotificationDecision, NotificationEvent, NotificationJobStatus,
+    NotificationService, NotificationTarget, SystemNotification, SystemNotificationKind, ToastKind,
+    ToastNotice,
 };
 pub use output_planner::{
     BASE_OUTPUT_TEMPLATE, DuplicateCheck, DuplicateReason, OutputPlannerError, PlannedOutput,

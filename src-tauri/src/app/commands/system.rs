@@ -9,6 +9,7 @@ use fetchly_shared::{ApiError, AppInfo, AppSettings, EngineStatus, SettingsPatch
 use tauri::State;
 
 use crate::app::state::AppState;
+use crate::services::{NotificationDecision, NotificationEvent};
 
 /// Tauri command name: application metadata (`app_info`).
 pub const COMMAND_APP_INFO: &str = "app_info";
@@ -20,6 +21,9 @@ pub const COMMAND_SETTINGS_UPDATE: &str = "settings_update";
 pub const COMMAND_ENGINE_STATUS: &str = "engine_status";
 /// Tauri command name: force re-discovery/re-probe of engines (`engine_refresh`).
 pub const COMMAND_ENGINE_REFRESH: &str = "engine_refresh";
+/// Tauri command name: decide in-app toast / OS notification for one safe
+/// download lifecycle event (`notification_decide`).
+pub const COMMAND_NOTIFICATION_DECIDE: &str = "notification_decide";
 
 /// Returns the managed app metadata.
 pub fn current_app_info(state: &AppState) -> AppInfo {
@@ -58,6 +62,32 @@ pub async fn refresh_engine_status(state: &AppState) -> Result<EngineStatus, Api
     Ok(state.engines().refresh(&settings).await)
 }
 
+/// Reads the authoritative notifications toggle, processes one safe download
+/// lifecycle event through the pure notification service, and returns the
+/// resulting toast/system decisions.
+///
+/// Only sanitized identifiers, counts, statuses, and bounded titles are ever
+/// logged; raw titles, paths, and engine output are never logged.
+pub async fn decide_notification(
+    state: &AppState,
+    event: NotificationEvent,
+) -> Result<NotificationDecision, ApiError> {
+    let event_kind = event.kind();
+    let settings = state.settings().load().await.map_err(ApiError::from)?;
+    let decision = state
+        .notifications()
+        .process(settings.notifications_enabled, event);
+    if !decision.toasts.is_empty() || decision.system.is_some() {
+        tracing::debug!(
+            event_kind,
+            toast_count = decision.toasts.len(),
+            system_kind = decision.system.as_ref().map(|system| system.kind.as_str()),
+            "notification decision produced"
+        );
+    }
+    Ok(decision)
+}
+
 /// Returns application name, version, and identifier.
 #[tauri::command]
 pub fn app_info(state: State<'_, AppState>) -> AppInfo {
@@ -92,6 +122,16 @@ pub async fn engine_status(state: State<'_, AppState>) -> Result<EngineStatus, A
 #[tauri::command]
 pub async fn engine_refresh(state: State<'_, AppState>) -> Result<EngineStatus, ApiError> {
     refresh_engine_status(state.inner()).await
+}
+
+/// Processes one safe download lifecycle event into toast/system notification
+/// decisions, respecting the persisted notifications setting.
+#[tauri::command]
+pub async fn notification_decide(
+    state: State<'_, AppState>,
+    event: NotificationEvent,
+) -> Result<NotificationDecision, ApiError> {
+    decide_notification(state.inner(), event).await
 }
 
 #[cfg(test)]
@@ -216,6 +256,7 @@ mod tests {
         assert_eq!(COMMAND_SETTINGS_UPDATE, "settings_update");
         assert_eq!(COMMAND_ENGINE_STATUS, "engine_status");
         assert_eq!(COMMAND_ENGINE_REFRESH, "engine_refresh");
+        assert_eq!(COMMAND_NOTIFICATION_DECIDE, "notification_decide");
     }
 
     #[tokio::test]
@@ -457,5 +498,55 @@ mod tests {
             paths.default_download_dir().to_string_lossy(),
             "/tmp/fetchly-d/Fetchly"
         );
+    }
+
+    fn completed_event(job_id: &str) -> NotificationEvent {
+        NotificationEvent::Download {
+            job_id: job_id.into(),
+            video_id: "dQw4w9WgXcQ".into(),
+            playlist_id: None,
+            title: "Example video".into(),
+            status: crate::services::NotificationJobStatus::Completed,
+            error_code: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn notification_decide_honors_the_persisted_notifications_toggle() {
+        let state = test_state().await;
+
+        let decision = decide_notification(&state, completed_event("job-enabled"))
+            .await
+            .unwrap();
+        assert_eq!(decision.toasts.len(), 1);
+        let system = decision.system.expect("system notification when enabled");
+        assert_eq!(system.target, crate::services::NotificationTarget::Library);
+        assert_eq!(system.title.as_deref(), Some("Example video"));
+
+        apply_settings_patch(
+            &state,
+            &SettingsPatch {
+                notifications_enabled: Some(false),
+                ..SettingsPatch::default()
+            },
+        )
+        .await
+        .unwrap();
+
+        let decision = decide_notification(&state, completed_event("job-disabled"))
+            .await
+            .unwrap();
+        assert_eq!(decision.toasts.len(), 1);
+        assert!(
+            decision.system.is_none(),
+            "system notifications must be suppressed when the toggle is off"
+        );
+
+        // Duplicate terminal state for the same job stays suppressed.
+        let duplicate = decide_notification(&state, completed_event("job-disabled"))
+            .await
+            .unwrap();
+        assert!(duplicate.toasts.is_empty());
+        assert!(duplicate.system.is_none());
     }
 }

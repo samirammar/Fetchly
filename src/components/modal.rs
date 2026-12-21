@@ -1,6 +1,8 @@
 //! Shared accessible modal dialog: focus trap, Escape to close, backdrop
 //! click to close, initial focus, and focus restoration.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use leptos::ev::keydown;
 use leptos::html::Div;
 use leptos::prelude::*;
@@ -14,6 +16,21 @@ use super::icon::{Icon, IconName};
 
 /// Selector matching the focusable elements inside a dialog.
 pub const FOCUSABLE_SELECTOR: &str = "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+
+static NEXT_MODAL_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_modal_id() -> u64 {
+    NEXT_MODAL_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Builds the unique title/description element IDs used for the dialog's
+/// `aria-labelledby` and `aria-describedby` attributes.
+pub fn modal_aria_ids(sequence: u64) -> (String, String) {
+    (
+        format!("fetchly-modal-title-{sequence}"),
+        format!("fetchly-modal-description-{sequence}"),
+    )
+}
 
 /// Computes the next focus-trap index for Tab/Shift+Tab cycling.
 ///
@@ -63,6 +80,9 @@ pub fn Modal(
     let dialog_ref = NodeRef::<Div>::new();
     let restore_focus = StoredValue::new_local(Option::<HtmlElement>::None);
     let was_open = StoredValue::new_local(false);
+    let (title_id, description_id) = modal_aria_ids(next_modal_id());
+    let title_id_heading = title_id.clone();
+    let described_by_id = description_id.clone();
 
     // Initial focus on open and focus restoration on close.
     Effect::new(move |_| {
@@ -93,7 +113,7 @@ pub fn Modal(
 
     // Escape closes; Tab/Shift+Tab cycles inside the dialog.
     let key_handle = window_event_listener(keydown, move |event: KeyboardEvent| {
-        if !open.get_untracked() {
+        if !open.get_untracked() || event.is_composing() {
             return;
         }
         if is_escape_key(&event.key()) {
@@ -152,16 +172,32 @@ pub fn Modal(
                 role="dialog"
                 aria-modal="true"
                 aria-label=move || title.get()
+                aria-labelledby=title_id
+                aria-describedby=move || {
+                    if description.get().trim().is_empty() {
+                        String::new()
+                    } else {
+                        described_by_id.clone()
+                    }
+                }
                 tabindex="-1"
                 node_ref=dialog_ref
             >
                 <div class="modal-header">
                     <div class="modal-heading">
-                        <h2 class="modal-title">{move || title.get()}</h2>
+                        <h2 class="modal-title" id=title_id_heading>
+                            {move || title.get()}
+                        </h2>
                         {move || {
                             let text = description.get();
                             (!text.trim().is_empty())
-                                .then(|| view! { <p class="modal-description">{text}</p> })
+                                .then(|| {
+                                    view! {
+                                        <p class="modal-description" id=description_id.clone()>
+                                            {text}
+                                        </p>
+                                    }
+                                })
                         }}
                     </div>
                     <button
@@ -208,5 +244,18 @@ mod tests {
         assert!(is_escape_key("Esc"));
         assert!(!is_escape_key("Enter"));
         assert!(!is_escape_key("Tab"));
+    }
+
+    #[test]
+    fn modal_aria_ids_are_stable_and_unique_per_dialog() {
+        let (title_a, description_a) = modal_aria_ids(1);
+        let (title_b, description_b) = modal_aria_ids(2);
+        assert_eq!(title_a, "fetchly-modal-title-1");
+        assert_eq!(description_a, "fetchly-modal-description-1");
+        assert_eq!(title_b, "fetchly-modal-title-2");
+        assert_eq!(description_b, "fetchly-modal-description-2");
+        assert_ne!(title_a, description_a);
+        assert_ne!(title_a, title_b);
+        assert_ne!(description_a, description_b);
     }
 }

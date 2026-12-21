@@ -739,6 +739,22 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         PlaylistPreviewSkippedReasons => "أسباب التخطي",
         PlaylistPreviewSkippedEntries => "العناصر المتخطّاة",
         PlaylistPreviewPlaylistFolder => "مجلد قائمة التشغيل",
+
+        // Download notifications (T-604).
+        NotificationRegionAria => "إشعارات التنزيل",
+        NotificationStartedTitle => "بدأ التنزيل",
+        NotificationCompletedTitle => "اكتمل التنزيل",
+        NotificationFailedTitle => "فشل التنزيل",
+        NotificationPlaylistStartedTitle => "بدأ تنزيل قائمة التشغيل",
+        NotificationPlaylistCompletedTitle => "اكتمل تنزيل قائمة التشغيل",
+        NotificationPlaylistPartialTitle => "انتهى تنزيل قائمة التشغيل مع مشكلات",
+        NotificationPlaylistFailedTitle => "فشل تنزيل قائمة التشغيل",
+        NotificationOpenLibrary => "فتح المكتبة",
+        NotificationSystemDownloadCompletedTitle => "اكتمل التنزيل",
+        NotificationSystemDownloadFailedTitle => "فشل التنزيل",
+        NotificationSystemPlaylistCompletedTitle => "اكتملت قائمة التشغيل",
+        NotificationSystemPlaylistPartialTitle => "انتهت قائمة التشغيل مع مشكلات",
+        NotificationSystemPlaylistFailedTitle => "فشلت قائمة التشغيل",
     }
 }
 
@@ -1024,4 +1040,68 @@ pub(super) fn library_date(year: u32, month: u32, day: u32, time: Option<&str>) 
         Some(time) => format!("{date} · {time} UTC"),
         None => date,
     }
+}
+
+pub(super) fn notification_download_started_body(title: &str) -> String {
+    format!("جارٍ تنزيل «{title}».")
+}
+
+pub(super) fn notification_download_completed_body(title: &str) -> String {
+    format!("«{title}» جاهز في مكتبتك.")
+}
+
+pub(super) fn notification_download_failed_body(title: &str, reason: &str) -> String {
+    format!("فشل «{title}»: {reason}")
+}
+
+pub(super) fn notification_playlist_started_body(title: &str) -> String {
+    format!("جارٍ تنزيل قائمة التشغيل «{title}».")
+}
+
+pub(super) fn notification_playlist_completed_body(
+    title: &str,
+    completed: u32,
+    skipped: u32,
+) -> String {
+    if skipped > 0 {
+        format!("اكتملت «{title}»: {completed} مكتمل، {skipped} متخطّى.")
+    } else {
+        format!("اكتملت «{title}»: {completed} مكتمل.")
+    }
+}
+
+pub(super) fn notification_playlist_partial_body(
+    title: &str,
+    completed: u32,
+    failed: u32,
+    canceled: u32,
+    skipped: u32,
+) -> String {
+    let mut parts = vec![format!("{completed} مكتمل")];
+    if failed > 0 {
+        parts.push(format!("{failed} فشل"));
+    }
+    if canceled > 0 {
+        parts.push(format!("{canceled} ملغى"));
+    }
+    if skipped > 0 {
+        parts.push(format!("{skipped} متخطّى"));
+    }
+    format!("انتهت «{title}»: {}.", parts.join("، "))
+}
+
+pub(super) fn notification_playlist_failed_body(
+    title: &str,
+    failed: u32,
+    canceled: u32,
+    skipped: u32,
+) -> String {
+    let mut parts = vec![format!("{failed} فشل")];
+    if canceled > 0 {
+        parts.push(format!("{canceled} ملغى"));
+    }
+    if skipped > 0 {
+        parts.push(format!("{skipped} متخطّى"));
+    }
+    format!("انتهت «{title}» مع مشكلات: {}.", parts.join("، "))
 }

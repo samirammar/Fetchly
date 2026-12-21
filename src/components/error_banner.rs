@@ -59,6 +59,7 @@ pub fn ErrorBanner(
         <div
             class="error-banner"
             role="alert"
+            aria-atomic="true"
             data-error-code=data_code
             data-message-key=data_code
             data-action-key=data_action
