@@ -2,7 +2,7 @@
 
 A lightweight desktop app (Tauri 2 + Leptos 0.8 CSR + Trunk) for viewing public YouTube videos through the official embedded player and downloading single videos or playlists with `yt-dlp` and `FFmpeg`.
 
-> Current status: Phase 1 (Foundation & Architecture). Phase 0 PoCs are complete and Gate G0 is **Go** (D-013, 2026-12-21). The workspace restructure (T-101) provides the baseline skeleton; feature implementation continues task by task. See [docs/PROGRESS.md](docs/PROGRESS.md).
+> Current status: Phase 3 (Download Engine & Queue). Phase 0 PoCs are complete with Gate G0 **Go** (D-013, 2026-12-21), Phase 1 foundation is complete with Gate G1 closed, and Phase 2 YouTube data & playback (T-201..T-208) is complete with Gate G2 closed (2026-12-21). Home/search, Watch, and Playlist UI are functional and verified offline; live YouTube/Tauri manual QA is tracked with T-703. See [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## Prerequisites (verified on Fedora 44)
 

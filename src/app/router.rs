@@ -110,9 +110,7 @@ impl Route {
     /// Placeholder English page description (localized in T-602).
     pub const fn description(self) -> &'static str {
         match self {
-            Self::Home => {
-                "Search YouTube or open a pasted link. Home search and results arrive in T-208."
-            }
+            Self::Home => "Search YouTube or open a pasted YouTube link.",
             Self::Watch => {
                 "The official embedded YouTube player and video details arrive in T-205 and T-206."
             }

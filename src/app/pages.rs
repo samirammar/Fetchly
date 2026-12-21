@@ -1,5 +1,5 @@
-//! Route outlet: the functional Watch page (T-206) and placeholders for the
-//! remaining shell routes (T-106).
+//! Route outlet: the functional Home (T-208), Watch (T-206), and Playlist
+//! (T-207) pages plus placeholders for the remaining shell routes (T-106).
 //!
 //! Functional page content for the other routes is delivered in Phases 2–6;
 //! each placeholder route renders a descriptive placeholder so navigation,
@@ -7,19 +7,22 @@
 
 use leptos::prelude::*;
 
-use crate::app::router::{Route, navigate};
-use crate::components::{Button, ButtonVariant, EmptyState, IconName, Skeleton, SkeletonVariant};
+use crate::app::router::Route;
+use crate::components::{EmptyState, IconName, Skeleton, SkeletonVariant};
+use crate::features::home::HomePage;
 use crate::features::playlist::PlaylistPage;
 use crate::features::watch::WatchPage;
 
-/// Renders the active route: Watch and Playlist are functional, the rest are
-/// placeholders.
+/// Renders the active route: Home, Watch, and Playlist are functional, the
+/// rest are placeholders.
 #[component]
 pub fn RoutePages(#[prop(into)] route: Signal<Route>) -> impl IntoView {
     view! {
         {move || {
             let current = route.get();
-            if current == Route::Watch {
+            if current == Route::Home {
+                view! { <HomePage/> }.into_any()
+            } else if current == Route::Watch {
                 view! { <WatchPage/> }.into_any()
             } else if current == Route::Playlist {
                 view! { <PlaylistPage/> }.into_any()
@@ -47,22 +50,6 @@ pub fn RoutePages(#[prop(into)] route: Signal<Route>) -> impl IntoView {
 
 fn placeholder_for(route: Route) -> AnyView {
     match route {
-        Route::Home => view! {
-            <EmptyState
-                icon=IconName::Home
-                title="The shell is ready for search and playback"
-                description="Use the navigation to move between the seven core routes without reloading. Home search and results arrive in T-208."
-            >
-                <Button
-                    variant=ButtonVariant::Primary
-                    on_click=move || navigate(Route::Watch)
-                >
-                    "Open Watch"
-                </Button>
-                <Button on_click=move || navigate(Route::Settings)>"Open Settings"</Button>
-            </EmptyState>
-        }
-        .into_any(),
         Route::Settings => view! {
             <EmptyState
                 icon=IconName::Settings

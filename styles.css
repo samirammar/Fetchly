@@ -1659,6 +1659,334 @@ summary:focus-visible,
   }
 }
 
+
+/* --------------------------------------------------------------------------
+   Home page & search (T-208)
+   -------------------------------------------------------------------------- */
+
+.home-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.home-search-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+}
+
+.home-search-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.home-search-label {
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.home-search-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.home-search-form input.home-search-input {
+  flex: 1 1 18rem;
+  min-width: 0;
+  min-height: var(--control-height);
+  padding: 0.45rem 0.65rem;
+  border-radius: 10px;
+  border: var(--border-width) solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.home-search-form input.home-search-input[aria-invalid="true"] {
+  border-color: var(--danger-border);
+}
+
+.home-search-submit {
+  flex: 0 0 auto;
+  min-width: 6.5rem;
+}
+
+.home-input-hint {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.home-search-form .home-input-error {
+  margin: 0;
+}
+
+.home-results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.home-state-card {
+  padding: var(--space-3);
+}
+
+.search-loading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.search-loading-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.search-status {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.search-results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.search-results-heading {
+  margin: 0;
+  font-size: var(--text-lg);
+  overflow-wrap: anywhere;
+}
+
+.search-results-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr));
+  gap: var(--space-3);
+}
+
+.search-result {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  border: var(--border-width) solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.search-result-thumb {
+  flex: 0 0 9.5rem;
+  max-inline-size: 42%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  border: var(--border-width) solid var(--border);
+  background: var(--surface-2);
+}
+
+.search-result-thumbnail {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+
+.search-result-thumb-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 100%;
+  block-size: 100%;
+  color: var(--text-muted);
+}
+
+.search-result-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.search-result-title {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.search-result-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.search-result-channel {
+  overflow-wrap: anywhere;
+}
+
+.search-result-duration {
+  font-variant-numeric: tabular-nums;
+}
+
+.search-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block-start: var(--space-1);
+}
+
+.search-result-skeleton .search-result-thumb {
+  display: flex;
+}
+
+.search-skeleton-thumb {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.search-error {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border-radius: 10px;
+  border: var(--border-width) solid var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+.search-error-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.search-error-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 700;
+}
+
+.search-error-guidance {
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.search-error-details {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+
+.search-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-block-start: var(--space-1);
+}
+
+.home-quick-links {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.home-section-title {
+  margin: 0;
+  font-size: var(--text-lg);
+}
+
+.home-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: var(--space-3);
+}
+
+.home-quick-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.home-quick-link:hover {
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+
+.home-quick-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.home-quick-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.home-quick-title {
+  font-weight: 700;
+}
+
+.home-quick-desc {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 520px) {
+  .home-search-row {
+    align-items: stretch;
+  }
+
+  .home-search-submit {
+    inline-size: 100%;
+  }
+
+  .search-result {
+    flex-direction: column;
+  }
+
+  .search-result-thumb {
+    flex-basis: auto;
+    max-inline-size: none;
+    inline-size: 100%;
+  }
+}
+
 /* --------------------------------------------------------------------------
    Existing PoC / player fixtures (retained for Phase 0 modules)
    -------------------------------------------------------------------------- */
