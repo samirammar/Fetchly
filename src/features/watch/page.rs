@@ -15,9 +15,10 @@
 //!   playlist context on the watch route.
 //! - “Open on YouTube” uses only the canonical validated watch URL through the
 //!   least-privilege opener plugin scope.
-//! - The Download button is an extension point for T-307 (`on_download`). Until
-//!   a handler is supplied it stays disabled with a visible explanation, and
-//!   live/scheduled/unavailable videos are always non-downloadable.
+//! - The Download button opens the reusable T-307 quality dialog for available
+//!   videos with at least one selectable quality option. Live/scheduled/
+//!   unavailable videos, videos without selectable formats, and metadata
+//!   loading/error states keep the button disabled with a visible explanation.
 //! - Thumbnails are rendered only when the URL passes the strict
 //!   `https://i.ytimg.com/vi/<id>/...` allow-list check.
 
@@ -37,6 +38,7 @@ use crate::features::player::{PlayerStateStore, YouTubePlayer};
 use crate::features::playlist::PlaylistPanel;
 use crate::ipc;
 
+use super::download_dialog::DownloadDialog;
 use super::video_info::{
     UrlDestination, WatchLoadState, WatchRequest, WatchStateMachine, audio_only_label,
     destination_from_parsed, display_channel, display_title, download_disabled_reason,
@@ -64,13 +66,7 @@ fn spawn_video_info_request(
 }
 
 #[component]
-pub fn WatchPage(
-    /// T-307 extension point: receives a validated video ID and opens the
-    /// quality dialog. When absent the Download button is disabled with a
-    /// visible explanation.
-    #[prop(optional, into)]
-    on_download: Option<UnsyncCallback<String>>,
-) -> impl IntoView {
+pub fn WatchPage() -> impl IntoView {
     let current_route =
         use_context::<CurrentRoute>().expect("CurrentRoute context is provided by App");
     let location = current_route.location_signal();
@@ -101,6 +97,43 @@ pub fn WatchPage(
     let playlist_id_signal =
         Signal::derive(move || location.get().watch.playlist_id.unwrap_or_default());
     let has_playlist = Memo::new(move |_| !playlist_id_signal.get().is_empty());
+
+    // T-307 quality dialog state. The dialog stays mounted so the shared Modal
+    // can restore focus when it closes; navigating to another target closes it.
+    let dialog_open = RwSignal::new(false);
+    let dialog_video = Signal::derive(move || {
+        let state = machine.with(|machine| machine.state().clone());
+        match state {
+            WatchLoadState::Ready { info, .. } => Some(info),
+            WatchLoadState::NoVideo
+            | WatchLoadState::Loading { .. }
+            | WatchLoadState::Error { .. } => None,
+        }
+    });
+    let close_download_dialog = UnsyncCallback::<()>::new(move |()| dialog_open.set(false));
+    let open_download_dialog = UnsyncCallback::<String>::new(move |video_id: String| {
+        let state = machine.with(|machine| machine.state().clone());
+        let WatchLoadState::Ready {
+            video_id: active_id,
+            info,
+            ..
+        } = state
+        else {
+            return;
+        };
+        if active_id != video_id || download_disabled_reason(&info, true).is_some() {
+            return;
+        }
+        dialog_open.set(true);
+    });
+    Effect::new(move |_| {
+        // Track the whole location so switching videos or playlist context
+        // closes the dialog instead of showing stale metadata.
+        let _ = location.get();
+        if dialog_open.get_untracked() {
+            dialog_open.set(false);
+        }
+    });
 
     // URL bar state and authoritative validation through `parse_youtube_url`.
     let url_input = RwSignal::new(String::new());
@@ -306,7 +339,7 @@ pub fn WatchPage(
                 <p class="eyebrow">"Watch"</p>
                 <h1 class="page-title">"Watch a video"</h1>
                 <p class="page-description">
-                    "Paste a YouTube link to watch a video here. Quality selection and downloads arrive in T-307."
+                    "Paste a YouTube link to watch a video and download it at a chosen quality."
                 </p>
             </header>
 
@@ -386,25 +419,12 @@ pub fn WatchPage(
             >
                 <div class="watch-layout">
                     <section class="card watch-player-card" aria-label="Video player">
-                        {match on_download {
-                            Some(handler) => view! {
-                                <YouTubePlayer
-                                    video_id=video_id_signal
-                                    state=player_state
-                                    on_open_youtube=open_youtube
-                                    on_download=handler
-                                />
-                            }
-                            .into_any(),
-                            None => view! {
-                                <YouTubePlayer
-                                    video_id=video_id_signal
-                                    state=player_state
-                                    on_open_youtube=open_youtube
-                                />
-                            }
-                            .into_any(),
-                        }}
+                        <YouTubePlayer
+                            video_id=video_id_signal
+                            state=player_state
+                            on_open_youtube=open_youtube
+                            on_download=open_download_dialog
+                        />
                     </section>
 
                     <div class="watch-details">
@@ -433,18 +453,18 @@ pub fn WatchPage(
                                     let state = machine.with(|machine| machine.state().clone());
                                     let (disabled, explanation, callback) = match &state {
                                         WatchLoadState::Ready { video_id, info, .. } => {
-                                            match download_disabled_reason(info, on_download.is_some()) {
+                                            match download_disabled_reason(info, true) {
                                                 Some(reason) => {
                                                     (true, Some(reason.message().to_string()), None)
                                                 }
                                                 None => {
-                                                    let callback = on_download.map(|handler| {
-                                                        let video_id = video_id.clone();
-                                                        UnsyncCallback::<()>::new(move |()| {
-                                                            handler.run(video_id.clone());
-                                                        })
-                                                    });
-                                                    (false, None, callback)
+                                                    let video_id = video_id.clone();
+                                                    let callback = UnsyncCallback::<()>::new(
+                                                        move |()| {
+                                                            open_download_dialog.run(video_id.clone());
+                                                        },
+                                                    );
+                                                    (false, None, Some(callback))
                                                 }
                                             }
                                         }
@@ -481,7 +501,7 @@ pub fn WatchPage(
                                 let state = machine.with(|machine| machine.state().clone());
                                 let explanation = match &state {
                                     WatchLoadState::Ready { info, .. } => {
-                                        download_disabled_reason(info, on_download.is_some())
+                                        download_disabled_reason(info, true)
                                             .map(|reason| reason.message().to_string())
                                     }
                                     WatchLoadState::NoVideo
@@ -514,6 +534,11 @@ pub fn WatchPage(
                     </div>
                 </div>
             </Show>
+            <DownloadDialog
+                open=dialog_open
+                video=dialog_video
+                on_close=close_download_dialog
+            />
         </div>
     }
 }

@@ -1,5 +1,5 @@
-//! Shared accessible modal dialog: focus trap, Escape to close, initial focus,
-//! and focus restoration.
+//! Shared accessible modal dialog: focus trap, Escape to close, backdrop
+//! click to close, initial focus, and focus restoration.
 
 use leptos::ev::keydown;
 use leptos::html::Div;
@@ -129,6 +129,21 @@ pub fn Modal(
         <div
             class=move || if open.get() { "modal-backdrop" } else { "modal-backdrop hidden" }
             aria-hidden=move || (!open.get()).to_string()
+            on:click=move |event: web_sys::MouseEvent| {
+                // Only a click on the backdrop itself closes the dialog
+                // (clicks inside the dialog bubble but have a different target).
+                let target = event
+                    .target()
+                    .and_then(|target| target.dyn_into::<web_sys::Node>().ok());
+                let current = event
+                    .current_target()
+                    .and_then(|current| current.dyn_into::<web_sys::Node>().ok());
+                if target.is_some_and(|target| {
+                    current.is_some_and(|current| target.is_same_node(Some(&current)))
+                }) {
+                    on_close.run(());
+                }
+            }
         >
             <div
                 class="modal-dialog"

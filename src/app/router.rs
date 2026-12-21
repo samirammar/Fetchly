@@ -112,7 +112,7 @@ impl Route {
         match self {
             Self::Home => "Search YouTube or open a pasted YouTube link.",
             Self::Watch => {
-                "The official embedded YouTube player and video details arrive in T-205 and T-206."
+                "Watch a YouTube video with the official embedded player and download it at a chosen quality."
             }
             Self::Playlist => {
                 "Playlist inspection, entry selection, and download planning arrive in T-207 and T-403."

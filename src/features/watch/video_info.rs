@@ -352,7 +352,10 @@ pub fn download_disabled_reason(
         VideoStatus::Scheduled => Some(DownloadDisabledReason::Scheduled),
         VideoStatus::Unavailable => Some(DownloadDisabledReason::Unavailable),
         VideoStatus::Available => {
-            if info.available_heights.is_empty() && !info.audio_only_available {
+            // Mirror the T-304 availability rule: at least one positive video
+            // height or an audio-only M4A stream is required.
+            let has_positive_height = info.available_heights.iter().any(|height| *height > 0);
+            if !has_positive_height && !info.audio_only_available {
                 Some(DownloadDisabledReason::NoFormats)
             } else if !has_handler {
                 Some(DownloadDisabledReason::NotWired)
@@ -786,6 +789,13 @@ mod tests {
             download_disabled_reason(&info, true),
             Some(DownloadDisabledReason::NoFormats)
         );
+        // Zero heights never fabricate a downloadable video quality.
+        info.available_heights = vec![0];
+        assert_eq!(
+            download_disabled_reason(&info, true),
+            Some(DownloadDisabledReason::NoFormats)
+        );
+        info.available_heights.clear();
         info.audio_only_available = true;
         assert_eq!(download_disabled_reason(&info, true), None);
     }
