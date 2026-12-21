@@ -16,8 +16,8 @@
 use serde::de::DeserializeOwned;
 
 use fetchly_shared::{
-    ApiError, AppInfo, AppSettings, EngineStatus, ErrorCode, ParsedYouTubeUrl, SettingsPatch,
-    VideoInfo,
+    ApiError, AppInfo, AppSettings, EngineStatus, ErrorCode, ParsedYouTubeUrl, PlaylistInfo,
+    SettingsPatch, VideoInfo,
 };
 
 /// Tauri command name for `app_info`.
@@ -32,6 +32,8 @@ pub const COMMAND_ENGINE_STATUS: &str = "engine_status";
 pub const COMMAND_PARSE_YOUTUBE_URL: &str = "parse_youtube_url";
 /// Tauri command name for `youtube_video_info`.
 pub const COMMAND_YOUTUBE_VIDEO_INFO: &str = "youtube_video_info";
+/// Tauri command name for `youtube_playlist_info`.
+pub const COMMAND_YOUTUBE_PLAYLIST_INFO: &str = "youtube_playlist_info";
 
 /// Builds the argument object for `settings_update`.
 pub fn settings_update_args(patch: &SettingsPatch) -> serde_json::Value {
@@ -45,6 +47,11 @@ pub fn parse_youtube_url_args(url: &str) -> serde_json::Value {
 
 /// Builds the argument object for `youtube_video_info`.
 pub fn youtube_video_info_args(url: &str) -> serde_json::Value {
+    serde_json::json!({ "url": url })
+}
+
+/// Builds the argument object for `youtube_playlist_info`.
+pub fn youtube_playlist_info_args(url: &str) -> serde_json::Value {
     serde_json::json!({ "url": url })
 }
 
@@ -173,6 +180,15 @@ pub async fn youtube_video_info(url: &str) -> Result<VideoInfo, ApiError> {
     .await
 }
 
+/// Invokes `youtube_playlist_info` to fetch flat playlist metadata.
+pub async fn youtube_playlist_info(url: &str) -> Result<PlaylistInfo, ApiError> {
+    invoke_json(
+        COMMAND_YOUTUBE_PLAYLIST_INFO,
+        Some(youtube_playlist_info_args(url)),
+    )
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use fetchly_shared::{EVENT_DOWNLOAD_PROGRESS, Theme};
@@ -187,6 +203,7 @@ mod tests {
         assert_eq!(COMMAND_ENGINE_STATUS, "engine_status");
         assert_eq!(COMMAND_PARSE_YOUTUBE_URL, "parse_youtube_url");
         assert_eq!(COMMAND_YOUTUBE_VIDEO_INFO, "youtube_video_info");
+        assert_eq!(COMMAND_YOUTUBE_PLAYLIST_INFO, "youtube_playlist_info");
         assert_eq!(EVENT_DOWNLOAD_PROGRESS, "download://progress");
     }
 
@@ -204,6 +221,35 @@ mod tests {
             youtube_video_info_args("https://www.youtube.com/watch?v=jNQXAC9IVRw"),
             serde_json::json!({ "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw" })
         );
+    }
+
+    #[test]
+    fn youtube_playlist_info_args_send_the_url_field() {
+        assert_eq!(
+            youtube_playlist_info_args(
+                "https://www.youtube.com/playlist?list=PLfetchlyTestSmall01"
+            ),
+            serde_json::json!({ "url": "https://www.youtube.com/playlist?list=PLfetchlyTestSmall01" })
+        );
+    }
+
+    #[test]
+    fn decode_error_json_handles_playlist_metadata_error_codes() {
+        for (wire, expected) in [
+            ("playlistUnavailable", ErrorCode::PlaylistUnavailable),
+            ("playlistEmpty", ErrorCode::PlaylistEmpty),
+        ] {
+            let decoded = decode_error_json(&format!(
+                r#"{{"code":"{wire}","messageKey":"x","suggestedActionKey":"y"}}"#
+            ));
+            assert_eq!(decoded.code, expected);
+            assert_eq!(decoded.message_key, expected.message_key());
+            assert_eq!(
+                decoded.suggested_action_key,
+                expected.suggested_action_key()
+            );
+            assert_eq!(decoded.details, None);
+        }
     }
 
     #[test]

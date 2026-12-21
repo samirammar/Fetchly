@@ -8,6 +8,7 @@
 
 use fetchly_shared::{ApiError, ErrorCode};
 
+use crate::adapters::playlist_metadata::PlaylistMetadataError;
 use crate::adapters::process_runner::ProcessError;
 use crate::adapters::youtube_metadata::VideoMetadataError;
 use crate::app::events::EventError;
@@ -48,6 +49,49 @@ impl From<VideoMetadataError> for ApiError {
                     "video metadata described a different video"
                 );
                 ApiError::new(ErrorCode::EngineParseError)
+            }
+        }
+    }
+}
+
+impl From<PlaylistMetadataError> for ApiError {
+    fn from(error: PlaylistMetadataError) -> Self {
+        match error {
+            PlaylistMetadataError::InvalidUrl(url_error) => url_error.into(),
+            PlaylistMetadataError::NotAPlaylist => {
+                tracing::warn!(
+                    reason = "not_a_playlist",
+                    "YouTube playlist metadata rejected"
+                );
+                ApiError::new(ErrorCode::InvalidUrl)
+                    .with_details("url: URL does not reference a playlist")
+            }
+            PlaylistMetadataError::Process(process_error) => process_error.into(),
+            PlaylistMetadataError::EngineFailed { code, exit_code } => {
+                tracing::warn!(
+                    message_key = code.message_key(),
+                    exit_code = ?exit_code,
+                    "playlist metadata engine reported an error"
+                );
+                ApiError::new(code)
+            }
+            PlaylistMetadataError::Parse => {
+                tracing::warn!(
+                    reason = "parse",
+                    "playlist metadata output could not be parsed"
+                );
+                ApiError::new(ErrorCode::EngineParseError)
+            }
+            PlaylistMetadataError::PlaylistIdMismatch => {
+                tracing::warn!(
+                    reason = "playlist_id_mismatch",
+                    "playlist metadata described a different playlist"
+                );
+                ApiError::new(ErrorCode::EngineParseError)
+            }
+            PlaylistMetadataError::EmptyPlaylist => {
+                tracing::info!(reason = "empty", "playlist has no entries");
+                ApiError::new(ErrorCode::PlaylistEmpty)
             }
         }
     }
@@ -377,5 +421,68 @@ mod tests {
             assert_eq!(error.code, ErrorCode::EngineParseError);
             assert_eq!(error.details, None);
         }
+    }
+
+    #[test]
+    fn playlist_metadata_errors_map_to_safe_api_errors() {
+        let error: ApiError =
+            PlaylistMetadataError::InvalidUrl(YouTubeUrlError::UnsupportedHost).into();
+        assert_eq!(error.code, ErrorCode::InvalidUrl);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("url: URL host is not a supported YouTube domain")
+        );
+
+        let error: ApiError = PlaylistMetadataError::NotAPlaylist.into();
+        assert_eq!(error.code, ErrorCode::InvalidUrl);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("url: URL does not reference a playlist")
+        );
+
+        for (classified, expected) in [
+            (
+                ErrorCode::PlaylistUnavailable,
+                ErrorCode::PlaylistUnavailable,
+            ),
+            (ErrorCode::PlaylistEmpty, ErrorCode::PlaylistEmpty),
+            (
+                ErrorCode::YoutubeSignInRequired,
+                ErrorCode::YoutubeSignInRequired,
+            ),
+            (ErrorCode::Network, ErrorCode::Network),
+            (
+                ErrorCode::EngineProcessFailed,
+                ErrorCode::EngineProcessFailed,
+            ),
+        ] {
+            let error: ApiError = PlaylistMetadataError::EngineFailed {
+                code: classified,
+                exit_code: Some(1),
+            }
+            .into();
+            assert_eq!(error.code, expected);
+            assert_eq!(error.details, None);
+            assert_eq!(error.message_key, expected.message_key());
+            assert_eq!(error.suggested_action_key, expected.suggested_action_key());
+        }
+
+        for metadata_error in [
+            PlaylistMetadataError::Parse,
+            PlaylistMetadataError::PlaylistIdMismatch,
+        ] {
+            let error: ApiError = metadata_error.into();
+            assert_eq!(error.code, ErrorCode::EngineParseError);
+            assert_eq!(error.details, None);
+        }
+
+        let error: ApiError = PlaylistMetadataError::EmptyPlaylist.into();
+        assert_eq!(error.code, ErrorCode::PlaylistEmpty);
+        assert_eq!(error.message_key, "playlist_empty");
+        assert_eq!(error.details, None);
+
+        let error: ApiError = PlaylistMetadataError::Process(ProcessError::Timeout).into();
+        assert_eq!(error.code, ErrorCode::EngineTimeout);
+        assert_eq!(error.details, None);
     }
 }

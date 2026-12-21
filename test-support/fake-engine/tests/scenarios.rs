@@ -556,6 +556,52 @@ fn metadata_modes_emit_fixture_json_for_video_playlist_and_search() {
 }
 
 #[test]
+fn playlist_metadata_scenarios_emit_their_selected_fixtures() {
+    let cases = [
+        (
+            "playlist-unavailable",
+            "https://www.youtube.com/playlist?list=PLfetchlyTestUnavail",
+            "PLfetchlyTestUnavail",
+            5,
+        ),
+        (
+            "playlist-empty",
+            "https://www.youtube.com/playlist?list=PLfetchlyTestEmpty01",
+            "PLfetchlyTestEmpty01",
+            0,
+        ),
+        (
+            "playlist-large",
+            "https://www.youtube.com/playlist?list=PLfetchlyTestLarge01",
+            "PLfetchlyTestLarge01",
+            1005,
+        ),
+    ];
+    for (scenario, url, expected_id, expected_count) in cases {
+        let output = run(&[
+            "--scenario",
+            scenario,
+            "--flat-playlist",
+            "--dump-single-json",
+            "--",
+            url,
+        ]);
+        assert!(
+            output.status.success(),
+            "{scenario} stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let value: Value = serde_json::from_slice(&output.stdout).expect("playlist JSON");
+        assert_eq!(value["id"], expected_id, "scenario {scenario}");
+        assert_eq!(
+            value["entries"].as_array().unwrap().len(),
+            expected_count,
+            "scenario {scenario}"
+        );
+    }
+}
+
+#[test]
 fn single_download_uses_output_template() {
     let dir = TempDir::new("template");
     let output = run(&[

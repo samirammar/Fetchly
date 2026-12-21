@@ -28,6 +28,12 @@ const VIDEO_INFO_FIXTURE: &str = include_str!("../../../test-assets/fixtures/vid
 const PLAYLIST_FIXTURE: &str = include_str!("../../../test-assets/fixtures/playlist.json");
 const PLAYLIST_SMALL_FIXTURE: &str =
     include_str!("../../../test-assets/fixtures/playlist-small.json");
+const PLAYLIST_UNAVAILABLE_FIXTURE: &str =
+    include_str!("../../../test-assets/fixtures/playlist-with-unavailable.json");
+const PLAYLIST_EMPTY_FIXTURE: &str =
+    include_str!("../../../test-assets/fixtures/playlist-empty.json");
+const PLAYLIST_LARGE_FIXTURE: &str =
+    include_str!("../../../test-assets/fixtures/playlist-large.json");
 const SEARCH_FIXTURE: &str = include_str!("../../../test-assets/fixtures/search-results.json");
 
 const PRIVATE_STDERR: &str =
@@ -59,16 +65,22 @@ enum Scenario {
     Cancel,
     Playlist,
     PartialPlaylist,
+    PlaylistUnavailable,
+    PlaylistEmpty,
+    PlaylistLarge,
 }
 
 impl Scenario {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 9] = [
         Self::Success,
         Self::Slow,
         Self::Failure,
         Self::Cancel,
         Self::Playlist,
         Self::PartialPlaylist,
+        Self::PlaylistUnavailable,
+        Self::PlaylistEmpty,
+        Self::PlaylistLarge,
     ];
 
     fn parse(raw: &str) -> Result<Self, String> {
@@ -79,6 +91,9 @@ impl Scenario {
             "cancel" => Ok(Self::Cancel),
             "playlist" => Ok(Self::Playlist),
             "partial-playlist" => Ok(Self::PartialPlaylist),
+            "playlist-unavailable" => Ok(Self::PlaylistUnavailable),
+            "playlist-empty" => Ok(Self::PlaylistEmpty),
+            "playlist-large" => Ok(Self::PlaylistLarge),
             other => Err(format!(
                 "unknown scenario '{other}' (expected one of: {})",
                 Self::ALL
@@ -98,6 +113,9 @@ impl Scenario {
             Self::Cancel => "cancel",
             Self::Playlist => "playlist",
             Self::PartialPlaylist => "partial-playlist",
+            Self::PlaylistUnavailable => "playlist-unavailable",
+            Self::PlaylistEmpty => "playlist-empty",
+            Self::PlaylistLarge => "playlist-large",
         }
     }
 
@@ -105,12 +123,25 @@ impl Scenario {
         match self {
             Self::Slow => 150,
             Self::Cancel => 200,
-            Self::Success | Self::Failure | Self::Playlist | Self::PartialPlaylist => 0,
+            Self::Success
+            | Self::Failure
+            | Self::Playlist
+            | Self::PartialPlaylist
+            | Self::PlaylistUnavailable
+            | Self::PlaylistEmpty
+            | Self::PlaylistLarge => 0,
         }
     }
 
     fn is_playlist(self) -> bool {
-        matches!(self, Self::Playlist | Self::PartialPlaylist)
+        matches!(
+            self,
+            Self::Playlist
+                | Self::PartialPlaylist
+                | Self::PlaylistUnavailable
+                | Self::PlaylistEmpty
+                | Self::PlaylistLarge
+        )
     }
 }
 
@@ -404,7 +435,10 @@ fn run(config: &Config) -> io::Result<i32> {
             download_item(&item, 1, config, &cwd)?;
             Ok(0)
         }
-        Scenario::Playlist => {
+        Scenario::Playlist
+        | Scenario::PlaylistUnavailable
+        | Scenario::PlaylistEmpty
+        | Scenario::PlaylistLarge => {
             for (offset, item) in playlist_items()?.iter().enumerate() {
                 download_item(item, offset + 1, config, &cwd)?;
             }
@@ -439,9 +473,20 @@ fn metadata_output(config: &Config) -> io::Result<String> {
         return search_fixture_for(url).map_err(io::Error::other);
     }
     if config.scenario.is_playlist() || is_playlist_url(url) {
-        return Ok(PLAYLIST_FIXTURE.trim_end().to_owned());
+        return Ok(playlist_metadata_fixture(config.scenario)
+            .trim_end()
+            .to_owned());
     }
     Ok(VIDEO_INFO_FIXTURE.trim_end().to_owned())
+}
+
+fn playlist_metadata_fixture(scenario: Scenario) -> &'static str {
+    match scenario {
+        Scenario::PlaylistUnavailable => PLAYLIST_UNAVAILABLE_FIXTURE,
+        Scenario::PlaylistEmpty => PLAYLIST_EMPTY_FIXTURE,
+        Scenario::PlaylistLarge => PLAYLIST_LARGE_FIXTURE,
+        _ => PLAYLIST_FIXTURE,
+    }
 }
 
 fn run_cancel_download(config: &Config) -> io::Result<i32> {
@@ -1192,5 +1237,39 @@ mod tests {
         assert_eq!(items[3].id, "S_LaSgiS5lA");
         assert!(!SAMPLE_MP4.is_empty());
         assert_eq!(&SAMPLE_MP4[4..8], b"ftyp");
+    }
+
+    #[test]
+    fn playlist_metadata_scenarios_select_the_expected_fixture() {
+        let unavailable: serde_json::Value =
+            serde_json::from_str(PLAYLIST_UNAVAILABLE_FIXTURE).unwrap();
+        assert_eq!(unavailable["id"], "PLfetchlyTestUnavail");
+        assert_eq!(unavailable["entries"].as_array().unwrap().len(), 5);
+
+        let empty: serde_json::Value = serde_json::from_str(PLAYLIST_EMPTY_FIXTURE).unwrap();
+        assert_eq!(empty["id"], "PLfetchlyTestEmpty01");
+        assert_eq!(empty["entries"].as_array().unwrap().len(), 0);
+
+        let large: serde_json::Value = serde_json::from_str(PLAYLIST_LARGE_FIXTURE).unwrap();
+        assert_eq!(large["id"], "PLfetchlyTestLarge01");
+        assert_eq!(large["playlist_count"], 1005);
+        assert_eq!(large["entries"].as_array().unwrap().len(), 1005);
+
+        assert_eq!(
+            playlist_metadata_fixture(Scenario::PlaylistUnavailable),
+            PLAYLIST_UNAVAILABLE_FIXTURE
+        );
+        assert_eq!(
+            playlist_metadata_fixture(Scenario::PlaylistEmpty),
+            PLAYLIST_EMPTY_FIXTURE
+        );
+        assert_eq!(
+            playlist_metadata_fixture(Scenario::PlaylistLarge),
+            PLAYLIST_LARGE_FIXTURE
+        );
+        assert_eq!(
+            playlist_metadata_fixture(Scenario::Playlist),
+            PLAYLIST_FIXTURE
+        );
     }
 }

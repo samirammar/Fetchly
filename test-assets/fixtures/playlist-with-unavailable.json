@@ -1,0 +1,62 @@
+{
+  "_type": "playlist",
+  "id": "PLfetchlyTestUnavail",
+  "title": "Playlist With Unavailable Entries",
+  "uploader": "Public Domain Stuff",
+  "channel": "Public Domain Stuff",
+  "playlist_count": 5,
+  "extractor": "youtube:tab",
+  "extractor_key": "YoutubeTab",
+  "availability": "public",
+  "entries": [
+    {
+      "id": "B-yqjttO1_Q",
+      "title": "The Private Life of a Cat (1947)",
+      "duration": 1322,
+      "uploader": "Public Domain Stuff",
+      "channel": "Public Domain Stuff",
+      "playlist_index": 1,
+      "availability": null,
+      "live_status": null
+    },
+    {
+      "id": "ygp-OQY8ruM",
+      "title": "[Private video]",
+      "duration": null,
+      "uploader": null,
+      "channel": null,
+      "playlist_index": 2,
+      "availability": "private",
+      "live_status": null
+    },
+    {
+      "title": "[Deleted video]",
+      "duration": null,
+      "uploader": null,
+      "channel": null,
+      "playlist_index": 3,
+      "availability": null,
+      "live_status": null
+    },
+    {
+      "id": "Xf7gMgah3W0",
+      "title": "3rd Ave. El (1955)",
+      "duration": 635,
+      "uploader": "Public Domain Stuff",
+      "channel": "Public Domain Stuff",
+      "playlist_index": 4,
+      "availability": null,
+      "live_status": null
+    },
+    {
+      "id": "",
+      "title": "Video with a missing identifier",
+      "duration": 128,
+      "uploader": "Public Domain Stuff",
+      "channel": "Public Domain Stuff",
+      "playlist_index": 5,
+      "availability": null,
+      "live_status": null
+    }
+  ]
+}

@@ -22,12 +22,15 @@ copyrighted media, live stream URLs, signatures, cookies, or personal data.
 | `fixtures/video-info-unavailable.json` | 256 B | Sanitized unavailable/private metadata (`availability: private`). |
 | `fixtures/playlist.json` | 100,579 B | Full sanitized flat playlist snapshot (367 entries, no URLs/thumbnails/forwarded-IP fields). |
 | `fixtures/playlist-small.json` | 1,419 B | Small 4-entry sanitized playlist (`PLfetchlyTestSmall01`) used by fake-engine playlist downloads and focused tests. |
+| `fixtures/playlist-with-unavailable.json` | 1,544 B | 5-entry sanitized playlist (`PLfetchlyTestUnavail`) mixing available entries with `[Private video]`, `[Deleted video]`, and a missing-ID entry for T-203/T-207 tests. |
+| `fixtures/playlist-empty.json` | 299 B | Empty sanitized playlist (`PLfetchlyTestEmpty01`, `playlist_count: 0`, `entries: []`) for `PlaylistEmpty` mapping. |
+| `fixtures/playlist-large.json` | 233,363 B | 1,005-entry sanitized playlist (`PLfetchlyTestLarge01`) used to verify the T-203 1,000-entry cap and order preservation. |
 | `fixtures/search-results.json` | 1,507 B | Sanitized `ytsearch` flat-playlist JSON with 5 entries; mixes complete entries with one missing `duration` and one missing channel fields. |
 | `fixtures/progress-lines.txt` | 3,277 B | 42 real numeric progress lines from T-004 (two download phases, `NA` handling, final `filepath=` line). |
 | `fixtures/progress-lines-edge-cases.txt` | 378 B | 6 numeric progress lines covering `downloaded=0`, `total=NA`, `total_est=NA`, `speed=NA`, `eta=NA`, and completion. |
-| `fixtures/errors/*.stderr.txt` | 48–131 B each | 10 single-line sanitized `yt-dlp` stderr samples (see below). |
+| `fixtures/errors/*.stderr.txt` | 48–131 B each | 13 single-line sanitized `yt-dlp` stderr samples (see below). |
 
-Total `test-assets/` size: ~166 KiB (well under the 2 MB budget; enforced by
+Total `test-assets/` size: ~397 KiB (well under the 2 MB budget; enforced by
 `test-support/fake-engine/tests/fixtures.rs`).
 
 ### Error stderr samples (`test-assets/fixtures/errors/`)
@@ -44,13 +47,18 @@ Total `test-assets/` size: ~166 KiB (well under the 2 MB budget; enforced by
 | `generic-failure.stderr.txt` | `generic` | `ProcessFailed { exit_code: Some(1) }` |
 | `geo-blocked.stderr.txt` | — (T-202 fixture) | T-202 adapter: `ErrorCode::GeoBlocked` |
 | `live-event.stderr.txt` | — (T-202 fixture) | T-202 adapter: `ErrorCode::LiveUnsupported` |
+| `playlist-private.stderr.txt` | — (T-203 fixture) | T-203 adapter: `ErrorCode::PlaylistUnavailable` |
+| `playlist-not-found.stderr.txt` | — (T-203 fixture) | T-203 adapter: `ErrorCode::PlaylistUnavailable` |
+| `playlist-empty.stderr.txt` | — (T-203 fixture) | T-203 adapter: `ErrorCode::PlaylistEmpty` |
 
 All samples are one line, end with `\n`, and contain no URLs, filesystem paths, cookies,
 tokens, or signatures. `src-tauri/tests/offline_fixtures.rs` verifies that
 `classify_stderr` maps the original eight samples to the expected T-002 category;
 `src-tauri/tests/youtube_metadata.rs` verifies that `classify_metadata_stderr`
-maps all ten samples (including the T-202 geo-blocked and live-event samples) to
-the expected shared `ErrorCode`.
+maps all ten video samples (including the T-202 geo-blocked and live-event samples);
+`src-tauri/tests/playlist_metadata.rs` verifies that `classify_playlist_stderr` maps
+the playlist samples and reusable network/sign-in/unavailable samples to the expected
+shared `ErrorCode`.
 
 ### Fixture sanitization rules
 
@@ -92,8 +100,11 @@ code `2` and a clear message on stderr. The `--scenario=<name>` form is also acc
 | `slow` | Same as `success`, with a default 150 ms delay between progress lines (override with `--step-delay-ms`). Lines are flushed immediately so streaming/cancellation tests can observe progress. | `0` |
 | `failure` | Writes nothing; prints the sanitized stderr sample selected by `--error` (default `unavailable`). | `1` |
 | `cancel` | Download mode: streams progress slowly, creates `<output>.part`, never creates the final file; when killed by the caller the process terminates immediately. If left alive until `--duration-ms` (default 30000 ms), prints `ERROR: Interrupted by user` and exits `130`. Metadata mode (`--dump-single-json`): produces no stdout, waits for `--duration-ms`, then exits `130`. | killed / `130` |
-| `playlist` | Downloads all 4 entries of `playlist-small.json` in order with per-item progress and `filepath=` lines. | `0` |
+| `playlist` | Downloads all 4 entries of `playlist-small.json` in order with per-item progress and `filepath=` lines. In metadata mode it emits the full 367-entry `playlist.json`. | `0` |
 | `partial-playlist` | Downloads the 4 entries of `playlist-small.json`, but item 2 fails with the sanitized `--error` stderr. Without `--ignore-errors` it stops at item 2; with `--ignore-errors` it skips item 2 and downloads items 3 and 4. | `1` |
+| `playlist-unavailable` | Metadata-mode fixture: emits `playlist-with-unavailable.json` (5 entries with private/deleted/missing-ID items). Download mode behaves like `playlist`. | `0` |
+| `playlist-empty` | Metadata-mode fixture: emits `playlist-empty.json` (`playlist_count: 0`, empty `entries`). Download mode behaves like `playlist`. | `0` |
+| `playlist-large` | Metadata-mode fixture: emits the 1,005-entry `playlist-large.json` for the T-203 entry cap. Download mode behaves like `playlist`. | `0` |
 
 `--version` / `-V` always prints `2026.12.21-fetchly-fake` and exits `0` (it ignores the
 scenario, so version probes work regardless of an ambient scenario variable).
@@ -130,8 +141,11 @@ With `--dump-single-json`, the engine prints fixture JSON and exits `0`:
 - URL starting with `ytsearch<limit>:<query>` (case-insensitive prefix, default limit 10):
   `search-results.json`, truncated to `min(limit, 5)` entries with `playlist_count`, `id`,
   and `title` updated deterministically. `ytsearch0:` returns zero entries.
-- URL containing `list=` or `/playlist` (or any `playlist` / `partial-playlist` scenario):
-  the full `playlist.json` fixture (367 entries).
+- URL containing `list=` or `/playlist`, or any playlist scenario: the fixture
+  selected by the scenario: `playlist` / `partial-playlist` → `playlist.json`
+  (367 entries), `playlist-unavailable` → `playlist-with-unavailable.json`,
+  `playlist-empty` → `playlist-empty.json`, `playlist-large` →
+  `playlist-large.json`.
 - Any other URL (or no URL): `video-info.json`.
 
 `failure` overrides metadata mode and prints the selected stderr sample with exit `1`;
@@ -189,6 +203,9 @@ cargo run -p fetchly-fake-engine -- --dump-single-json -- \
   https://www.youtube.com/watch?v=jNQXAC9IVRw
 cargo run -p fetchly-fake-engine -- --dump-single-json --flat-playlist -- \
   "ytsearch3:public domain"
+cargo run -p fetchly-fake-engine -- --scenario playlist-unavailable \
+  --flat-playlist --dump-single-json -- \
+  "https://www.youtube.com/playlist?list=PLfetchlyTestUnavail"
 cargo run -p fetchly-fake-engine -- --version
 
 # Scenario from the environment
@@ -200,7 +217,8 @@ FETCHLY_FAKE_ENGINE_SCENARIO=failure \
 
 - Point the engine binary path at `env!("CARGO_BIN_EXE_fetchly-fake-engine")` from a test in
   the workspace, or at `target/debug/fetchly-fake-engine(.exe)` for manual runs.
-- Tests in the `fetchly` package (`src-tauri/tests/youtube_metadata.rs`) cannot use
+- Tests in the `fetchly` package (`src-tauri/tests/youtube_metadata.rs`,
+  `src-tauri/tests/playlist_metadata.rs`) cannot use
   `CARGO_BIN_EXE_fetchly-fake-engine`; they locate the binary next to the test executable
   (`<target>/<profile>/fetchly-fake-engine(.exe)`) and, when `cargo test -p fetchly` is run
   without building the fake engine, run `cargo build --offline -p fetchly-fake-engine` once
@@ -220,4 +238,6 @@ FETCHLY_FAKE_ENGINE_SCENARIO=failure \
 - Tests using these fixtures must not invoke the real `yt-dlp`/`FFmpeg` or make network
   calls. `sample.mp4` is synthetic and safe to copy into temporary folders.
 - See `test-support/fake-engine/tests/scenarios.rs` and `tests/fixtures.rs` for complete
-  offline examples, and `src-tauri/tests/offline_fixtures.rs` for classifier fixture tests.
+  offline examples, `src-tauri/tests/playlist_metadata.rs` for the T-203 playlist
+  metadata integration tests, and `src-tauri/tests/offline_fixtures.rs` for classifier
+  fixture tests.

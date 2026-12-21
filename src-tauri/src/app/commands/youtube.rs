@@ -1,14 +1,16 @@
-//! Thin YouTube IPC commands (T-201 URL classification, T-202 video metadata).
+//! Thin YouTube IPC commands (T-201 URL classification, T-202 video metadata,
+//! T-203 playlist metadata).
 //!
 //! All parsing, validation, normalization, and engine work live in
-//! [`crate::domain::youtube_url`] and [`crate::adapters::youtube_metadata`];
-//! these handlers only delegate and map errors into UI-safe [`ApiError`]
-//! values.
+//! [`crate::domain::youtube_url`], [`crate::adapters::youtube_metadata`], and
+//! [`crate::adapters::playlist_metadata`]; these handlers only delegate and map
+//! errors into UI-safe [`ApiError`] values.
 
 use std::sync::Arc;
 
-use fetchly_shared::{ApiError, ParsedYouTubeUrl, VideoInfo};
+use fetchly_shared::{ApiError, ParsedYouTubeUrl, PlaylistInfo, VideoInfo};
 
+use crate::adapters::playlist_metadata::PlaylistMetadataAdapter;
 use crate::adapters::process_runner::TokioProcessRunner;
 use crate::adapters::youtube_metadata::YoutubeMetadataAdapter;
 use crate::domain::youtube_url::parse_youtube_url as parse_url;
@@ -19,6 +21,9 @@ pub const COMMAND_PARSE_YOUTUBE_URL: &str = "parse_youtube_url";
 /// Tauri command name: fetch single-video metadata (`youtube_video_info`).
 /// The UI invokes it with `{ "url": "..." }`.
 pub const COMMAND_YOUTUBE_VIDEO_INFO: &str = "youtube_video_info";
+/// Tauri command name: fetch flat playlist metadata (`youtube_playlist_info`).
+/// The UI invokes it with `{ "url": "..." }`.
+pub const COMMAND_YOUTUBE_PLAYLIST_INFO: &str = "youtube_playlist_info";
 
 /// Classifies and normalizes a YouTube URL through the domain parser.
 pub fn classify_youtube_url(url: &str) -> Result<ParsedYouTubeUrl, ApiError> {
@@ -52,6 +57,32 @@ pub async fn fetch_youtube_video_info(
 pub async fn youtube_video_info(url: String) -> Result<VideoInfo, ApiError> {
     let adapter = default_video_metadata_adapter();
     fetch_youtube_video_info(&url, &adapter).await
+}
+
+/// Builds the default playlist metadata adapter (`yt-dlp` from `PATH`).
+///
+/// T-301 replaces this with engine discovery/user-configured path resolution.
+pub fn default_playlist_metadata_adapter() -> PlaylistMetadataAdapter {
+    PlaylistMetadataAdapter::new(Arc::new(TokioProcessRunner::new()))
+}
+
+/// Testable helper: fetches flat playlist metadata through the provided
+/// adapter and maps adapter errors to UI-safe [`ApiError`] values.
+pub async fn fetch_youtube_playlist_info(
+    url: &str,
+    adapter: &PlaylistMetadataAdapter,
+) -> Result<PlaylistInfo, ApiError> {
+    adapter
+        .fetch_playlist_info(url)
+        .await
+        .map_err(ApiError::from)
+}
+
+/// Fetches flat playlist metadata for a YouTube playlist or video-with-list URL.
+#[tauri::command]
+pub async fn youtube_playlist_info(url: String) -> Result<PlaylistInfo, ApiError> {
+    let adapter = default_playlist_metadata_adapter();
+    fetch_youtube_playlist_info(&url, &adapter).await
 }
 
 #[cfg(test)]
@@ -353,5 +384,135 @@ mod tests {
             assert_eq!(error.code, expected);
             assert_eq!(error.details, None);
         }
+    }
+
+    const PLAYLIST_FIXTURE: &[u8] =
+        include_bytes!("../../../../test-assets/fixtures/playlist-small.json");
+    const PLAYLIST_UNAVAILABLE_FIXTURE: &[u8] =
+        include_bytes!("../../../../test-assets/fixtures/playlist-with-unavailable.json");
+    const PLAYLIST_EMPTY_FIXTURE: &[u8] =
+        include_bytes!("../../../../test-assets/fixtures/playlist-empty.json");
+    const PLAYLIST_PRIVATE_STDERR: &str =
+        include_str!("../../../../test-assets/fixtures/errors/playlist-private.stderr.txt");
+
+    #[test]
+    fn playlist_info_command_name_matches_the_ui_ipc_contract() {
+        assert_eq!(COMMAND_YOUTUBE_PLAYLIST_INFO, "youtube_playlist_info");
+    }
+
+    #[tokio::test]
+    async fn playlist_info_helper_returns_camel_case_playlist_info() {
+        let runner = StaticRunner::new(Ok(success_output(PLAYLIST_FIXTURE)));
+        let adapter = PlaylistMetadataAdapter::new(runner.clone());
+        let info = fetch_youtube_playlist_info(
+            "https://www.youtube.com/watch?v=B-yqjttO1_Q&list=PLfetchlyTestSmall01&si=x",
+            &adapter,
+        )
+        .await
+        .expect("playlist metadata succeeds");
+
+        assert_eq!(info.id, "PLfetchlyTestSmall01");
+        assert_eq!(info.item_count, 4);
+        assert_eq!(info.entries.len(), 4);
+        assert_eq!(info.entries[0].video_id.as_deref(), Some("B-yqjttO1_Q"));
+
+        let value = serde_json::to_value(&info).unwrap();
+        assert_eq!(value["itemCount"], 4);
+        assert_eq!(value["entries"][0]["videoId"], "B-yqjttO1_Q");
+        assert_eq!(value["entries"][0]["index"], 1);
+        assert_eq!(value["entries"][0]["available"], true);
+        assert_eq!(value["entries"][0]["durationSeconds"], 1322);
+        assert!(value["entries"][0].get("thumbnailUrl").is_none());
+
+        let requests = runner.requests();
+        assert_eq!(requests.len(), 1);
+        let args: Vec<String> = requests[0]
+            .args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            args.last().map(String::as_str),
+            Some("https://www.youtube.com/playlist?list=PLfetchlyTestSmall01")
+        );
+        assert_eq!(requests[0].program, std::path::PathBuf::from("yt-dlp"));
+        assert_eq!(
+            requests[0].timeout,
+            crate::adapters::playlist_metadata::DEFAULT_PLAYLIST_METADATA_TIMEOUT
+        );
+    }
+
+    #[tokio::test]
+    async fn playlist_info_helper_flags_unavailable_entries_without_failing() {
+        let runner = StaticRunner::new(Ok(success_output(PLAYLIST_UNAVAILABLE_FIXTURE)));
+        let adapter = PlaylistMetadataAdapter::new(runner);
+        let info = fetch_youtube_playlist_info(
+            "https://www.youtube.com/playlist?list=PLfetchlyTestUnavail",
+            &adapter,
+        )
+        .await
+        .expect("playlist with unavailable entries succeeds");
+
+        assert_eq!(info.item_count, 5);
+        assert_eq!(info.entries.len(), 5);
+        assert!(info.entries[0].available);
+        assert!(!info.entries[1].available);
+        assert_eq!(
+            info.entries[1].unavailable_reason.as_deref(),
+            Some("private")
+        );
+        assert!(!info.entries[2].available);
+        assert_eq!(
+            info.entries[2].unavailable_reason.as_deref(),
+            Some("deleted")
+        );
+    }
+
+    #[tokio::test]
+    async fn playlist_info_helper_rejects_video_only_urls_without_running_engine() {
+        let runner = StaticRunner::new(Ok(success_output(PLAYLIST_FIXTURE)));
+        let adapter = PlaylistMetadataAdapter::new(runner.clone());
+        let error = fetch_youtube_playlist_info(
+            "https://www.youtube.com/watch?v=jNQXAC9IVRw&secret=raw",
+            &adapter,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidUrl);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("url: URL does not reference a playlist")
+        );
+        assert!(runner.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn playlist_info_helper_maps_engine_failures_and_empty_playlists() {
+        let runner = StaticRunner::new(Ok(failure_output(PLAYLIST_PRIVATE_STDERR.as_bytes())));
+        let adapter = PlaylistMetadataAdapter::new(runner);
+        let error = fetch_youtube_playlist_info(
+            "https://www.youtube.com/playlist?list=PLfetchlyTestSmall01",
+            &adapter,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::PlaylistUnavailable);
+        assert_eq!(error.message_key, "playlist_unavailable");
+        assert_eq!(error.details, None);
+        let serialized = serde_json::to_string(&error).unwrap();
+        assert!(!serialized.contains("ERROR:"));
+        assert!(!serialized.contains("private playlist"));
+
+        let runner = StaticRunner::new(Ok(success_output(PLAYLIST_EMPTY_FIXTURE)));
+        let adapter = PlaylistMetadataAdapter::new(runner);
+        let error = fetch_youtube_playlist_info(
+            "https://www.youtube.com/playlist?list=PLfetchlyTestEmpty01",
+            &adapter,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.code, ErrorCode::PlaylistEmpty);
+        assert_eq!(error.message_key, "playlist_empty");
+        assert_eq!(error.details, None);
     }
 }

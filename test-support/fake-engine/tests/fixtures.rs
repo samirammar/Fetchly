@@ -47,6 +47,9 @@ fn test_assets_stay_under_two_megabytes_and_include_sample_media() {
         "fixtures/video-info-alt.json",
         "fixtures/playlist.json",
         "fixtures/playlist-small.json",
+        "fixtures/playlist-with-unavailable.json",
+        "fixtures/playlist-empty.json",
+        "fixtures/playlist-large.json",
         "fixtures/search-results.json",
         "fixtures/progress-lines.txt",
         "fixtures/progress-lines-edge-cases.txt",
@@ -58,6 +61,9 @@ fn test_assets_stay_under_two_megabytes_and_include_sample_media() {
         "fixtures/errors/invalid-url.stderr.txt",
         "fixtures/errors/format-unavailable.stderr.txt",
         "fixtures/errors/generic-failure.stderr.txt",
+        "fixtures/errors/playlist-private.stderr.txt",
+        "fixtures/errors/playlist-not-found.stderr.txt",
+        "fixtures/errors/playlist-empty.stderr.txt",
     ];
     for relative in expected {
         assert!(
@@ -79,6 +85,9 @@ fn json_fixtures_are_valid_and_sanitized() {
         "search-results.json",
         "playlist-small.json",
         "playlist.json",
+        "playlist-with-unavailable.json",
+        "playlist-empty.json",
+        "playlist-large.json",
     ] {
         let raw = fs::read_to_string(root.join(name))
             .unwrap_or_else(|error| panic!("read {name}: {error}"));
@@ -178,6 +187,9 @@ fn error_stderr_samples_are_sanitized_and_complete() {
         "generic-failure.stderr.txt",
         "geo-blocked.stderr.txt",
         "live-event.stderr.txt",
+        "playlist-private.stderr.txt",
+        "playlist-not-found.stderr.txt",
+        "playlist-empty.stderr.txt",
     ];
 
     let mut actual: Vec<String> = fs::read_dir(&errors_dir)

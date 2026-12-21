@@ -40,6 +40,7 @@ pub fn run() {
             system_commands::engine_status,
             youtube_commands::parse_youtube_url,
             youtube_commands::youtube_video_info,
+            youtube_commands::youtube_playlist_info,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

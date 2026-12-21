@@ -1,0 +1,12 @@
+{
+  "_type": "playlist",
+  "id": "PLfetchlyTestEmpty01",
+  "title": "Empty Playlist (Sample)",
+  "uploader": "Public Domain Stuff",
+  "channel": "Public Domain Stuff",
+  "playlist_count": 0,
+  "extractor": "youtube:tab",
+  "extractor_key": "YoutubeTab",
+  "availability": "public",
+  "entries": []
+}
