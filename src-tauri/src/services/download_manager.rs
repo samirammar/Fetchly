@@ -17,7 +17,8 @@
 //!   `download://state` event carrying the full job snapshot.
 //! - Pause (terminate process, keep `.part` files), resume (re-enqueue with the
 //!   adapter's fixed `--continue` flag), cancel (terminate process tree, remove
-//!   job-owned `.part` artifacts, record canceled), and bounded retry of
+//!   job-owned `.part` artifacts, record canceled), failure (remove job-owned
+//!   `.part` artifacts so no partial files remain), and bounded retry of
 //!   failed/canceled jobs. Repeated pause/cancel/resume calls are idempotent
 //!   where safe and invalid actions return [`DownloadManagerError::InvalidState`].
 //!
@@ -33,12 +34,13 @@
 //! - The UI never supplies paths or templates; `dest_dir` is core-supplied
 //!   (T-304/T-305 will pass planned paths) and validated with the T-302 rules.
 //!   When omitted, the effective download root from settings/`AppPaths` is used.
-//! - Cancellation cleanup removes only regular `*.part` files directly inside
-//!   the job's destination directory whose file name contains the job's
-//!   `[<video_id>]` marker (matching the default T-302 output template). If a
-//!   cancel races with a just-finished run, the verified job output file is also
-//!   removed after canonical containment checks. Unrelated files are never
-//!   touched. Exact per-job artifact tracking is extended by T-404.
+//! - Cancellation and failure cleanup remove only regular `*.part` files
+//!   directly inside the job's destination directory whose file name contains
+//!   the job's `[<video_id>]` marker (matching the default T-302 output
+//!   template). If a cancel races with a just-finished run, the verified job
+//!   output file is also removed after canonical containment checks. Pause
+//!   keeps `.part` files for `--continue`. Unrelated files are never touched.
+//!   Exact per-job artifact tracking is extended by T-404.
 //! - Progress phase resets (real `yt-dlp` video then audio streams) are
 //!   aggregated so the reported overall fraction never moves backwards; muxing
 //!   or processing stage transitions report an indeterminate (`None`) fraction.
@@ -1051,6 +1053,10 @@ async fn execute_job(inner: &Arc<Inner>, job_id: &str, active: &Arc<ActiveJob>) 
                     message_key = code.message_key(),
                     "download job failed"
                 );
+                // A failed engine run must not leave job-owned partial files
+                // behind (T-308 G3 closure). Retry restarts from the verified
+                // final-path state rather than resuming a broken partial.
+                cleanup_job_artifacts_for_job(&job, None);
                 job.progress = outcome.progress.progress;
                 job.downloaded_bytes = outcome.progress.downloaded_bytes;
                 job.total_bytes = outcome.progress.db_total_bytes();
