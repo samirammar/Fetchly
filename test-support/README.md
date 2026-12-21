@@ -94,6 +94,8 @@ The scenario can be selected by argument or environment variable:
 FETCHLY_FAKE_ENGINE_SCENARIO=<name>        # used when --scenario is absent
 --error <kind>                             # takes precedence over the environment
 FETCHLY_FAKE_ENGINE_ERROR=<kind>           # used when --error is absent
+--pid-file <path>                          # explicit PID file (wins over the env)
+FETCHLY_FAKE_ENGINE_PID_FILE=<path>        # used when --pid-file is absent
 ```
 
 If neither scenario is set, the default scenario is `success`; if neither error kind is
@@ -120,6 +122,12 @@ fake-engine flags into the adapter's arguments.
 `--version` / `-V` always prints `2026.12.21-fetchly-fake` and exits `0` (it ignores the
 scenario, so version probes work regardless of an ambient scenario variable).
 
+In download mode (`success`, `slow`, `failure`, `cancel`, and playlist scenarios), the binary
+writes its own PID to `--pid-file` or `FETCHLY_FAKE_ENGINE_PID_FILE` when configured (the
+explicit flag wins). Metadata mode (`--dump-single-json`), `--version`, and the internal
+`spawn-child`/`sleep-child` helpers keep their own PID-file behavior. T-303's download manager
+tests use this env to verify that pause/cancel/shutdown actually terminate the engine process.
+
 ### Options
 
 | Option | Meaning |
@@ -135,7 +143,7 @@ scenario, so version probes work regardless of an ambient scenario variable).
 | `--ignore-errors` | Continue with remaining playlist items after a failed item in `partial-playlist`. |
 | `--dump-single-json` | Metadata mode: prints fixture JSON instead of downloading (see below). |
 | `--flat-playlist` | Accepted for yt-dlp compatibility (combine with `--dump-single-json` for playlist/search JSON). |
-| `--pid-file <path>` | PID file written by `sleep-child` and passed through by `spawn-child` for process-tree tests (also `--pid-file=<path>`). |
+| `--pid-file <path>` | PID file written by `sleep-child` and passed through by `spawn-child` for process-tree tests; in download mode the engine writes its own PID here (or to `FETCHLY_FAKE_ENGINE_PID_FILE` when the flag is absent; the flag wins). Also `--pid-file=<path>`. |
 | `--` | End of options; the next argument is treated as the URL. |
 
 Unrecognized flags are ignored so the binary can replace `yt-dlp` in argument-array tests.
@@ -257,5 +265,8 @@ FETCHLY_FAKE_ENGINE_SCENARIO=failure \
   T-301 engine discovery/version-probe and process-tree termination tests,
   `src-tauri/tests/download_engine.rs` for the T-302 download adapter tests
   (success/failure/cancel/timeout/slow-progress plus numeric progress fixture
-  and final-path verification), and `src-tauri/tests/offline_fixtures.rs` for
-  classifier fixture tests.
+  and final-path verification), `src-tauri/tests/download_manager.rs` for the
+  T-303 queue tests (FIFO/concurrency, pause/resume, cancel cleanup and PID
+  termination via `FETCHLY_FAKE_ENGINE_PID_FILE`, bounded retry, failures,
+  throttled progress/events, shutdown, and no-auto-start restart checks), and
+  `src-tauri/tests/offline_fixtures.rs` for classifier fixture tests.

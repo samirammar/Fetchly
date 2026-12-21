@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 const SCENARIO_ENV: &str = "FETCHLY_FAKE_ENGINE_SCENARIO";
 const ERROR_ENV: &str = "FETCHLY_FAKE_ENGINE_ERROR";
+const PID_FILE_ENV: &str = "FETCHLY_FAKE_ENGINE_PID_FILE";
 const ENGINE_VERSION: &str = "2026.12.21-fetchly-fake";
 const CANCEL_STDERR: &str = "ERROR: Interrupted by user\n";
 const PARTIAL_PLAYLIST_FAILURE_INDEX: usize = 2;
@@ -414,13 +415,18 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let env_scenario = env::var(SCENARIO_ENV).ok();
     let env_error = env::var(ERROR_ENV).ok();
-    let config = match Config::parse(&args, env_scenario.as_deref(), env_error.as_deref()) {
+    let mut config = match Config::parse(&args, env_scenario.as_deref(), env_error.as_deref()) {
         Ok(config) => config,
         Err(message) => {
             eprintln!("fetchly-fake-engine: {message}");
             std::process::exit(2);
         }
     };
+    if config.pid_file.is_none() {
+        config.pid_file = env::var_os(PID_FILE_ENV)
+            .map(PathBuf::from)
+            .filter(|path| !path.as_os_str().is_empty());
+    }
 
     match run(&config) {
         Ok(code) => std::process::exit(code),
@@ -443,6 +449,12 @@ fn run(config: &Config) -> io::Result<i32> {
 
     if config.scenario == Scenario::SleepChild {
         return run_sleep_child(config);
+    }
+
+    if !config.dump_single_json
+        && let Some(pid_file) = &config.pid_file
+    {
+        fs::write(pid_file, format!("{}\n", std::process::id()))?;
     }
 
     if config.scenario == Scenario::Failure {

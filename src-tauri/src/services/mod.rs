@@ -1,9 +1,14 @@
 //! Application services that orchestrate downloads, library indexing,
 //! settings, and metadata flows without exposing engine-specific types.
 
+pub mod download_manager;
 pub mod engine_manager;
 pub mod settings_service;
 
+pub use download_manager::{
+    DEFAULT_PROGRESS_INTERVAL, DownloadManager, DownloadManagerError, NewDownloadJob,
+    REASON_CANCELED_BY_USER, REASON_INTERRUPTED_BY_SHUTDOWN, REASON_PAUSED_BY_USER,
+};
 pub use engine_manager::{
     DEFAULT_PROBE_TIMEOUT, EngineError, EngineKind, EngineManager, FFMPEG_BINARY_NAME,
     InvalidPathReason, YT_DLP_BINARY_NAME,

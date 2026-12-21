@@ -14,6 +14,7 @@ use serde_json::Value;
 const BIN: &str = env!("CARGO_BIN_EXE_fetchly-fake-engine");
 const SCENARIO_ENV: &str = "FETCHLY_FAKE_ENGINE_SCENARIO";
 const ERROR_ENV: &str = "FETCHLY_FAKE_ENGINE_ERROR";
+const PID_FILE_ENV: &str = "FETCHLY_FAKE_ENGINE_PID_FILE";
 
 const SAMPLE_MP4: &[u8] = include_bytes!("../../../test-assets/sample.mp4");
 const PRIVATE_STDERR: &str =
@@ -645,6 +646,29 @@ fn single_download_uses_output_template() {
     let expected = dir.join("Charlie bit my finger - again ! [_OBlgSz8sSM].mp4");
     assert!(expected.exists(), "missing {}", expected.display());
     assert_eq!(fs::read(&expected).expect("templated output"), SAMPLE_MP4);
+}
+
+#[test]
+fn pid_file_env_is_written_for_download_scenarios() {
+    let dir = TempDir::new("pid-env");
+    let output_path = dir.join("out.mp4");
+    let pid_file = dir.join("engine.pid");
+    let output = Command::new(BIN)
+        .args([
+            "--scenario",
+            "success",
+            "--output-file",
+            path_arg(&output_path),
+        ])
+        .env_remove(SCENARIO_ENV)
+        .env(PID_FILE_ENV, path_arg(&pid_file))
+        .output()
+        .expect("run fetchly-fake-engine");
+    assert!(output.status.success());
+
+    let raw = fs::read_to_string(&pid_file).expect("pid file written");
+    let pid: u32 = raw.trim().parse().expect("numeric pid");
+    assert!(pid > 0);
 }
 
 #[test]

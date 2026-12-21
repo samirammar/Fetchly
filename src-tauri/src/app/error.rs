@@ -17,8 +17,9 @@ use crate::app::events::EventError;
 use crate::app::paths::PathError;
 use crate::app::state::AppInitError;
 use crate::database::DatabaseError;
+use crate::domain::download_state::DownloadStateError;
 use crate::domain::youtube_url::YouTubeUrlError;
-use crate::services::{EngineError, SettingsError};
+use crate::services::{DownloadManagerError, EngineError, SettingsError};
 
 impl From<VideoMetadataError> for ApiError {
     fn from(error: VideoMetadataError) -> Self {
@@ -176,6 +177,57 @@ impl From<DownloadEngineError> for ApiError {
                 );
                 ApiError::new(ErrorCode::EngineProcessFailed)
             }
+        }
+    }
+}
+
+impl From<DownloadManagerError> for ApiError {
+    fn from(error: DownloadManagerError) -> Self {
+        match error {
+            DownloadManagerError::NotFound => {
+                tracing::warn!(reason = "not_found", "download job not found");
+                ApiError::new(ErrorCode::NotFound)
+            }
+            DownloadManagerError::InvalidVideoId(url_error) => url_error.into(),
+            DownloadManagerError::InvalidRequest(request_error) => {
+                tracing::warn!(field = request_error.field(), "download request rejected");
+                ApiError::new(ErrorCode::InvalidInput)
+                    .with_details(format!("{}: {request_error}", request_error.field()))
+            }
+            DownloadManagerError::InvalidState(DownloadStateError::InvalidTransition {
+                from,
+                action,
+            }) => {
+                tracing::warn!(
+                    from = ?from,
+                    action = action.as_str(),
+                    "download state transition rejected"
+                );
+                ApiError::new(ErrorCode::InvalidStateTransition).with_details(format!(
+                    "state: download action `{}` is not allowed from status `{from:?}`",
+                    action.as_str()
+                ))
+            }
+            DownloadManagerError::InvalidState(DownloadStateError::RetryLimitReached {
+                max_retries,
+            }) => {
+                tracing::warn!(
+                    reason = "retry_limit",
+                    max_retries,
+                    "download retry limit reached"
+                );
+                ApiError::new(ErrorCode::InvalidStateTransition)
+                    .with_details(format!("retry: retry limit reached ({max_retries})"))
+            }
+            DownloadManagerError::ShuttingDown => {
+                tracing::warn!(
+                    reason = "shutting_down",
+                    "download manager rejected work during shutdown"
+                );
+                ApiError::new(ErrorCode::Internal)
+            }
+            DownloadManagerError::Database(error) => error.into(),
+            DownloadManagerError::Settings(error) => error.into(),
         }
     }
 }
@@ -793,6 +845,62 @@ mod tests {
 
         let error: ApiError = DownloadEngineError::FinalFileInvalid.into();
         assert_eq!(error.code, ErrorCode::EngineProcessFailed);
+        assert_eq!(error.details, None);
+    }
+
+    #[test]
+    fn download_manager_errors_map_to_safe_api_errors_without_paths() {
+        use crate::adapters::download_engine::DownloadRequestError;
+        use crate::domain::download_state::DownloadAction;
+
+        let error: ApiError = DownloadManagerError::NotFound.into();
+        assert_eq!(error.code, ErrorCode::NotFound);
+        assert_eq!(error.details, None);
+
+        let error: ApiError =
+            DownloadManagerError::InvalidVideoId(YouTubeUrlError::InvalidVideoId).into();
+        assert_eq!(error.code, ErrorCode::InvalidUrl);
+        assert_eq!(error.message_key, "invalid_url");
+
+        let error: ApiError =
+            DownloadManagerError::InvalidRequest(DownloadRequestError::DestDirNotAbsolute).into();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("dest_dir: destination directory must be an absolute path")
+        );
+
+        let error: ApiError =
+            DownloadManagerError::InvalidState(DownloadStateError::InvalidTransition {
+                from: fetchly_shared::DownloadStatus::Completed,
+                action: DownloadAction::Pause,
+            })
+            .into();
+        assert_eq!(error.code, ErrorCode::InvalidStateTransition);
+        assert_eq!(error.message_key, "invalid_state_transition");
+        assert_eq!(
+            error.details.as_deref(),
+            Some("state: download action `pause` is not allowed from status `Completed`")
+        );
+
+        let error: ApiError =
+            DownloadManagerError::InvalidState(DownloadStateError::RetryLimitReached {
+                max_retries: 3,
+            })
+            .into();
+        assert_eq!(error.code, ErrorCode::InvalidStateTransition);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("retry: retry limit reached (3)")
+        );
+
+        let error: ApiError = DownloadManagerError::ShuttingDown.into();
+        assert_eq!(error.code, ErrorCode::Internal);
+        assert_eq!(error.details, None);
+
+        let error: ApiError =
+            DownloadManagerError::Database(DatabaseError::NumberOutOfRange { column: "x" }).into();
+        assert_eq!(error.code, ErrorCode::DatabaseError);
         assert_eq!(error.details, None);
     }
 

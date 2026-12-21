@@ -423,7 +423,11 @@ fn build_args(validated: &ValidatedDownload) -> Vec<OsString> {
     args
 }
 
-fn validate_dest_dir(raw: &Path) -> Result<PathBuf, DownloadRequestError> {
+/// Validates and lexically normalizes a core-supplied destination directory.
+///
+/// Shared with the T-303 download manager so jobs are rejected before insertion
+/// when their destination is relative, root, non-Unicode, or malformed.
+pub fn validate_dest_dir(raw: &Path) -> Result<PathBuf, DownloadRequestError> {
     if raw.as_os_str().is_empty() {
         return Err(DownloadRequestError::DestDirEmpty);
     }

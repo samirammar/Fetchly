@@ -10,7 +10,7 @@ use crate::app::events::{EventEmitter, TauriEventEmitter};
 use crate::app::paths::{AppPaths, PathError};
 use crate::database::{DatabaseError, initialize_app_database};
 use crate::repositories::SqliteSettingsRepository;
-use crate::services::{EngineManager, SettingsError, SettingsService};
+use crate::services::{DownloadManager, EngineManager, SettingsError, SettingsService};
 
 /// Display name reported by the `app_info` command.
 pub const APP_DISPLAY_NAME: &str = "Fetchly";
@@ -43,11 +43,13 @@ impl AppInitError {
 /// Core state managed by Tauri and shared by all command handlers.
 ///
 /// Holds the SQLite pool, the unified settings service, the structured event
-/// emitter, resolved application directories, and app metadata.
+/// emitter, resolved application directories, the external engine manager, the
+/// download queue manager, and app metadata.
 pub struct AppState {
     pool: SqlitePool,
     settings: SettingsService<SqliteSettingsRepository>,
     engines: EngineManager,
+    downloads: DownloadManager,
     events: Arc<dyn EventEmitter>,
     paths: AppPaths,
     app_info: AppInfo,
@@ -85,10 +87,20 @@ impl AppState {
         // Load once at startup so storage errors fail early and corrupt stored
         // values are normalized to documented defaults before serving IPC.
         let _ = settings.load().await?;
+        // Constructing the download manager does not start the scheduler or scan
+        // persisted jobs; nothing is auto-resumed at startup (T-404 owns
+        // reconciliation).
+        let downloads = DownloadManager::new(
+            pool.clone(),
+            settings.clone(),
+            paths.clone(),
+            Arc::clone(&events),
+        );
         Ok(Self {
             pool,
             settings,
             engines: EngineManager::production(),
+            downloads,
             events,
             paths,
             app_info,
@@ -124,10 +136,17 @@ impl AppState {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             identifier: "com.samirammar.fetchly".to_owned(),
         };
+        let downloads = DownloadManager::new(
+            pool.clone(),
+            settings.clone(),
+            paths.clone(),
+            Arc::clone(&events),
+        );
         Ok(Self {
             pool,
             settings,
             engines,
+            downloads,
             events,
             paths,
             app_info,
@@ -147,6 +166,11 @@ impl AppState {
     /// External engine discovery/version service.
     pub fn engines(&self) -> &EngineManager {
         &self.engines
+    }
+
+    /// Managed download queue service (T-303).
+    pub fn downloads(&self) -> &DownloadManager {
+        &self.downloads
     }
 
     /// Structured event emitter.
