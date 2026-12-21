@@ -1,11 +1,11 @@
 # Fetchly — Proof of Concept (Gate G0) Report
 
-**Status:** In progress — T-002 engine and T-003 embedded player findings complete; T-004 (download/mux/playlist + final report) pending
+**Status:** ✅ Complete — T-001..T-004 findings written; **G0 decision: Go** recorded in [PROGRESS.md](PROGRESS.md)
 **Last updated:** 2026-12-21
 **Owner:** OpenCode agent  
 **Target gate:** G0 — PoC Go/No-Go
 
-This report collects the technical findings from the Phase 0 proof-of-concept tasks. Gate G0 remains closed until T-001..T-004 are complete and an explicit **Go** or **No-Go** decision is recorded in [PROGRESS.md](PROGRESS.md).
+This report collects the technical findings from the Phase 0 proof-of-concept tasks. All four PoC tasks are complete and the explicit **Go** decision is recorded in [PROGRESS.md](PROGRESS.md); the tracked follow-ups and conditions are listed in §4.
 
 ---
 
@@ -256,10 +256,173 @@ cargo tauri dev                # manual checks in the table above
 
 ## 3. Download, Mux & Playlist Findings (T-004)
 
-Pending — to be completed in T-004.
+### Environment and test inputs
+
+| Component / input | Value |
+|---|---|
+| OS | Fedora Linux 44 Workstation (x86_64, Wayland) |
+| yt-dlp | `2026.12.12` |
+| FFmpeg / ffprobe / ffplay | `8.1.3` |
+| Test video | `https://www.youtube.com/watch?v=dQw4w9WgXcQ` (213 s, 720p available) |
+| Test playlist | `https://www.youtube.com/playlist?list=PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz` ("Public Domain Short Films", 367 entries) |
+| Working directory | `/tmp/opencode/t004` (large test outputs and partial files were removed after verification) |
+
+All invocations used explicit argument arrays, `--ignore-config`, `--` before the URL, and no shell/cookies/login.
+
+### 720p download + FFmpeg mux
+
+Command used for the muxed 720p run:
+
+```bash
+yt-dlp --ignore-config --newline --progress \
+  --progress-template "download:downloaded=%(progress.downloaded_bytes)s total=%(progress.total_bytes)s total_est=%(progress.total_bytes_estimate)s speed=%(progress.speed)s eta=%(progress.eta)s" \
+  --print after_move:filepath \
+  -f "bv*[height=720][ext=mp4]+ba[ext=m4a]/b[height<=720][ext=mp4]/b[height<=720]" \
+  --merge-output-format mp4 \
+  -o "/tmp/opencode/t004/sample-720p.%(ext)s" \
+  -- "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+```
+
+Result: exit code `0`, wall time `12.9 s`, 43 stdout lines (42 progress lines + final filepath), and a `21 MB` final file. `--simulate --print` with the same selector confirmed the selected formats:
+
+| Stream | Format ID | Codec | Details |
+|---|---|---|---|
+| Video | `398` | AV1 (`av01.0.05M.08`) | MP4, 1280x720, 25 fps, video-only, 17,593,076 bytes |
+| Audio | `140` | AAC (`mp4a.40.2`) | M4A, stereo, ~129 kbps, 3,449,447 bytes |
+| Output | `sample-720p.mp4` | AV1 + AAC | 21,082,324 bytes, 213.09 s, ~791 kbps, `mov,mp4,m4a,3gp,3g2,mj2` |
+
+Verification:
+
+- `ffprobe` reported video stream `av1` 1280x720 @ 25/1 and audio stream `aac` stereo.
+- `ffmpeg -v error -i sample-720p.mp4 -f null -` completed with no errors (full decode).
+- Local playback with `ffplay -autoexit -ss 209 sample-720p.mp4` exited `0` with no decoder errors (played the final seconds on the Fedora desktop).
+- **Codec finding:** this selector chose AV1 720p (`398`) over the H.264 720p format (`136`, 26,455,880 bytes). A selector preferring AVC, `bv*[height=720][ext=mp4][vcodec^=avc1]+ba[ext=m4a]/...`, selects `136+140` (H.264 + AAC). The production format builder (T-302/T-304) should make codec preference explicit rather than relying on yt-dlp's default ordering; AV1 playback depends on the target OS/WebView/player. This is tracked as Open Decision #8.
+- A tiny synthetic media fixture was generated with FFmpeg for tests: `test-assets/sample.mp4` is 2.0 s, 320x180 @ 25 fps H.264 (`libopenh264`, because this host's FFmpeg build has no `libx264` encoder) + mono AAC 48 kbps, 52,696 bytes. It passed `ffprobe`, full decode, and `ffplay -autoexit` (exit `0`). The 21 MB downloaded test output was deleted before task close.
+
+### Numeric progress template
+
+Verified template (stable key names, raw numeric placeholders, no localized/unit text):
+
+```text
+--newline --progress \
+--progress-template "download:downloaded=%(progress.downloaded_bytes)s total=%(progress.total_bytes)s total_est=%(progress.total_bytes_estimate)s speed=%(progress.speed)s eta=%(progress.eta)s"
+```
+
+Actual observed lines (representative; the full capture is in `test-assets/fixtures/progress-lines.txt`):
+
+```text
+downloaded=1024 total=17593076 total_est=NA speed=81345.61821246614 eta=216
+...
+downloaded=17593076 total=17593076 total_est=NA speed=2197423.4686250384 eta=0
+downloaded=17593076 total=17593076 total_est=NA speed=2343521.1754620858 eta=NA
+downloaded=1024 total=3449447 total_est=NA speed=116898.48659535669 eta=29
+...
+downloaded=3449447 total=3449447 total_est=NA speed=2214500.502407736 eta=NA
+filepath=/downloads/sample-720p.mp4
+```
+
+(`filepath=` is the normalized `after_move:filepath` line; the earlier progress lines are verbatim from the run.)
+
+Behavior observed and parser rules for T-302/T-303:
+
+- Fields are `key=value` tokens separated by spaces: `downloaded`, `total`, `total_est` in bytes; `speed` in bytes/second (finite decimal); `eta` in seconds (integer). Unavailable values print literally `NA` (observed for `total_est` when the exact total was known, and for `eta` on completion); parsers must treat `NA` as `None`, not as zero or an error.
+- Numeric output is locale-independent: `.` is always the decimal separator and digits are ASCII. A second run on `_OBlgSz8sSM` (240p) with `LC_ALL=ar_EG.utf8` exited `0` and emitted the same ASCII/`.` format (`total=676866` then `total=904950`).
+- Progress resets between download phases: the selector downloads the video stream (`17,593,076` bytes), then the audio stream (`3,449,447` bytes). A UI progress model must track phase totals (or sum phases) so progress does not jump backwards; the final muxed-file size is the sum. There is no numeric merge percentage, so the UI should show a processing/muxing phase after the last download progress until completion.
+- `--print after_move:filepath` printed the final path on the last stdout line only after the merge completed; the path existed and decoded successfully. For production, T-302 should use an unambiguous sentinel/prefix for this line and must re-verify that the final file exists and its path is safe before marking a job `Completed`.
+- Progress lines are newline-delimited thanks to `--newline`; stdout is not a single JSON document during downloads and must be parsed line-by-line.
+
+### Playlist inspection (`--flat-playlist --dump-single-json`)
+
+Command and result:
+
+```bash
+yt-dlp --ignore-config --flat-playlist --dump-single-json --no-warnings -- \
+  "https://www.youtube.com/playlist?list=PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz"
+```
+
+- Exit code `0` in `3.9 s`; empty stderr; `533,487` bytes of JSON.
+- Playlist `PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz`, title "Public Domain Short Films", uploader/channel "Public Domain Stuff", `_type: "playlist"`, `extractor: "youtube:tab"`, `playlist_count: 367`, `entries` length `367`.
+- Every entry had an `id`, non-empty `title`, and positive integer `duration` (`B-yqjttO1_Q` / "The Private Life of a Cat (1947)" / 1322 s first). Flat entries also contained `url`, `ie_key`, `uploader`, `channel`, `channel_id`, `availability`, `live_status`, `view_count`, `thumbnails`, and `__x_forwarded_for_ip` (the latter and some metadata were `null` on entries).
+- Saved fixture: `test-assets/fixtures/playlist.json` (367 entries, 100,579 bytes). Sanitization kept top-level `_type`, `id`, `title`, `uploader`, `channel`, `playlist_count`, `extractor`, `extractor_key`, `availability`, `view_count`, and per-entry `id`, `title`, `duration`, `uploader`, `channel`, `ie_key`, `availability`, `live_status`. It removed every URL, thumbnail, channel/uploader ID, forwarded-IP field, and other query/client metadata; the fixture contains no `http://`, `https://`, or `ytimg` strings.
+- Flat mode returns entry metadata without fetching each video's full details (fast), so nullable fields (`availability`, `live_status`, etc.) and unavailable/deleted entries must be handled tolerantly in T-203/T-401. The fixture is a snapshot for offline tests; T-107 may extend it with fake-engine cases.
+
+### Cancellation and process-tree termination
+
+PoC process-tree design:
+
+- **Unix (verified):** spawn yt-dlp in its own process group (`tokio::process::Command::process_group(0)` in the T-002 adapter; `setsid`/`start_new_session` in the manual PoC). Cancellation sends `SIGKILL` to the entire group (`libc::kill(-pgid, SIGKILL)` / `killpg`), then awaits/reaps the child and closes pipes. Any child FFmpeg inherits the same process group, so it is terminated with yt-dlp.
+- **Windows (planned, T-301):** assign the child to a Job Object configured to kill the whole job (and `KILL_ON_JOB_CLOSE`), then call `TerminateJobObject` on cancellation/timeout. The current PoC's direct-child fallback is insufficient for FFmpeg children and is not Windows-verified; T-301 must implement and test the Job Object path.
+- Cancellation is also responsible for removing `.part`/temporary files and never marking the job completed; queue/state reconciliation is T-303/T-404.
+
+Manual verification on Fedora 44 (same format selector, output under `/tmp/opencode/t004`, `start_new_session=True`, `SIGKILL` to `-pgid`):
+
+| Case | Observed before kill | Action | Observed after kill |
+|---|---|---|---|
+| Cancel mid-download | `yt-dlp` in process group; partial `cancel-mid.f398.mp4.part` had reached `1,047,552` bytes | `killpg(pgid, SIGKILL)` | yt-dlp exit `-9`; no process-group members; no leftover processes; partial files removed |
+| Cancel during FFmpeg mux | Caught the actual merge child: `ffmpeg -y -loglevel repeat+info -i file:/tmp/.../cancel-merge.f398.mp4 -i file:/tmp/.../cancel-merge.f140.m4a -c copy -map 0:v:0 -map 1:a:0 -movflags +faststart file:/tmp/.../cancel-merge.temp.mp4`; process group contained both `yt-dlp` and `ffmpeg` | `killpg(pgid, SIGKILL)` | yt-dlp exit `-9`; no process-group members; no leftover `yt-dlp`/`ffmpeg` processes (`pgrep -a -x 'yt-dlp|ffmpeg|ffplay'` empty); partial/temporary files removed |
+
+No orphan processes remained in either case. T-002 already verified the Rust adapter's process-group kill with a `sleep` descendant launched by `timeout`; T-004 verifies the same signal path against real yt-dlp and its real FFmpeg child.
+
+### Fixtures and offline tests
+
+| Artifact | Details |
+|---|---|
+| `test-assets/fixtures/progress-lines.txt` | 43 lines: 42 numeric progress lines from the 720p run (showing video and audio phases, `total_est=NA`, completion `eta=NA`) + sanitized `filepath=/downloads/sample-720p.mp4` |
+| `test-assets/fixtures/playlist.json` | Sanitized flat inspection snapshot (367 entries) |
+| `test-assets/sample.mp4` | 52,696-byte synthetic 2 s H.264 + AAC test media |
+| `src-tauri/tests/poc_fixtures.rs` | 3 offline tests: progress schema/numeric/NA/two phases/final filepath, playlist shape/sanitization, tiny MP4 `ftyp` header |
+
+Verification commands:
+
+```bash
+cargo fmt --check
+cargo clippy -p fetchly --all-targets -- -D warnings
+cargo clippy -p fetchly-ui --all-targets -- -D warnings
+cargo clippy -p fetchly-ui --target wasm32-unknown-unknown -- -D warnings
+cargo test -p fetchly          # 10 yt-dlp + 3 CSP config + 3 PoC fixture tests
+cargo test -p fetchly-ui       # 15 protocol tests
+cargo check -p fetchly-ui --target wasm32-unknown-unknown
+trunk build
+```
+
+### Limitations and follow-ups
+
+- **yt-dlp JavaScript runtime warning (risk):** every yt-dlp run emitted `WARNING: [youtube] No supported JavaScript runtime could be found. Only deno is enabled by default... YouTube extraction without a JS runtime has been deprecated, and some formats may be missing.` The tested downloads and playlist inspections still succeeded, but upstream yt-dlp is moving toward requiring a JS runtime for full YouTube extraction. This is tracked as Open Decision #7 for T-301/T-705 (detect/document the requirement; do not silently bundle new engines in v1).
+- **Codec selection (Open Decision #8):** the initial selector produced AV1 + AAC; T-302/T-304 must choose and test an explicit codec preference (recommended H.264/AVC + AAC in MP4 for broad compatibility, with fallback) on both target platforms.
+- **Windows cancellation:** Job Object termination and Windows verification are required in T-301/T-703; the PoC only verifies Unix process groups.
+- **Multi-stream progress:** progress resets between video and audio phases and has no merge percentage; T-302/T-303 must implement phase-aware aggregation and explicit muxing state.
+- **Playlist flat entries:** nullable/partial fields and per-entry availability need tolerant parsing and resolution in T-203/T-401; never assume every flat entry is playable or downloadable.
+- **Large test media:** the 21 MB downloaded file was deleted; only the tiny synthetic fixture is committed.
 
 ---
 
 ## 4. G0 Decision
 
-Not decided. Gate G0 remains closed until T-001..T-004 are complete and an explicit decision is recorded in [PROGRESS.md](PROGRESS.md).
+**Decision: Go** — recorded in [PROGRESS.md](PROGRESS.md) on 2026-12-21 (Decision Log D-013). Gate G0 is opened; Phase 1 / T-101 may start.
+
+### Rationale
+
+All mandatory Phase 0 tracks succeeded within scope:
+
+| Track | Task | Outcome |
+|---|---|---|
+| Development environment & Tauri 2 | T-001 | ✅ Rust/WASM/Trunk/Tauri toolchain installed and starter app verified; versions in [dev-environment.md](dev-environment.md) |
+| Isolated yt-dlp metadata engine | T-002 | ✅ Metadata extraction, tolerant parsing, timeout, cancellation, process-group kill, and error classification verified |
+| Embedded YouTube playback | T-003 | ✅ Official IFrame embed controlled through a postMessage-only bridge in `cargo tauri dev`; play/pause/seek/mute/time verified; strict CSP; Linux production origin error 153 tracked as D-012/Open Decision #6 |
+| Download, mux, progress, playlist, cancellation | T-004 | ✅ 720p AV1+AAC MP4 downloaded/muxed/decoded/played locally; numeric progress/NA behavior verified; flat playlist inspected and sanitized fixture saved; cancellation during download and FFmpeg mux left no orphan processes; fixtures/tests added |
+
+There is no fundamental blocker to the architecture (Tauri 2 + Leptos + external yt-dlp/FFmpeg + SQLite). The known limitations are concrete, scoped follow-ups with owners in the plan rather than reasons to stop the project.
+
+### Conditions and tracked follow-ups
+
+| Risk / condition | Required action | Owner / task |
+|---|---|---|
+| Linux production WebView origin returns YouTube error 153 (`tauri://localhost`) | Choose and implement loopback-HTTP/localhost origin strategy; re-verify production CSP and dev/prod playback; never spoof origins or bypass embedding rules | T-101 / T-205 (D-012, Open Decision #6) |
+| Windows WebView2 and playback verification pending | Verify production `http://tauri.localhost`, CSP, and player behavior on Windows | T-205 / T-703 |
+| yt-dlp warns a JavaScript runtime (Deno) is required for full YouTube support | Detect/document the runtime requirement and keep engines external; update diagnostics/user docs as needed | T-301 / T-705 (Open Decision #7) |
+| Default selector may pick AV1 over H.264 | Decide and implement explicit output codec preference and test playback on target platforms | T-302 / T-304 (Open Decision #8) |
+| Windows process-tree cancellation | Implement Job Object termination for yt-dlp + FFmpeg children and test it | T-301 / T-703 |
+| Multi-phase progress and merge phase | Aggregate video/audio stream phases, parse `NA` values, and surface processing/muxing state until final filepath verification | T-302 / T-303 |
+| Flat playlist entries may be unavailable/partial | Resolve/validate per-entry metadata tolerantly and handle partial failures | T-203 / T-401 |
+
+**G0 recommendation to the orchestrator: Go.** Proceed to Phase 1 with the above conditions tracked in PROGRESS.md; G0 does not waive the production-origin or Windows verification requirements for release.

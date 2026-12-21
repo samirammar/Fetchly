@@ -56,6 +56,7 @@ A new user can — after installing `yt-dlp` and `FFmpeg` — paste a video or p
 | **D-010 Initial release** | Windows + Linux; macOS and auto-update are Backlog | Minimum versions: Windows 10 1903+, Ubuntu 22.04+ |
 | **D-011 v2.0 scope** | Drop the multi-platform scope; YouTube only (playback + video/playlist download) | User request; old tasks deleted and replaced |
 | **D-012 Player origin** | T-003 embedded playback uses a postMessage-only bridge with strict CSP; production Linux `tauri://localhost` returns YouTube error 153, so a loopback-HTTP origin strategy must be decided in T-205/T-101 | Dev WebKitGTK playback verified; origin passed only for HTTP(S) origins; no bypass; detailed findings in `docs/poc_report.md` §2 and `docs/PROGRESS.md` Open Decision #6 |
+| **D-013 G0** | **G0 decision: Go** (2026-12-21): Phase 0 PoCs passed and T-101 is unblocked with tracked follow-ups | 720p mux/progress/playlist/cancellation verified; production Linux player origin, Windows verification, yt-dlp JS runtime warning, codec preference, and Windows Job Object cancellation tracked in `docs/poc_report.md` §4 and `docs/PROGRESS.md` Open Decisions #6–#8 |
 
 ### Architecture principles
 - **Rust core** is split into: `domain` (types and rules), `services` (orchestration), `adapters` (yt-dlp/FFmpeg/processes), `repositories` (SQLite), `app` (Tauri commands/state/events).
@@ -341,6 +342,9 @@ T-301 → T-302 → T-303 → T-304 → T-305 → T-306 → T-307 → T-308 → 
 | 3 | Official minimums: Windows 10 1903+, Ubuntu 22.04+? | Yes | T-703/T-704 | 🔴 Open |
 | 4 | Is macOS part of v1.0? | No (Backlog T-802) | T-702 | 🔴 Open |
 | 5 | Are MP3/subtitles part of v1.0? | No (Backlog T-804/T-805) | T-706 | 🔴 Open |
+| 6 | Production webview origin for the embedded YouTube player (`tauri://localhost` on Linux returns YouTube error 153) | Serve the embedded UI over loopback HTTP (e.g. Tauri localhost plugin or internal server bound to `127.0.0.1`) and pass that HTTP origin; verify Windows `http://tauri.localhost`; no origin spoofing/bypass | T-205 / T-101 | 🔴 Open |
+| 7 | yt-dlp JavaScript runtime requirement (yt-dlp 2026.12.12 warns no supported JS runtime found) | Do not bundle; keep external engines (D-004); detect/document the runtime requirement and recommend Deno where needed; re-evaluate at packaging/user-docs stage | T-301 / T-705 | 🔴 Open |
+| 8 | Preferred output codec for video quality presets when AV1 and H.264 are both offered | Prefer H.264/AVC video + AAC audio in MP4 for broad playback compatibility, with fallback to best available; finalize format selector and verify on Windows/Linux | T-302 / T-304 | 🔴 Open |
 
 ## 11. Plan Management Rules
 
