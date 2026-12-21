@@ -14,6 +14,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod app;
 pub mod download;
 pub mod error;
 pub mod events;
@@ -21,6 +22,7 @@ pub mod library;
 pub mod media;
 pub mod settings;
 
+pub use app::AppInfo;
 pub use download::{DownloadJob, DownloadStage, DownloadStatus, PlaylistSummary};
 pub use error::{ApiError, ErrorCode};
 pub use events::{

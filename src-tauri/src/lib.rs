@@ -13,9 +13,31 @@ pub mod errors;
 pub mod repositories;
 pub mod services;
 
+use tauri::Manager;
+
+use crate::app::AppState;
+use crate::app::commands::system as system_commands;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .setup(|app| {
+            let state = match tauri::async_runtime::block_on(AppState::initialize(app.handle())) {
+                Ok(state) => state,
+                Err(error) => {
+                    tracing::error!(error_kind = error.kind(), "failed to initialize core state");
+                    return Err(Box::new(error));
+                }
+            };
+            app.manage(state);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            system_commands::app_info,
+            system_commands::settings_get,
+            system_commands::settings_update,
+            system_commands::engine_status,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

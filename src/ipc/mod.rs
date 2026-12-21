@@ -1,2 +1,227 @@
-//! Typed Tauri `invoke` wrappers and error decoding helpers for the UI
-//! (populated in T-105 and later phases).
+//! Typed Tauri `invoke` wrappers and UI-safe error decoding for the Leptos UI
+//! (T-105).
+//!
+//! Command names match `src-tauri/src/app/commands/system.rs`. Tauri 2 exposes
+//! command argument names as camelCase JSON keys; `settings_update` is called
+//! with `{ "patch": { ... } }` where the patch uses `SettingsPatch`'s camelCase
+//! fields. Every failure is decoded into the shared `ApiError`; unexpected or
+//! transport failures become a generic `internal` error so raw JS/engine
+//! strings never reach the UI.
+//!
+//! The typed wrappers are consumed by the UI shell and feature screens
+//! starting in T-106, so they stay compiled ahead of their callers.
+
+#![allow(dead_code)]
+
+use serde::de::DeserializeOwned;
+
+use fetchly_shared::{ApiError, AppInfo, AppSettings, EngineStatus, ErrorCode, SettingsPatch};
+
+/// Tauri command name for `app_info`.
+pub const COMMAND_APP_INFO: &str = "app_info";
+/// Tauri command name for `settings_get`.
+pub const COMMAND_SETTINGS_GET: &str = "settings_get";
+/// Tauri command name for `settings_update`.
+pub const COMMAND_SETTINGS_UPDATE: &str = "settings_update";
+/// Tauri command name for `engine_status`.
+pub const COMMAND_ENGINE_STATUS: &str = "engine_status";
+
+/// Builds the argument object for `settings_update`.
+pub fn settings_update_args(patch: &SettingsPatch) -> serde_json::Value {
+    serde_json::json!({ "patch": patch })
+}
+
+/// Decodes an `ApiError` JSON value, rebuilding the message/action keys from
+/// the code so malformed or unexpected rejection values become `internal`.
+pub fn decode_api_error_value(value: serde_json::Value) -> ApiError {
+    match serde_json::from_value::<ApiError>(value) {
+        Ok(parsed) => {
+            let mut error = ApiError::new(parsed.code);
+            error.details = parsed.details;
+            error
+        }
+        Err(_) => ApiError::new(ErrorCode::Internal),
+    }
+}
+
+/// Decodes the JSON text of a rejected Tauri invoke call.
+pub fn decode_error_json(raw: &str) -> ApiError {
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(value) => decode_api_error_value(value),
+        Err(_) => ApiError::new(ErrorCode::Internal),
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn invoke_json<T: DeserializeOwned>(
+    command: &str,
+    args: Option<serde_json::Value>,
+) -> Result<T, ApiError> {
+    use wasm_bindgen::{JsCast, JsValue};
+    use wasm_bindgen_futures::JsFuture;
+
+    fn internal_error() -> ApiError {
+        ApiError::new(ErrorCode::Internal)
+    }
+
+    fn invoke_function() -> Result<js_sys::Function, ApiError> {
+        let window = web_sys::window().ok_or_else(internal_error)?;
+        let tauri = js_sys::Reflect::get(&window, &JsValue::from_str("__TAURI__"))
+            .map_err(|_| internal_error())?;
+        let core = js_sys::Reflect::get(&tauri, &JsValue::from_str("core"))
+            .map_err(|_| internal_error())?;
+        let invoke = js_sys::Reflect::get(&core, &JsValue::from_str("invoke"))
+            .map_err(|_| internal_error())?;
+        invoke
+            .dyn_into::<js_sys::Function>()
+            .map_err(|_| internal_error())
+    }
+
+    fn to_js_payload(args: Option<serde_json::Value>) -> Result<JsValue, ApiError> {
+        match args {
+            Some(value) => {
+                let text = serde_json::to_string(&value).map_err(|_| internal_error())?;
+                js_sys::JSON::parse(&text).map_err(|_| internal_error())
+            }
+            None => Ok(JsValue::UNDEFINED),
+        }
+    }
+
+    fn rejection_to_error(value: JsValue) -> ApiError {
+        let raw = js_sys::JSON::stringify(&value)
+            .ok()
+            .and_then(|text| text.as_string());
+        match raw {
+            Some(raw) => decode_error_json(&raw),
+            None => internal_error(),
+        }
+    }
+
+    let invoke = invoke_function()?;
+    let payload = to_js_payload(args)?;
+    let result = invoke
+        .call2(&JsValue::UNDEFINED, &JsValue::from_str(command), &payload)
+        .map_err(rejection_to_error)?;
+    let promise = result
+        .dyn_into::<js_sys::Promise>()
+        .map_err(|_| internal_error())?;
+    let value = JsFuture::from(promise).await.map_err(rejection_to_error)?;
+    let raw = js_sys::JSON::stringify(&value)
+        .map_err(|_| internal_error())?
+        .as_string()
+        .ok_or_else(internal_error)?;
+    serde_json::from_str(&raw).map_err(|_| internal_error())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn invoke_json<T: DeserializeOwned>(
+    _command: &str,
+    _args: Option<serde_json::Value>,
+) -> Result<T, ApiError> {
+    Err(ApiError::new(ErrorCode::Internal))
+}
+
+/// Invokes `app_info` and returns basic application metadata.
+pub async fn app_info() -> Result<AppInfo, ApiError> {
+    invoke_json(COMMAND_APP_INFO, None).await
+}
+
+/// Invokes `settings_get` and returns the effective settings.
+pub async fn settings_get() -> Result<AppSettings, ApiError> {
+    invoke_json(COMMAND_SETTINGS_GET, None).await
+}
+
+/// Invokes `settings_update` with a partial patch and returns the merged,
+/// persisted settings.
+pub async fn settings_update(patch: SettingsPatch) -> Result<AppSettings, ApiError> {
+    invoke_json(COMMAND_SETTINGS_UPDATE, Some(settings_update_args(&patch))).await
+}
+
+/// Invokes `engine_status` and returns the engine status shape.
+pub async fn engine_status() -> Result<EngineStatus, ApiError> {
+    invoke_json(COMMAND_ENGINE_STATUS, None).await
+}
+
+#[cfg(test)]
+mod tests {
+    use fetchly_shared::{EVENT_DOWNLOAD_PROGRESS, Theme};
+
+    use super::*;
+
+    #[test]
+    fn command_names_match_the_core_contract() {
+        assert_eq!(COMMAND_APP_INFO, "app_info");
+        assert_eq!(COMMAND_SETTINGS_GET, "settings_get");
+        assert_eq!(COMMAND_SETTINGS_UPDATE, "settings_update");
+        assert_eq!(COMMAND_ENGINE_STATUS, "engine_status");
+        assert_eq!(EVENT_DOWNLOAD_PROGRESS, "download://progress");
+    }
+
+    #[test]
+    fn settings_update_args_use_camel_case_and_omit_unset_fields() {
+        let patch = SettingsPatch {
+            download_dir: Some(None),
+            default_quality: Some(fetchly_shared::FormatPreset::P720),
+            theme: Some(Theme::Dark),
+            ..SettingsPatch::default()
+        };
+        let args = settings_update_args(&patch);
+        assert_eq!(
+            args,
+            serde_json::json!({
+                "patch": {
+                    "downloadDir": null,
+                    "defaultQuality": "720p",
+                    "theme": "dark"
+                }
+            })
+        );
+
+        let args = settings_update_args(&SettingsPatch {
+            concurrency: Some(3),
+            ..SettingsPatch::default()
+        });
+        assert_eq!(args, serde_json::json!({"patch": {"concurrency": 3}}));
+    }
+
+    #[test]
+    fn decode_error_json_parses_api_errors_and_rebuilds_stable_keys() {
+        let decoded = decode_error_json(
+            r#"{"code":"settingsInvalid","messageKey":"tampered","suggestedActionKey":"x","details":"concurrency: must be between 1 and 3"}"#,
+        );
+        assert_eq!(decoded.code, ErrorCode::SettingsInvalid);
+        assert_eq!(decoded.message_key, "settings_invalid");
+        assert_eq!(decoded.suggested_action_key, "action_fix_input");
+        assert_eq!(
+            decoded.details.as_deref(),
+            Some("concurrency: must be between 1 and 3")
+        );
+
+        let decoded = decode_error_json(
+            r#"{"code":"databaseError","messageKey":"database_error","suggestedActionKey":"action_retry"}"#,
+        );
+        assert_eq!(decoded.code, ErrorCode::DatabaseError);
+        assert_eq!(decoded.details, None);
+    }
+
+    #[test]
+    fn decode_error_json_never_leaks_transport_or_unknown_error_text() {
+        for raw in [
+            "\"TypeError: raw transport failure\"",
+            "{\"message\":\"raw failure\"}",
+            "{\"code\":\"notARealCode\",\"messageKey\":\"x\",\"suggestedActionKey\":\"y\"}",
+            "not json at all",
+            "null",
+            "",
+        ] {
+            let error = decode_error_json(raw);
+            assert_eq!(error.code, ErrorCode::Internal, "raw input: {raw:?}");
+            assert_eq!(error.message_key, "internal_error");
+            assert_eq!(error.details, None);
+            let serialized = serde_json::to_string(&error).unwrap();
+            assert!(!serialized.contains("raw"));
+            assert!(!serialized.contains("TypeError"));
+            assert!(!serialized.contains("notARealCode"));
+        }
+    }
+}
