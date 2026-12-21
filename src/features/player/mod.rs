@@ -1,25 +1,28 @@
-//! Official embedded YouTube player PoC (T-003).
+//! Official embedded YouTube player component and bridge (T-205).
 //!
-//! `protocol` contains pure, native-testable helpers for the widget
-//! `postMessage` handshake and events. `bridge` and `view` are WASM-only.
+//! - `bridge` — pure, native-testable postMessage protocol, URL construction,
+//!   origin/source validation, error mapping, and session state transitions.
+//! - `component` — Leptos `YouTubePlayer` component and `PlayerStateStore`
+//!   reactive signals for T-206.
+//! - `runtime` — WASM-only iframe/DOM bridge using the postMessage-only widget
+//!   handshake (no external `iframe_api` script); a native stub keeps host
+//!   tests compiling.
 //!
-//! The T-101 placeholder shell does not mount the PoC view; these modules are
-//! retained as the tested basis for the production player component in T-205.
+//! The production player is not mounted in the placeholder pages yet; T-206
+//! wires it into the Watch page.
+#![allow(dead_code, unused_imports)]
 
-#![allow(dead_code)]
-
-pub mod protocol;
-
-#[cfg(target_arch = "wasm32")]
 pub mod bridge;
-#[cfg(target_arch = "wasm32")]
-pub mod view;
-#[cfg(target_arch = "wasm32")]
-#[allow(unused_imports)]
-pub use view::PlayerPoc;
+pub mod component;
 
+#[cfg(target_arch = "wasm32")]
+pub mod runtime;
 #[cfg(not(target_arch = "wasm32"))]
-mod native_stub;
-#[cfg(not(target_arch = "wasm32"))]
-#[allow(unused_imports)]
-pub use native_stub::PlayerPoc;
+#[path = "runtime_stub.rs"]
+mod runtime;
+
+pub use bridge::{
+    BridgeEvent, ConnectionState, MessageRejection, OriginPolicy, PlayerCommand, PlayerError,
+    PlayerErrorKind, PlayerEvent, PlayerInfo, PlayerSession, PlayerState,
+};
+pub use component::{PlayerStateStore, YouTubePlayer};
