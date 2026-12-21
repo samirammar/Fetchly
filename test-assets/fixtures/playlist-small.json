@@ -1,0 +1,54 @@
+{
+  "_type": "playlist",
+  "id": "PLfetchlyTestSmall01",
+  "title": "Public Domain Short Films (Sample)",
+  "uploader": "Public Domain Stuff",
+  "channel": "Public Domain Stuff",
+  "playlist_count": 4,
+  "extractor": "youtube:tab",
+  "extractor_key": "YoutubeTab",
+  "availability": "public",
+  "view_count": 1024,
+  "entries": [
+    {
+      "id": "B-yqjttO1_Q",
+      "title": "The Private Life of a Cat (1947)",
+      "duration": 1322,
+      "uploader": "Public Domain Stuff",
+      "channel": "Public Domain Stuff",
+      "ie_key": "Youtube",
+      "availability": null,
+      "live_status": null
+    },
+    {
+      "id": "ygp-OQY8ruM",
+      "title": "Your Name Here (1960)",
+      "duration": 609,
+      "uploader": "Public Domain Stuff",
+      "channel": "Public Domain Stuff",
+      "ie_key": "Youtube",
+      "availability": null,
+      "live_status": null
+    },
+    {
+      "id": "Xf7gMgah3W0",
+      "title": "3rd Ave. El (1955)",
+      "duration": 635,
+      "uploader": "Public Domain Stuff",
+      "channel": "Public Domain Stuff",
+      "ie_key": "Youtube",
+      "availability": null,
+      "live_status": null
+    },
+    {
+      "id": "S_LaSgiS5lA",
+      "title": "A Day in the Death of Donny B (1969)",
+      "duration": 851,
+      "uploader": "Public Domain Stuff",
+      "channel": "Public Domain Stuff",
+      "ie_key": "Youtube",
+      "availability": null,
+      "live_status": null
+    }
+  ]
+}

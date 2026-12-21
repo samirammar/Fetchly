@@ -1,0 +1,62 @@
+{
+  "_type": "playlist",
+  "id": "ytsearch5:public domain films",
+  "title": "public domain films",
+  "playlist_count": 5,
+  "extractor": "youtube:search",
+  "extractor_key": "YoutubeSearch",
+  "entries": [
+    {
+      "_type": "url",
+      "id": "jNQXAC9IVRw",
+      "title": "Me at the zoo",
+      "duration": 19,
+      "uploader": "jawed",
+      "channel": "jawed",
+      "ie_key": "Youtube",
+      "availability": null,
+      "live_status": null
+    },
+    {
+      "_type": "url",
+      "id": "_OBlgSz8sSM",
+      "title": "Charlie bit my finger - again !",
+      "duration": 56,
+      "uploader": "HDCYT",
+      "channel": "HDCYT",
+      "ie_key": "Youtube",
+      "availability": null,
+      "live_status": null
+    },
+    {
+      "_type": "url",
+      "id": "B-yqjttO1_Q",
+      "title": "The Private Life of a Cat (1947)",
+      "duration": 1322,
+      "uploader": "Public Domain Stuff",
+      "channel": "Public Domain Stuff",
+      "ie_key": "Youtube",
+      "availability": null,
+      "live_status": null
+    },
+    {
+      "_type": "url",
+      "id": "OfflineDemo",
+      "title": "Offline Demo Clip (No Duration)",
+      "uploader": "Fixture Channel",
+      "channel": "Fixture Channel",
+      "ie_key": "Youtube",
+      "availability": null,
+      "live_status": null
+    },
+    {
+      "_type": "url",
+      "id": "NoChannel01",
+      "title": "Fixture Clip Without Channel",
+      "duration": 42,
+      "ie_key": "Youtube",
+      "availability": null,
+      "live_status": null
+    }
+  ]
+}

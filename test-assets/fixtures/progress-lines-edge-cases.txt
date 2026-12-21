@@ -1,0 +1,6 @@
+downloaded=0 total=NA total_est=1048576 speed=NA eta=NA
+downloaded=262144 total=NA total_est=1048576 speed=131072.5 eta=6
+downloaded=524288 total=1048576 total_est=NA speed=NA eta=NA
+downloaded=786432 total=1048576 total_est=NA speed=262144.0 eta=1
+downloaded=1048576 total=1048576 total_est=NA speed=262144.0 eta=0
+downloaded=1048576 total=1048576 total_est=NA speed=NA eta=NA

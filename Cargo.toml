@@ -36,7 +36,7 @@ wasm-bindgen-futures = "0.4"
 workspace = true
 
 [workspace]
-members = ["crates/shared", "src-tauri"]
+members = ["crates/shared", "src-tauri", "test-support/fake-engine"]
 resolver = "3"
 
 [workspace.lints.rust]
