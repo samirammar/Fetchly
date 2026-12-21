@@ -12,7 +12,15 @@ use crate::app::events::EventError;
 use crate::app::paths::PathError;
 use crate::app::state::AppInitError;
 use crate::database::DatabaseError;
+use crate::domain::youtube_url::YouTubeUrlError;
 use crate::services::SettingsError;
+
+impl From<YouTubeUrlError> for ApiError {
+    fn from(error: YouTubeUrlError) -> Self {
+        tracing::warn!(reason = error.reason(), "YouTube URL rejected");
+        ApiError::new(ErrorCode::InvalidUrl).with_details(format!("url: {error}"))
+    }
+}
 
 impl From<SettingsError> for ApiError {
     fn from(error: SettingsError) -> Self {
@@ -199,5 +207,26 @@ mod tests {
 
         let value = serde_json::to_value(&error).unwrap();
         assert_eq!(value["code"], Value::String("settingsInvalid".into()));
+    }
+
+    #[test]
+    fn youtube_url_errors_map_to_invalid_url_with_static_details() {
+        let error: ApiError = YouTubeUrlError::UnsupportedHost.into();
+        assert_eq!(error.code, ErrorCode::InvalidUrl);
+        assert_eq!(error.message_key, "invalid_url");
+        assert_eq!(error.suggested_action_key, "action_fix_input");
+        assert_eq!(
+            error.details.as_deref(),
+            Some("url: URL host is not a supported YouTube domain")
+        );
+
+        let error: ApiError = YouTubeUrlError::InvalidPlaylistId.into();
+        assert_eq!(error.code, ErrorCode::InvalidUrl);
+        assert_eq!(
+            error.details.as_deref(),
+            Some(
+                "url: YouTube playlist ID must be 10 to 64 characters using A-Z, a-z, 0-9, _ or -"
+            )
+        );
     }
 }

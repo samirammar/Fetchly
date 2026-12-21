@@ -239,6 +239,48 @@ pub struct SearchResult {
     pub thumbnail_url: Option<String>,
 }
 
+/// Classification of a parsed YouTube input URL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum YouTubeUrlKind {
+    /// A video URL without a playlist.
+    Video,
+    /// A playlist-only URL (`/playlist?list=<id>`).
+    Playlist,
+    /// A video URL that also references a playlist (`watch?v=<id>&list=<id>`).
+    VideoWithPlaylist,
+}
+
+/// Normalized classification of a YouTube URL produced by the core parser
+/// (T-201) and returned to the UI for input handling.
+///
+/// Canonical URLs are rebuilt from the validated IDs only, using
+/// `https://www.youtube.com`; tracking parameters are never preserved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParsedYouTubeUrl {
+    /// Classification derived from the parsed IDs.
+    pub kind: YouTubeUrlKind,
+    /// 11-character video ID, when the URL identifies a video.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video_id: Option<String>,
+    /// Playlist ID, when the URL references a playlist.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playlist_id: Option<String>,
+    /// `true` for `/live/<id>` URLs, which v1 treats as non-downloadable.
+    #[serde(default)]
+    pub is_live: bool,
+    /// Canonical HTTPS watch/download URL
+    /// (`https://www.youtube.com/watch?v=<id>`); `None` for playlist-only input.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_video_url: Option<String>,
+    /// Canonical HTTPS playlist URL
+    /// (`https://www.youtube.com/playlist?list=<id>`); `None` when no
+    /// playlist ID is present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_playlist_url: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
@@ -430,5 +472,59 @@ mod tests {
         assert_eq!(sparse.channel, None);
         assert_eq!(sparse.duration_seconds, None);
         assert_eq!(sparse.thumbnail_url, None);
+    }
+
+    #[test]
+    fn parsed_youtube_url_roundtrips_with_camel_case_and_omits_absent_fields() {
+        let parsed = ParsedYouTubeUrl {
+            kind: YouTubeUrlKind::VideoWithPlaylist,
+            video_id: Some("dQw4w9WgXcQ".into()),
+            playlist_id: Some("PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz".into()),
+            is_live: false,
+            canonical_video_url: Some("https://www.youtube.com/watch?v=dQw4w9WgXcQ".into()),
+            canonical_playlist_url: Some(
+                "https://www.youtube.com/playlist?list=PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz".into(),
+            ),
+        };
+        let value = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(value["kind"], "videoWithPlaylist");
+        assert_eq!(value["videoId"], "dQw4w9WgXcQ");
+        assert_eq!(value["playlistId"], "PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz");
+        assert_eq!(value["isLive"], false);
+        assert_eq!(
+            value["canonicalVideoUrl"],
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        );
+        assert_eq!(
+            serde_json::from_value::<ParsedYouTubeUrl>(value).unwrap(),
+            parsed
+        );
+
+        for (kind, wire) in [
+            (YouTubeUrlKind::Video, "video"),
+            (YouTubeUrlKind::Playlist, "playlist"),
+            (YouTubeUrlKind::VideoWithPlaylist, "videoWithPlaylist"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(kind).unwrap(),
+                Value::String(wire.into())
+            );
+        }
+
+        let playlist_only = ParsedYouTubeUrl {
+            kind: YouTubeUrlKind::Playlist,
+            video_id: None,
+            playlist_id: Some("PL1234567890".into()),
+            is_live: false,
+            canonical_video_url: None,
+            canonical_playlist_url: Some(
+                "https://www.youtube.com/playlist?list=PL1234567890".into(),
+            ),
+        };
+        let value = serde_json::to_value(&playlist_only).unwrap();
+        assert!(value.get("videoId").is_none());
+        assert!(value.get("canonicalVideoUrl").is_none());
+        assert_eq!(value["kind"], "playlist");
+        assert_eq!(value["isLive"], false);
     }
 }

@@ -31,7 +31,8 @@ pub use events::{
 };
 pub use library::{LibraryItem, LibraryItemStatus};
 pub use media::{
-    FormatPreset, PlaylistEntry, PlaylistInfo, QualityPreset, SearchResult, VideoInfo, VideoStatus,
+    FormatPreset, ParsedYouTubeUrl, PlaylistEntry, PlaylistInfo, QualityPreset, SearchResult,
+    VideoInfo, VideoStatus, YouTubeUrlKind,
 };
 pub use settings::{
     AppSettings, EngineInfo, EngineState, EngineStatus, Language, SettingsPatch, Theme,

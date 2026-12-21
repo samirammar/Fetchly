@@ -17,6 +17,7 @@ use tauri::Manager;
 
 use crate::app::AppState;
 use crate::app::commands::system as system_commands;
+use crate::app::commands::youtube as youtube_commands;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -37,6 +38,7 @@ pub fn run() {
             system_commands::settings_get,
             system_commands::settings_update,
             system_commands::engine_status,
+            youtube_commands::parse_youtube_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

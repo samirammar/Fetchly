@@ -15,7 +15,9 @@
 
 use serde::de::DeserializeOwned;
 
-use fetchly_shared::{ApiError, AppInfo, AppSettings, EngineStatus, ErrorCode, SettingsPatch};
+use fetchly_shared::{
+    ApiError, AppInfo, AppSettings, EngineStatus, ErrorCode, ParsedYouTubeUrl, SettingsPatch,
+};
 
 /// Tauri command name for `app_info`.
 pub const COMMAND_APP_INFO: &str = "app_info";
@@ -25,10 +27,17 @@ pub const COMMAND_SETTINGS_GET: &str = "settings_get";
 pub const COMMAND_SETTINGS_UPDATE: &str = "settings_update";
 /// Tauri command name for `engine_status`.
 pub const COMMAND_ENGINE_STATUS: &str = "engine_status";
+/// Tauri command name for `parse_youtube_url`.
+pub const COMMAND_PARSE_YOUTUBE_URL: &str = "parse_youtube_url";
 
 /// Builds the argument object for `settings_update`.
 pub fn settings_update_args(patch: &SettingsPatch) -> serde_json::Value {
     serde_json::json!({ "patch": patch })
+}
+
+/// Builds the argument object for `parse_youtube_url`.
+pub fn parse_youtube_url_args(url: &str) -> serde_json::Value {
+    serde_json::json!({ "url": url })
 }
 
 /// Decodes an `ApiError` JSON value, rebuilding the message/action keys from
@@ -142,6 +151,11 @@ pub async fn engine_status() -> Result<EngineStatus, ApiError> {
     invoke_json(COMMAND_ENGINE_STATUS, None).await
 }
 
+/// Invokes `parse_youtube_url` to classify and normalize a pasted YouTube URL.
+pub async fn parse_youtube_url(url: &str) -> Result<ParsedYouTubeUrl, ApiError> {
+    invoke_json(COMMAND_PARSE_YOUTUBE_URL, Some(parse_youtube_url_args(url))).await
+}
+
 #[cfg(test)]
 mod tests {
     use fetchly_shared::{EVENT_DOWNLOAD_PROGRESS, Theme};
@@ -154,7 +168,16 @@ mod tests {
         assert_eq!(COMMAND_SETTINGS_GET, "settings_get");
         assert_eq!(COMMAND_SETTINGS_UPDATE, "settings_update");
         assert_eq!(COMMAND_ENGINE_STATUS, "engine_status");
+        assert_eq!(COMMAND_PARSE_YOUTUBE_URL, "parse_youtube_url");
         assert_eq!(EVENT_DOWNLOAD_PROGRESS, "download://progress");
+    }
+
+    #[test]
+    fn parse_youtube_url_args_send_the_url_field() {
+        assert_eq!(
+            parse_youtube_url_args("https://youtu.be/dQw4w9WgXcQ"),
+            serde_json::json!({ "url": "https://youtu.be/dQw4w9WgXcQ" })
+        );
     }
 
     #[test]
