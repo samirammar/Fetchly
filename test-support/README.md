@@ -114,6 +114,8 @@ fake-engine flags into the adapter's arguments.
 | `playlist-unavailable` | Metadata-mode fixture: emits `playlist-with-unavailable.json` (5 entries with private/deleted/missing-ID items). Download mode behaves like `playlist`. | `0` |
 | `playlist-empty` | Metadata-mode fixture: emits `playlist-empty.json` (`playlist_count: 0`, empty `entries`). Download mode behaves like `playlist`. | `0` |
 | `playlist-large` | Metadata-mode fixture: emits the 1,005-entry `playlist-large.json` for the T-203 entry cap. Download mode behaves like `playlist`. | `0` |
+| `spawn-child` | Requires `--pid-file <path>`. Spawns `fetchly-fake-engine --scenario sleep-child --pid-file <path> --duration-ms <ms>` (same process group on Unix), writes its own PID to `<path>.parent`, and waits for the child. Used by T-301 process-tree termination tests. | child's / killed |
+| `sleep-child` | Writes its own PID to `--pid-file` when given and sleeps for `--duration-ms` (default 30000 ms). Internal helper for `spawn-child`. | `0` |
 
 `--version` / `-V` always prints `2026.12.21-fetchly-fake` and exits `0` (it ignores the
 scenario, so version probes work regardless of an ambient scenario variable).
@@ -133,6 +135,7 @@ scenario, so version probes work regardless of an ambient scenario variable).
 | `--ignore-errors` | Continue with remaining playlist items after a failed item in `partial-playlist`. |
 | `--dump-single-json` | Metadata mode: prints fixture JSON instead of downloading (see below). |
 | `--flat-playlist` | Accepted for yt-dlp compatibility (combine with `--dump-single-json` for playlist/search JSON). |
+| `--pid-file <path>` | PID file written by `sleep-child` and passed through by `spawn-child` for process-tree tests (also `--pid-file=<path>`). |
 | `--` | End of options; the next argument is treated as the URL. |
 
 Unrecognized flags are ignored so the binary can replace `yt-dlp` in argument-array tests.
@@ -250,5 +253,6 @@ FETCHLY_FAKE_ENGINE_SCENARIO=failure \
   offline examples, `src-tauri/tests/playlist_metadata.rs` for the T-203 playlist
   metadata integration tests, `src-tauri/tests/search.rs` for the T-204 search
   integration tests (success/limit/failure/timeout/cancel; failure uses
-  `FETCHLY_FAKE_ENGINE_ERROR=network`), and `src-tauri/tests/offline_fixtures.rs` for
-  classifier fixture tests.
+  `FETCHLY_FAKE_ENGINE_ERROR=network`), `src-tauri/tests/engine_manager.rs` for the
+  T-301 engine discovery/version-probe and process-tree termination tests, and
+  `src-tauri/tests/offline_fixtures.rs` for classifier fixture tests.

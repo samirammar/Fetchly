@@ -39,6 +39,7 @@ pub fn run() {
             system_commands::settings_get,
             system_commands::settings_update,
             system_commands::engine_status,
+            system_commands::engine_refresh,
             youtube_commands::parse_youtube_url,
             youtube_commands::youtube_video_info,
             youtube_commands::youtube_playlist_info,

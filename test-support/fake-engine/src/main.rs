@@ -10,7 +10,8 @@
 //!
 //! Scenarios: `success`, `slow`, `failure`, `cancel`, `playlist`,
 //! `partial-playlist`, `playlist-unavailable`, `playlist-empty`,
-//! `playlist-large`. See `test-support/README.md` for the full contract.
+//! `playlist-large`, `spawn-child`, `sleep-child`. See
+//! `test-support/README.md` for the full contract.
 
 use std::env;
 use std::fs::{self, File};
@@ -71,10 +72,12 @@ enum Scenario {
     PlaylistUnavailable,
     PlaylistEmpty,
     PlaylistLarge,
+    SpawnChild,
+    SleepChild,
 }
 
 impl Scenario {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 11] = [
         Self::Success,
         Self::Slow,
         Self::Failure,
@@ -84,6 +87,8 @@ impl Scenario {
         Self::PlaylistUnavailable,
         Self::PlaylistEmpty,
         Self::PlaylistLarge,
+        Self::SpawnChild,
+        Self::SleepChild,
     ];
 
     fn parse(raw: &str) -> Result<Self, String> {
@@ -97,6 +102,8 @@ impl Scenario {
             "playlist-unavailable" => Ok(Self::PlaylistUnavailable),
             "playlist-empty" => Ok(Self::PlaylistEmpty),
             "playlist-large" => Ok(Self::PlaylistLarge),
+            "spawn-child" => Ok(Self::SpawnChild),
+            "sleep-child" => Ok(Self::SleepChild),
             other => Err(format!(
                 "unknown scenario '{other}' (expected one of: {})",
                 Self::ALL
@@ -119,6 +126,8 @@ impl Scenario {
             Self::PlaylistUnavailable => "playlist-unavailable",
             Self::PlaylistEmpty => "playlist-empty",
             Self::PlaylistLarge => "playlist-large",
+            Self::SpawnChild => "spawn-child",
+            Self::SleepChild => "sleep-child",
         }
     }
 
@@ -132,7 +141,9 @@ impl Scenario {
             | Self::PartialPlaylist
             | Self::PlaylistUnavailable
             | Self::PlaylistEmpty
-            | Self::PlaylistLarge => 0,
+            | Self::PlaylistLarge
+            | Self::SpawnChild
+            | Self::SleepChild => 0,
         }
     }
 
@@ -229,6 +240,7 @@ struct Config {
     output_file: Option<PathBuf>,
     output_template: Option<String>,
     paths_dir: Option<PathBuf>,
+    pid_file: Option<PathBuf>,
     print_filepath: bool,
     ignore_errors: bool,
     dump_single_json: bool,
@@ -249,6 +261,7 @@ impl Config {
         let mut output_file: Option<PathBuf> = None;
         let mut output_template: Option<String> = None;
         let mut paths_dir: Option<PathBuf> = None;
+        let mut pid_file: Option<PathBuf> = None;
         let mut print_filepath = false;
         let mut ignore_errors = false;
         let mut dump_single_json = false;
@@ -279,6 +292,8 @@ impl Config {
                 output_template = Some(value.to_owned());
             } else if let Some(value) = arg.strip_prefix("--paths=") {
                 paths_dir = Some(PathBuf::from(value));
+            } else if let Some(value) = arg.strip_prefix("--pid-file=") {
+                pid_file = Some(PathBuf::from(value));
             } else if let Some(value) = arg.strip_prefix("--print=") {
                 print_filepath |= value.contains("filepath");
             } else {
@@ -310,6 +325,9 @@ impl Config {
                     "-P" | "--paths" => {
                         paths_dir =
                             Some(PathBuf::from(next_value(args, &mut index, arg.as_str())?));
+                    }
+                    "--pid-file" => {
+                        pid_file = Some(PathBuf::from(next_value(args, &mut index, "--pid-file")?));
                     }
                     "--print" => {
                         let value = next_value(args, &mut index, "--print")?;
@@ -371,6 +389,7 @@ impl Config {
             output_file,
             output_template,
             paths_dir,
+            pid_file,
             print_filepath,
             ignore_errors,
             dump_single_json,
@@ -416,6 +435,14 @@ fn run(config: &Config) -> io::Result<i32> {
     if config.version {
         emit_line(ENGINE_VERSION)?;
         return Ok(0);
+    }
+
+    if config.scenario == Scenario::SpawnChild {
+        return run_spawn_child(config);
+    }
+
+    if config.scenario == Scenario::SleepChild {
+        return run_sleep_child(config);
     }
 
     if config.scenario == Scenario::Failure {
@@ -471,8 +498,8 @@ fn run(config: &Config) -> io::Result<i32> {
             }
             Ok(if failed { 1 } else { 0 })
         }
-        Scenario::Failure | Scenario::Cancel => {
-            unreachable!("failure and cancel scenarios are handled before download dispatch")
+        Scenario::Failure | Scenario::Cancel | Scenario::SpawnChild | Scenario::SleepChild => {
+            unreachable!("special scenarios are handled before download dispatch")
         }
     }
 }
@@ -497,6 +524,47 @@ fn playlist_metadata_fixture(scenario: Scenario) -> &'static str {
         Scenario::PlaylistLarge => PLAYLIST_LARGE_FIXTURE,
         _ => PLAYLIST_FIXTURE,
     }
+}
+
+fn run_spawn_child(config: &Config) -> io::Result<i32> {
+    let pid_file = config.pid_file.as_ref().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "spawn-child scenario requires --pid-file",
+        )
+    })?;
+    let exe = env::current_exe()?;
+    let mut child = std::process::Command::new(exe)
+        .arg("--scenario")
+        .arg("sleep-child")
+        .arg("--pid-file")
+        .arg(pid_file)
+        .arg("--duration-ms")
+        .arg(config.duration_ms.to_string())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()?;
+
+    // Record the parent PID next to the child's PID file so tests can verify
+    // the whole tree is gone after timeout/cancellation.
+    let mut parent_pid_file = pid_file.clone().into_os_string();
+    parent_pid_file.push(".parent");
+    fs::write(
+        PathBuf::from(parent_pid_file),
+        format!("{}\n", std::process::id()),
+    )?;
+
+    let status = child.wait()?;
+    Ok(status.code().unwrap_or(1))
+}
+
+fn run_sleep_child(config: &Config) -> io::Result<i32> {
+    if let Some(pid_file) = &config.pid_file {
+        fs::write(pid_file, format!("{}\n", std::process::id()))?;
+    }
+    thread::sleep(Duration::from_millis(config.duration_ms));
+    Ok(0)
 }
 
 fn run_cancel_download(config: &Config) -> io::Result<i32> {
@@ -1045,6 +1113,43 @@ mod tests {
         assert_eq!(
             config.url.as_deref(),
             Some("https://www.youtube.com/playlist?list=PLfetchlyTestSmall01")
+        );
+    }
+
+    #[test]
+    fn parses_process_tree_scenarios_and_pid_file_forms() {
+        let config = parse(
+            &[
+                "--scenario",
+                "spawn-child",
+                "--pid-file",
+                "/tmp/fetchly-child.pid",
+                "--duration-ms",
+                "500",
+            ],
+            None,
+        )
+        .unwrap();
+        assert_eq!(config.scenario, Scenario::SpawnChild);
+        assert_eq!(
+            config.pid_file.as_deref(),
+            Some(Path::new("/tmp/fetchly-child.pid"))
+        );
+        assert_eq!(config.duration_ms, 500);
+
+        let equals = parse(
+            &[
+                "--scenario=sleep-child",
+                "--pid-file=/tmp/fetchly-sleep.pid",
+                "--duration-ms=5",
+            ],
+            None,
+        )
+        .unwrap();
+        assert_eq!(equals.scenario, Scenario::SleepChild);
+        assert_eq!(
+            equals.pid_file.as_deref(),
+            Some(Path::new("/tmp/fetchly-sleep.pid"))
         );
     }
 

@@ -17,7 +17,7 @@ use crate::app::paths::PathError;
 use crate::app::state::AppInitError;
 use crate::database::DatabaseError;
 use crate::domain::youtube_url::YouTubeUrlError;
-use crate::services::SettingsError;
+use crate::services::{EngineError, SettingsError};
 
 impl From<VideoMetadataError> for ApiError {
     fn from(error: VideoMetadataError) -> Self {
@@ -173,6 +173,82 @@ impl From<YouTubeUrlError> for ApiError {
     fn from(error: YouTubeUrlError) -> Self {
         tracing::warn!(reason = error.reason(), "YouTube URL rejected");
         ApiError::new(ErrorCode::InvalidUrl).with_details(format!("url: {error}"))
+    }
+}
+
+impl From<EngineError> for ApiError {
+    fn from(error: EngineError) -> Self {
+        let engine = error.engine().binary_name();
+        match error {
+            EngineError::InvalidCustomPath {
+                engine: kind,
+                reason,
+            } => {
+                tracing::warn!(
+                    engine = engine,
+                    reason = reason.key(),
+                    "configured engine path is invalid"
+                );
+                ApiError::new(ErrorCode::SettingsInvalid).with_details(format!(
+                    "{}: {}",
+                    kind.settings_field(),
+                    reason.message()
+                ))
+            }
+            EngineError::NotInstalled { engine: kind } => {
+                tracing::warn!(
+                    engine = engine,
+                    reason = "not_installed",
+                    "external engine was not found"
+                );
+                ApiError::new(kind.not_installed_code())
+            }
+            EngineError::NotExecutable { .. } => {
+                tracing::warn!(
+                    engine = engine,
+                    reason = "not_executable",
+                    "external engine is not executable"
+                );
+                ApiError::new(ErrorCode::EngineNotExecutable)
+            }
+            EngineError::ProbeFailed {
+                engine: kind,
+                process,
+                ..
+            } => {
+                let code = match process {
+                    ProcessError::NotInstalled => kind.not_installed_code(),
+                    ProcessError::NotExecutable => ErrorCode::EngineNotExecutable,
+                    ProcessError::Timeout => ErrorCode::EngineTimeout,
+                    ProcessError::Canceled => ErrorCode::Canceled,
+                    ProcessError::OutputLimitExceeded { .. } => ErrorCode::EngineParseError,
+                    ProcessError::Io { .. } => ErrorCode::EngineIoError,
+                };
+                tracing::warn!(
+                    engine = engine,
+                    reason = "version_probe_failed",
+                    "external engine version probe failed"
+                );
+                ApiError::new(code)
+            }
+            EngineError::ProbeExited { exit_code, .. } => {
+                tracing::warn!(
+                    engine = engine,
+                    reason = "version_probe_exited",
+                    exit_code = ?exit_code,
+                    "external engine exited while reporting its version"
+                );
+                ApiError::new(ErrorCode::EngineProcessFailed)
+            }
+            EngineError::ProbeUnrecognized { .. } => {
+                tracing::warn!(
+                    engine = engine,
+                    reason = "version_unrecognized",
+                    "external engine reported an unrecognized version"
+                );
+                ApiError::new(ErrorCode::EngineParseError)
+            }
+        }
     }
 }
 
@@ -588,5 +664,106 @@ mod tests {
             assert_eq!(error.code, expected);
             assert_eq!(error.details, None);
         }
+    }
+
+    #[test]
+    fn engine_manager_errors_map_to_safe_api_errors_without_paths() {
+        use crate::services::{EngineError, EngineKind, InvalidPathReason};
+
+        let error: ApiError = EngineError::InvalidCustomPath {
+            engine: EngineKind::YtDlp,
+            reason: InvalidPathReason::NotAbsolute,
+        }
+        .into();
+        assert_eq!(error.code, ErrorCode::SettingsInvalid);
+        assert_eq!(error.message_key, "settings_invalid");
+        assert_eq!(
+            error.details.as_deref(),
+            Some("yt_dlp_path: must be an absolute path")
+        );
+
+        let error: ApiError = EngineError::NotInstalled {
+            engine: EngineKind::YtDlp,
+        }
+        .into();
+        assert_eq!(error.code, ErrorCode::EngineNotInstalled);
+        assert_eq!(error.suggested_action_key, "action_open_settings");
+        assert_eq!(error.details, None);
+
+        let error: ApiError = EngineError::NotInstalled {
+            engine: EngineKind::Ffmpeg,
+        }
+        .into();
+        assert_eq!(error.code, ErrorCode::FfmpegNotInstalled);
+        assert_eq!(error.details, None);
+
+        let error: ApiError = EngineError::NotExecutable {
+            engine: EngineKind::YtDlp,
+            path: Some("/secret/custom/yt-dlp".into()),
+        }
+        .into();
+        assert_eq!(error.code, ErrorCode::EngineNotExecutable);
+        assert_eq!(error.details, None);
+        assert!(
+            !serde_json::to_string(&error)
+                .unwrap()
+                .contains("/secret/custom/yt-dlp")
+        );
+
+        let error: ApiError = EngineError::ProbeFailed {
+            engine: EngineKind::Ffmpeg,
+            path: "/secret/custom/ffmpeg".into(),
+            process: ProcessError::NotInstalled,
+        }
+        .into();
+        assert_eq!(error.code, ErrorCode::FfmpegNotInstalled);
+        assert_eq!(error.details, None);
+
+        for (process, expected) in [
+            (ProcessError::NotExecutable, ErrorCode::EngineNotExecutable),
+            (ProcessError::Timeout, ErrorCode::EngineTimeout),
+            (ProcessError::Canceled, ErrorCode::Canceled),
+            (
+                ProcessError::Io { stage: "spawn" },
+                ErrorCode::EngineIoError,
+            ),
+            (
+                ProcessError::OutputLimitExceeded {
+                    stream: crate::adapters::process_runner::ProcessStream::Stdout,
+                },
+                ErrorCode::EngineParseError,
+            ),
+        ] {
+            let error: ApiError = EngineError::ProbeFailed {
+                engine: EngineKind::YtDlp,
+                path: "/secret/custom/yt-dlp".into(),
+                process,
+            }
+            .into();
+            assert_eq!(error.code, expected);
+            assert_eq!(error.details, None);
+        }
+
+        let error: ApiError = EngineError::ProbeExited {
+            engine: EngineKind::YtDlp,
+            path: "/secret/custom/yt-dlp".into(),
+            exit_code: Some(2),
+        }
+        .into();
+        assert_eq!(error.code, ErrorCode::EngineProcessFailed);
+        assert_eq!(error.details, None);
+
+        let error: ApiError = EngineError::ProbeUnrecognized {
+            engine: EngineKind::Ffmpeg,
+            path: "/secret/custom/ffmpeg".into(),
+        }
+        .into();
+        assert_eq!(error.code, ErrorCode::EngineParseError);
+        assert_eq!(error.details, None);
+        assert!(
+            !serde_json::to_string(&error)
+                .unwrap()
+                .contains("/secret/custom/ffmpeg")
+        );
     }
 }

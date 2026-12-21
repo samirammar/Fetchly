@@ -29,6 +29,8 @@ pub const COMMAND_SETTINGS_GET: &str = "settings_get";
 pub const COMMAND_SETTINGS_UPDATE: &str = "settings_update";
 /// Tauri command name for `engine_status`.
 pub const COMMAND_ENGINE_STATUS: &str = "engine_status";
+/// Tauri command name for `engine_refresh`.
+pub const COMMAND_ENGINE_REFRESH: &str = "engine_refresh";
 /// Tauri command name for `parse_youtube_url`.
 pub const COMMAND_PARSE_YOUTUBE_URL: &str = "parse_youtube_url";
 /// Tauri command name for `youtube_video_info`.
@@ -248,9 +250,15 @@ pub async fn settings_update(patch: SettingsPatch) -> Result<AppSettings, ApiErr
     invoke_json(COMMAND_SETTINGS_UPDATE, Some(settings_update_args(&patch))).await
 }
 
-/// Invokes `engine_status` and returns the engine status shape.
+/// Invokes `engine_status` and returns the cached engine status shape.
 pub async fn engine_status() -> Result<EngineStatus, ApiError> {
     invoke_json(COMMAND_ENGINE_STATUS, None).await
+}
+
+/// Invokes `engine_refresh` to force a fresh discovery/version probe and
+/// returns the updated engine status shape.
+pub async fn engine_refresh() -> Result<EngineStatus, ApiError> {
+    invoke_json(COMMAND_ENGINE_REFRESH, None).await
 }
 
 /// Invokes `parse_youtube_url` to classify and normalize a pasted YouTube URL.
@@ -312,6 +320,7 @@ mod tests {
         assert_eq!(COMMAND_SETTINGS_GET, "settings_get");
         assert_eq!(COMMAND_SETTINGS_UPDATE, "settings_update");
         assert_eq!(COMMAND_ENGINE_STATUS, "engine_status");
+        assert_eq!(COMMAND_ENGINE_REFRESH, "engine_refresh");
         assert_eq!(COMMAND_PARSE_YOUTUBE_URL, "parse_youtube_url");
         assert_eq!(COMMAND_YOUTUBE_VIDEO_INFO, "youtube_video_info");
         assert_eq!(COMMAND_YOUTUBE_PLAYLIST_INFO, "youtube_playlist_info");

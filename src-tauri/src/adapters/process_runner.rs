@@ -1,7 +1,7 @@
-//! Reusable shell-free external process runner (T-202).
+//! Reusable shell-free external process runner (T-202, extended by T-301).
 //!
-//! This module is shared by the metadata adapters now and by the download and
-//! search adapters later (T-203, T-204, T-301). Safety properties:
+//! This module is shared by the metadata adapters and by the engine manager,
+//! download, and search adapters. Safety properties:
 //!
 //! - External binaries are always spawned with explicit argument arrays via
 //!   [`tokio::process::Command`]; no shell string is ever built or evaluated.
@@ -9,10 +9,22 @@
 //! - Every run has a deadline and optional cooperative cancellation through
 //!   [`CancellationToken`].
 //! - On timeout/cancellation (and on stdout overflow) the child's whole Unix
-//!   process group is killed (`SIGKILL`), with a direct-child fallback on other
-//!   platforms. Output reader tasks are awaited so buffered output never leaks.
+//!   process group is killed (`SIGKILL`), with a process-tree `taskkill /T`
+//!   helper on Windows and a direct-child fallback elsewhere. Output reader
+//!   tasks are awaited so buffered output never leaks.
+//! - Callers can observe complete stdout/stderr lines as they arrive via
+//!   [`StreamingProcessRunner`] and [`ProcessObserver`] while the bounded
+//!   [`ProcessOutput`] contract stays unchanged for existing adapters.
 //! - Errors never embed raw stderr; callers classify stderr into stable shared
 //!   error codes.
+//!
+//! Streaming line semantics:
+//! - Both stdout and stderr are split into lines on `\n`, with a trailing `\r`
+//!   stripped (CRLF input). A final partial line at EOF is emitted.
+//! - Empty lines are not emitted, and leading/trailing spaces are preserved.
+//! - Each individual observer line is bounded to [`MAX_STREAM_LINE_BYTES`]
+//!   bytes; excess bytes of an overlong line are discarded until its newline.
+//!   Captured [`ProcessOutput`] buffers keep their own independent limits.
 
 use std::ffi::OsString;
 use std::fmt;
@@ -35,6 +47,8 @@ pub const DEFAULT_MAX_STDOUT_BYTES: usize = 4 * 1024 * 1024;
 pub const DEFAULT_MAX_STDERR_BYTES: usize = 64 * 1024;
 /// Default deadline used when a request does not set one explicitly.
 pub const DEFAULT_PROCESS_TIMEOUT: Duration = Duration::from_secs(60);
+/// Maximum bytes retained for a single streamed line emitted to an observer.
+pub const MAX_STREAM_LINE_BYTES: usize = 8 * 1024;
 
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const READ_CHUNK_BYTES: usize = 8 * 1024;
@@ -200,6 +214,34 @@ impl ProcessRequest {
     }
 }
 
+/// A complete line observed from a running process stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProcessLine {
+    /// Stream that produced the line.
+    pub stream: ProcessStream,
+    /// Line contents without the trailing newline (and without a trailing `\r`).
+    pub line: String,
+}
+
+/// Synchronous callback receiving process lines as they arrive.
+///
+/// Observers may be called concurrently from the stdout and stderr reader
+/// tasks, so implementations must be thread-safe and must not block for long.
+/// Blank lines are not delivered.
+pub trait ProcessObserver: Send + Sync {
+    /// Handles one complete (or final partial) line from stdout or stderr.
+    fn on_line(&self, line: ProcessLine);
+}
+
+impl<F> ProcessObserver for F
+where
+    F: Fn(ProcessLine) + Send + Sync,
+{
+    fn on_line(&self, line: ProcessLine) {
+        self(line);
+    }
+}
+
 /// Injectable process runner abstraction.
 ///
 /// Production code uses [`TokioProcessRunner`]; tests can implement this trait
@@ -210,6 +252,20 @@ pub trait ProcessRunner: Send + Sync {
     fn run(
         &self,
         request: ProcessRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<ProcessOutput, ProcessError>> + Send + '_>>;
+}
+
+/// Process runner that also streams complete stdout/stderr lines to an
+/// observer while preserving the [`ProcessRunner`] capture contract.
+pub trait StreamingProcessRunner: ProcessRunner {
+    /// Runs a process to completion, notifying `observer` line by line.
+    ///
+    /// The returned output, error, timeout, cancellation, and process-tree
+    /// termination behavior are identical to [`ProcessRunner::run`].
+    fn run_streaming(
+        &self,
+        request: ProcessRequest,
+        observer: Arc<dyn ProcessObserver>,
     ) -> Pin<Box<dyn Future<Output = Result<ProcessOutput, ProcessError>> + Send + '_>>;
 }
 
@@ -241,7 +297,17 @@ impl ProcessRunner for TokioProcessRunner {
         &self,
         request: ProcessRequest,
     ) -> Pin<Box<dyn Future<Output = Result<ProcessOutput, ProcessError>> + Send + '_>> {
-        Box::pin(async move { run_production(&request, &self.env).await })
+        Box::pin(async move { run_production(&request, &self.env, None).await })
+    }
+}
+
+impl StreamingProcessRunner for TokioProcessRunner {
+    fn run_streaming(
+        &self,
+        request: ProcessRequest,
+        observer: Arc<dyn ProcessObserver>,
+    ) -> Pin<Box<dyn Future<Output = Result<ProcessOutput, ProcessError>> + Send + '_>> {
+        Box::pin(async move { run_production(&request, &self.env, Some(observer)).await })
     }
 }
 
@@ -268,6 +334,7 @@ impl fmt::Debug for WaitOutcome {
 async fn run_production(
     request: &ProcessRequest,
     env: &[(OsString, OsString)],
+    observer: Option<Arc<dyn ProcessObserver>>,
 ) -> Result<ProcessOutput, ProcessError> {
     let mut command = Command::new(&request.program);
     command
@@ -291,10 +358,13 @@ async fn run_production(
     let stdout_overflow = Arc::new(AtomicBool::new(false));
     let overflow_flag = Arc::clone(&stdout_overflow);
     let stdout_limit = request.max_stdout_bytes;
-    let stdout_task =
-        tokio::spawn(async move { read_stdout(stdout, stdout_limit, overflow_flag).await });
+    let stdout_observer = observer.clone();
+    let stdout_task = tokio::spawn(async move {
+        read_stdout(stdout, stdout_limit, overflow_flag, stdout_observer).await
+    });
     let stderr_limit = request.max_stderr_bytes;
-    let stderr_task = tokio::spawn(async move { read_stderr(stderr, stderr_limit).await });
+    let stderr_task =
+        tokio::spawn(async move { read_stderr(stderr, stderr_limit, observer).await });
 
     let deadline = Instant::now() + request.timeout;
     let outcome = loop {
@@ -367,8 +437,62 @@ fn map_spawn_error(error: io::Error) -> ProcessError {
             if error.raw_os_error() == Some(libc::ENOEXEC) {
                 return ProcessError::NotExecutable;
             }
+            #[cfg(windows)]
+            if error.raw_os_error() == Some(193) {
+                return ProcessError::NotExecutable;
+            }
             ProcessError::Io { stage: "spawn" }
         }
+    }
+}
+
+/// Incremental byte-to-line splitter used by the streaming reader tasks.
+///
+/// Individual lines are bounded to [`MAX_STREAM_LINE_BYTES`]; once a line
+/// exceeds the bound, extra bytes are dropped until the next newline (or EOF).
+struct LineSplitter {
+    stream: ProcessStream,
+    observer: Arc<dyn ProcessObserver>,
+    pending: Vec<u8>,
+}
+
+impl LineSplitter {
+    fn new(stream: ProcessStream, observer: Arc<dyn ProcessObserver>) -> Self {
+        Self {
+            stream,
+            observer,
+            pending: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            if byte == b'\n' {
+                self.flush_line();
+            } else if self.pending.len() < MAX_STREAM_LINE_BYTES {
+                self.pending.push(byte);
+            }
+        }
+    }
+
+    fn finish(&mut self) {
+        if !self.pending.is_empty() {
+            self.flush_line();
+        }
+    }
+
+    fn flush_line(&mut self) {
+        if self.pending.last() == Some(&b'\r') {
+            self.pending.pop();
+        }
+        if !self.pending.is_empty() {
+            let line = String::from_utf8_lossy(&self.pending).into_owned();
+            self.observer.on_line(ProcessLine {
+                stream: self.stream,
+                line,
+            });
+        }
+        self.pending.clear();
     }
 }
 
@@ -376,8 +500,10 @@ async fn read_stdout(
     mut stdout: ChildStdout,
     limit: usize,
     overflow: Arc<AtomicBool>,
+    observer: Option<Arc<dyn ProcessObserver>>,
 ) -> io::Result<Vec<u8>> {
     let mut buffer = Vec::new();
+    let mut splitter = observer.map(|observer| LineSplitter::new(ProcessStream::Stdout, observer));
     let mut chunk = [0_u8; READ_CHUNK_BYTES];
     loop {
         let read = stdout.read(&mut chunk).await?;
@@ -388,30 +514,49 @@ async fn read_stdout(
             overflow.store(true, Ordering::SeqCst);
             break;
         }
-        buffer.extend_from_slice(&chunk[..read]);
+        let bytes = &chunk[..read];
+        buffer.extend_from_slice(bytes);
+        if let Some(splitter) = splitter.as_mut() {
+            splitter.push(bytes);
+        }
+    }
+    if let Some(splitter) = splitter.as_mut() {
+        splitter.finish();
     }
     Ok(buffer)
 }
 
-async fn read_stderr(mut stderr: ChildStderr, limit: usize) -> io::Result<(Vec<u8>, bool)> {
+async fn read_stderr(
+    mut stderr: ChildStderr,
+    limit: usize,
+    observer: Option<Arc<dyn ProcessObserver>>,
+) -> io::Result<(Vec<u8>, bool)> {
     let mut buffer = Vec::new();
     let mut truncated = false;
+    let mut splitter = observer.map(|observer| LineSplitter::new(ProcessStream::Stderr, observer));
     let mut chunk = [0_u8; READ_CHUNK_BYTES];
     loop {
         let read = stderr.read(&mut chunk).await?;
         if read == 0 {
             break;
         }
+        let bytes = &chunk[..read];
+        if let Some(splitter) = splitter.as_mut() {
+            splitter.push(bytes);
+        }
         let remaining = limit.saturating_sub(buffer.len());
         if remaining > 0 {
             let keep = remaining.min(read);
-            buffer.extend_from_slice(&chunk[..keep]);
+            buffer.extend_from_slice(&bytes[..keep]);
             if keep < read {
                 truncated = true;
             }
         } else {
             truncated = true;
         }
+    }
+    if let Some(splitter) = splitter.as_mut() {
+        splitter.finish();
     }
     Ok((buffer, truncated))
 }
@@ -449,6 +594,24 @@ fn kill_process_tree(child: &mut Child) {
         unsafe {
             libc::kill(-pid, libc::SIGKILL);
         }
+    }
+
+    // Windows has no process groups for tree termination; `taskkill /T /F`
+    // takes an explicit argument array (no shell) and terminates the child and
+    // its descendants. It is best-effort like the Unix group signal.
+    #[cfg(windows)]
+    if let Some(pid) = child.id() {
+        use std::process::{Command as StdCommand, Stdio};
+        let pid = pid.to_string();
+        let _ = StdCommand::new("taskkill")
+            .arg("/PID")
+            .arg(&pid)
+            .arg("/T")
+            .arg("/F")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
     }
 
     // Fallback for platforms without process groups (and for a child that
@@ -685,6 +848,213 @@ mod tests {
             assert!(
                 gone,
                 "descendant process {pid} is still alive after timeout"
+            );
+        }
+
+        let _ = fs::remove_file(&script);
+        let _ = fs::remove_file(&pid_file);
+    }
+
+    #[test]
+    fn line_splitter_strips_crlf_skips_blanks_and_bounds_line_length() {
+        let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&lines);
+        let observer: Arc<dyn ProcessObserver> = Arc::new(move |line: ProcessLine| {
+            sink.lock().expect("lines lock").push(line);
+        });
+        let mut splitter = LineSplitter::new(ProcessStream::Stdout, observer);
+
+        splitter.push(b"first\r\n\nsecond\nover\n");
+        let overlong = vec![b'x'; MAX_STREAM_LINE_BYTES + 512];
+        splitter.push(&overlong);
+        splitter.push(b"\n");
+        splitter.push(b"tail");
+        splitter.finish();
+
+        let observed = lines.lock().expect("lines lock").clone();
+        assert_eq!(observed.len(), 5);
+        assert_eq!(observed[0].stream, ProcessStream::Stdout);
+        assert_eq!(observed[0].line, "first");
+        assert_eq!(observed[1].line, "second");
+        assert_eq!(observed[2].line, "over");
+        assert_eq!(observed[3].line.len(), MAX_STREAM_LINE_BYTES);
+        assert!(observed[3].line.bytes().all(|byte| byte == b'x'));
+        assert_eq!(observed[4].line, "tail");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn streaming_emits_lines_and_returns_captured_output() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempPath::new("stream-lines");
+        let script = temp.path().with_extension("sh");
+        fs::write(
+            &script,
+            "#!/bin/sh\nprintf 'out-one\\nout-two\\r\\n\\npartial'\nprintf 'err-one\\nerr-two\\n' >&2\nexit 0\n",
+        )
+        .expect("write script");
+        let mut permissions = fs::metadata(&script).expect("metadata").permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&script, permissions).expect("chmod script");
+
+        let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&observed);
+        let observer: Arc<dyn ProcessObserver> = Arc::new(move |line: ProcessLine| {
+            sink.lock().expect("lines lock").push(line);
+        });
+
+        let output = TokioProcessRunner::new()
+            .run_streaming(
+                ProcessRequest::new(&script).timeout(Duration::from_secs(5)),
+                observer,
+            )
+            .await
+            .expect("script should run");
+        assert!(output.status.success);
+        assert_eq!(output.stdout, b"out-one\nout-two\r\n\npartial");
+        assert_eq!(output.stderr, b"err-one\nerr-two\n");
+
+        let lines = observed.lock().expect("lines lock").clone();
+        let stdout_lines: Vec<&str> = lines
+            .iter()
+            .filter(|line| line.stream == ProcessStream::Stdout)
+            .map(|line| line.line.as_str())
+            .collect();
+        let stderr_lines: Vec<&str> = lines
+            .iter()
+            .filter(|line| line.stream == ProcessStream::Stderr)
+            .map(|line| line.line.as_str())
+            .collect();
+        assert_eq!(stdout_lines, vec!["out-one", "out-two", "partial"]);
+        assert_eq!(stderr_lines, vec!["err-one", "err-two"]);
+
+        let _ = fs::remove_file(&script);
+        let _ = fs::remove_file(temp.path());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn streaming_reports_nonzero_exit_with_stderr_lines() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = TempPath::new("stream-failure");
+        let script = temp.path().with_extension("sh");
+        fs::write(
+            &script,
+            "#!/bin/sh\necho 'err-only' >&2\necho 'out-only'\nexit 7\n",
+        )
+        .expect("write script");
+        let mut permissions = fs::metadata(&script).expect("metadata").permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&script, permissions).expect("chmod script");
+
+        let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = Arc::clone(&observed);
+        let observer: Arc<dyn ProcessObserver> = Arc::new(move |line: ProcessLine| {
+            sink.lock().expect("lines lock").push(line);
+        });
+
+        let output = TokioProcessRunner::new()
+            .run_streaming(
+                ProcessRequest::new(&script).timeout(Duration::from_secs(5)),
+                observer,
+            )
+            .await
+            .expect("script should exit with captured status");
+        assert!(!output.status.success);
+        assert_eq!(output.status.code, Some(7));
+        assert_eq!(output.stdout, b"out-only\n");
+        assert_eq!(output.stderr, b"err-only\n");
+
+        let lines = observed.lock().expect("lines lock").clone();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.stream == ProcessStream::Stderr && line.line == "err-only")
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.stream == ProcessStream::Stdout && line.line == "out-only")
+        );
+
+        let _ = fs::remove_file(&script);
+        let _ = fs::remove_file(temp.path());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn streaming_cancellation_kills_descendant_processes_in_the_process_group() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempPath::new("stream-cancel-descendant");
+        let script = dir.path().with_extension("sh");
+        let pid_file = dir.path().with_extension("pids");
+        let _ = fs::remove_file(&script);
+        let _ = fs::remove_file(&pid_file);
+        fs::write(
+            &script,
+            "#!/bin/sh\necho \"$$\" > \"$1\"\nsleep 30 &\nchild=$!\necho \"$child\" >> \"$1\"\nwait \"$child\"\n",
+        )
+        .expect("write script");
+        let mut permissions = fs::metadata(&script).expect("metadata").permissions();
+        permissions.set_mode(0o755);
+        fs::set_permissions(&script, permissions).expect("chmod script");
+
+        let token = CancellationToken::new();
+        let setter = token.clone();
+        let pid_file_for_cancel = pid_file.clone();
+        tokio::spawn(async move {
+            for _ in 0..400 {
+                let ready = fs::read_to_string(&pid_file_for_cancel)
+                    .map(|raw| raw.lines().filter(|line| !line.trim().is_empty()).count() >= 2)
+                    .unwrap_or(false);
+                if ready {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            setter.cancel();
+        });
+
+        let started = std::time::Instant::now();
+        let error = TokioProcessRunner::new()
+            .run_streaming(
+                ProcessRequest::new(&script)
+                    .args([pid_file.as_os_str().to_owned()])
+                    .timeout(Duration::from_secs(30))
+                    .cancel_token(token),
+                Arc::new(|_line: ProcessLine| {}),
+            )
+            .await
+            .expect_err("script must be canceled");
+        assert_eq!(error, ProcessError::Canceled);
+        assert!(started.elapsed() < Duration::from_secs(5));
+
+        let raw = fs::read_to_string(&pid_file).expect("pid file must exist");
+        let pids: Vec<i32> = raw
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| line.trim().parse::<i32>().expect("numeric pid"))
+            .collect();
+        assert!(pids.len() >= 2, "expected script and child pids: {raw:?}");
+        for pid in pids {
+            let mut gone = false;
+            for _ in 0..100 {
+                // SAFETY: signal 0 performs only an existence/permission check
+                // and does not deliver a signal.
+                let alive = unsafe { libc::kill(pid, 0) } == 0
+                    || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH);
+                if !alive {
+                    gone = true;
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(
+                gone,
+                "descendant process {pid} is still alive after cancellation"
             );
         }
 

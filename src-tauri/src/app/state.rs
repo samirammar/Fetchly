@@ -10,7 +10,7 @@ use crate::app::events::{EventEmitter, TauriEventEmitter};
 use crate::app::paths::{AppPaths, PathError};
 use crate::database::{DatabaseError, initialize_app_database};
 use crate::repositories::SqliteSettingsRepository;
-use crate::services::{SettingsError, SettingsService};
+use crate::services::{EngineManager, SettingsError, SettingsService};
 
 /// Display name reported by the `app_info` command.
 pub const APP_DISPLAY_NAME: &str = "Fetchly";
@@ -47,6 +47,7 @@ impl AppInitError {
 pub struct AppState {
     pool: SqlitePool,
     settings: SettingsService<SqliteSettingsRepository>,
+    engines: EngineManager,
     events: Arc<dyn EventEmitter>,
     paths: AppPaths,
     app_info: AppInfo,
@@ -87,6 +88,7 @@ impl AppState {
         Ok(Self {
             pool,
             settings,
+            engines: EngineManager::production(),
             events,
             paths,
             app_info,
@@ -98,6 +100,15 @@ impl AppState {
     #[cfg(test)]
     pub(crate) async fn in_memory_for_tests(
         events: Arc<dyn EventEmitter>,
+    ) -> Result<Self, AppInitError> {
+        Self::in_memory_for_tests_with_engines(events, EngineManager::production()).await
+    }
+
+    /// In-memory test state with an injected engine manager.
+    #[cfg(test)]
+    pub(crate) async fn in_memory_for_tests_with_engines(
+        events: Arc<dyn EventEmitter>,
+        engines: EngineManager,
     ) -> Result<Self, AppInitError> {
         let pool = crate::database::initialize_in_memory().await?;
         let settings = SettingsService::new(SqliteSettingsRepository::new(pool.clone()));
@@ -116,6 +127,7 @@ impl AppState {
         Ok(Self {
             pool,
             settings,
+            engines,
             events,
             paths,
             app_info,
@@ -130,6 +142,11 @@ impl AppState {
     /// Unified settings service.
     pub fn settings(&self) -> &SettingsService<SqliteSettingsRepository> {
         &self.settings
+    }
+
+    /// External engine discovery/version service.
+    pub fn engines(&self) -> &EngineManager {
+        &self.engines
     }
 
     /// Structured event emitter.
