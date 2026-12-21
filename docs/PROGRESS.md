@@ -13,16 +13,16 @@
 | Metric | Value |
 |---|---|
 | Total tasks | 55 (50 core MVP + 5 optional Backlog) |
-| ⬜ Not started | 44 |
+| ⬜ Not started | 43 |
 | 🔄 In progress | 0 |
 | 🧪 Ready for review | 0 |
-| ✅ Completed | 6 |
+| ✅ Completed | 7 |
 | ⛔ Blocked | 0 |
 | ⏸️ Postponed (optional) | 5 |
 | Current phase | 1 — Foundation & Architecture |
-| Next task | [T-103 — SQLite Layer, Migrations & Repositories](tasks/phase-1-foundation/T-103-database-migrations.md) |
+| Next task | [T-104 — Settings Service & Application Paths](tasks/phase-1-foundation/T-104-settings-service.md) |
 | Gate G0 (PoC Go/No-Go) | ✅ Go — opened 2026-12-21 (D-013); follow-ups tracked in `docs/poc_report.md` §4 and Open Decisions #6–#8 |
-| MVP completion | 6 / 50 (12%) |
+| MVP completion | 7 / 50 (14%) |
 
 ---
 
@@ -114,7 +114,7 @@
 |---|---|---:|---|---|
 | [T-101 — Repository Restructure & Stack Setup](tasks/phase-1-foundation/T-101-stack-restructure.md) | T-004 + G0 | 3–4 h | ✅ Completed | Workspace of `fetchly-ui` + `fetchly-shared` + `fetchly`, module skeletons, baseline deps/lints, starter opener/greet removed (only `core:default`), Cargo.lock tracked, README updated; fmt/clippy/tests/trunk build passed (completed 2026-12-21) |
 | [T-102 — Shared Domain Model & DTOs](tasks/phase-1-foundation/T-102-shared-domain-types.md) | T-101 | 3–4 h | ✅ Completed | 6 shared modules (media/download/library/settings/error/events), `FormatPreset`/`QualityPreset` alias, 29 `ErrorCode`s, fixed event names/payloads, 27 serde roundtrip/tolerance tests; serde runtime-only (completed 2026-12-21) |
-| [T-103 — SQLite Layer, Migrations & Repositories](tasks/phase-1-foundation/T-103-database-migrations.md) | T-102 | 4–6 h | ⬜ Not started | — |
+| [T-103 — SQLite Layer, Migrations & Repositories](tasks/phase-1-foundation/T-103-database-migrations.md) | T-102 | 4–6 h | ✅ Completed | `0001_init.sql` schema + indexes/FKs, WAL/FK migration layer, 4 repository traits + SQLite implementations, `DatabaseError`; 7 DB integration + 8 new unit tests covering restart, WAL/FK, CRUD, progress, idempotent library records (completed 2026-12-21) |
 | [T-104 — Settings Service & Application Paths](tasks/phase-1-foundation/T-104-settings-service.md) | T-103 | 3–4 h | ⬜ Not started | — |
 | [T-105 — IPC Bridge, Errors & Events](tasks/phase-1-foundation/T-105-ipc-state-events.md) | T-102, T-103, T-104 | 4–5 h | ⬜ Not started | — |
 | [T-106 — UI Shell, Routing, Theme & RTL Foundation](tasks/phase-1-foundation/T-106-ui-shell.md) | T-101, T-105 | 4–6 h | ⬜ Not started | — |
@@ -220,6 +220,7 @@
 | D-013 | 2026-12-21 | **G0 decision: Go** — all Phase 0 PoCs passed (environment/starter, isolated yt-dlp metadata, dev embedded playback, 720p download/mux/progress/playlist/cancellation); proceed to Phase 1 / T-101 with tracked follow-ups | ✅ Adopted (G0 opened) | T-101+ | Rationale and conditions in `docs/poc_report.md` §4; tracked follow-ups: production Linux player origin (D-012/Open Decision #6), Windows verification, yt-dlp JS runtime warning (Open Decision #7), output codec preference (Open Decision #8), Windows Job Object cancellation, multi-phase progress, and tolerant flat-playlist handling |
 | D-014 | 2026-12-21 | T-101 workspace layout: root `fetchly-ui`, `crates/shared` (`fetchly-shared`, serde-only), `src-tauri` (`fetchly`); resolver 3 and workspace lints; `Cargo.lock` committed; starter `greet`/`tauri-plugin-opener`/`opener:default` removed (capabilities only `core:default`); T-002/T-003 PoC modules retained unmounted; baseline deps `tokio`, `thiserror`, `tracing`, `url`, `uuid`, `sqlx` (sqlite) and UI `leptos_router` | ✅ Adopted | T-102+ | Reproducible application lockfile; least-privilege capabilities; no production feature logic added in T-101; release profile moved to workspace root |
 | D-015 | 2026-12-21 | T-102 shared DTO contract: `FormatPreset` canonical with `QualityPreset` alias; optional progress fraction 0.0–1.0 (`None` = indeterminate); UTC ISO-8601 string timestamps; core-managed path fields never accepted from UI; combined `EngineStatus { ytDlp, ffmpeg }` with optional warning; `AppSettings` shared defaults (`downloadDir: null` = platform default, notifications enabled); `ErrorCode` camelCase wire values + stable snake_case message/action keys; fixed event names `download://progress`, `download://state`, `playlist://summary` with wrapper payloads | ✅ Adopted | T-103+ | 27 shared tests cover roundtrips, exact camelCase wire names, and missing-optional/extra-field tolerance; runtime dependency remains `serde` only |
+| D-016 | 2026-12-21 | T-103 SQLite schema/repository contract: initial tables `settings`, `playlists`, `downloads`, `library_items`; FKs `downloads.playlist_id`, `library_items.playlist_id`, `library_items.download_id` use `ON DELETE SET NULL`; partial unique index on non-null `library_items.download_id`; enum columns store shared `camelCase` wire strings (`preset` includes `audioM4a`) with mirrored `audio_only`; UTC ISO-8601 text timestamps (SQLite UTC defaults for settings/playlists and empty library `downloaded_at`); runtime `sqlx` queries + embedded `sqlx::migrate!`; repository traits expose `Send` futures via RPITIT; internal `DatabaseError` mapped later by T-105 | ✅ Adopted | T-104+ | WAL + foreign keys tested; `initialize_app_database(app_data_dir)` and in-memory initializer; 7 integration + 8 unit tests; no Cargo.lock/dependency changes |
 
 ---
 
@@ -262,6 +263,8 @@
 | 2026-12-21 | T-101 | Task completed | Created three-package workspace (`fetchly-ui`, `fetchly-shared`, `fetchly`) with resolver 3, workspace lints, root release profile, core/UI module skeletons, baseline deps (including `sqlx` sqlite and `leptos_router`); removed starter greet/opener plugin and `opener:default` capability (capabilities only `core:default`), starter SVGs and unused UI deps; committed `Cargo.lock` and updated `.gitignore`/README; updated capability test; fmt/clippy workspace + WASM, all tests (16 core, 15 UI, 0 shared), checks, and `trunk build` passed | ✅ Completed |
 | 2026-12-21 | T-102 | Task started | Started shared domain model and DTOs (owner: OpenCode agent) | 🔄 |
 | 2026-12-21 | T-102 | Task completed | Implemented serde-only shared crate modules (media, download, library, settings/engine, error, events) with camelCase DTOs, `FormatPreset` (`QualityPreset` alias), `DownloadJob`/`PlaylistSummary`/`LibraryItem`/`AppSettings`/`EngineStatus`, 29 `ErrorCode`s with stable message/action keys, `ApiError`, fixed event names + payload wrappers, ID validation helpers; 27 roundtrip/tolerance tests; fmt/clippy/checks/tests for shared + core/UI + wasm + `trunk build` passed | ✅ Completed |
+| 2026-12-21 | T-103 | Task started | Started SQLite layer, migrations, and repositories (owner: OpenCode agent) | 🔄 |
+| 2026-12-21 | T-103 | Task completed | Added `0001_init.sql` schema with UTC timestamps, indexes, `ON DELETE SET NULL` foreign keys, and unique library `download_id`; built WAL/FK/migration connection layer (`initialize`, `initialize_app_database`, `initialize_in_memory`, embedded `MIGRATOR`) and 4 repository traits + SQLite implementations (settings, playlists, downloads, library) with runtime `sqlx` queries and `DatabaseError`; 7 DB integration + 8 unit tests cover fresh migrations, restart/double-init, WAL/FK on all connections, CRUD, progress updates, idempotency, corrupt-value handling; all workspace/WASM checks, clippy, tests, and `trunk build` passed | ✅ Completed |
 
 ---
 
@@ -275,8 +278,8 @@
 
 ## 9. Quick Notes
 
-- **Phase 1 is in progress; T-101 and T-102 are complete.** Next task: **T-103** (SQLite Layer, Migrations & Repositories). Phase 0 and Gate G0 are complete (**Go**, D-013, 2026-12-21).
-- Workspace: `fetchly-ui` (root Leptos CSR), `fetchly-shared` (`crates/shared`, serde-only runtime), `fetchly` (`src-tauri`, Tauri 2 core). `Cargo.lock` is committed; capabilities are `core:default` only (D-014). Shared DTO contract recorded in D-015 (camelCase wire, `FormatPreset`, error keys, fixed event names).
-- T-001..T-004, T-101, and T-102 are complete; findings are documented in [dev-environment.md](dev-environment.md) and [poc_report.md](poc_report.md) (§1 engine, §2 player, §3 download/mux/playlist, §4 G0 Go).
+- **Phase 1 is in progress; T-101, T-102, and T-103 are complete.** Next task: **T-104** (Settings Service & Application Paths). Phase 0 and Gate G0 are complete (**Go**, D-013, 2026-12-21).
+- Workspace: `fetchly-ui` (root Leptos CSR), `fetchly-shared` (`crates/shared`, serde-only runtime), `fetchly` (`src-tauri`, Tauri 2 core). `Cargo.lock` is committed; capabilities are `core:default` only (D-014). Shared DTO contract recorded in D-015 (camelCase wire, `FormatPreset`, error keys, fixed event names); SQLite schema/repository contract recorded in D-016 (`0001_init.sql`, WAL/FK, `initialize_app_database`, `DatabaseError`).
+- T-001..T-004, T-101, T-102, and T-103 are complete; findings are documented in [dev-environment.md](dev-environment.md) and [poc_report.md](poc_report.md) (§1 engine, §2 player, §3 download/mux/playlist, §4 G0 Go).
 - **Tracked G0 follow-ups:** production Linux player origin error 153 (D-012/Open Decision #6, resolve in T-205; still open); Windows WebView2/playback verification; yt-dlp JS runtime warning (Open Decision #7); codec preference H.264 vs AV1 (Open Decision #8); Windows Job Object cancellation; multi-phase progress; tolerant flat-playlist handling.
 - All relative links in this file point to `docs/tasks/...`, `docs/implementation_plan.md`, and `docs/tasks/_TEMPLATE.md`.
