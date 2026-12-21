@@ -15,7 +15,7 @@
 
 use serde::de::DeserializeOwned;
 
-use fetchly_shared::media::is_valid_video_id;
+use fetchly_shared::media::{is_valid_playlist_id, is_valid_video_id};
 use fetchly_shared::{
     ApiError, AppInfo, AppSettings, EngineStatus, ErrorCode, ParsedYouTubeUrl, PlaylistInfo,
     SearchResult, SettingsPatch, VideoInfo,
@@ -41,6 +41,8 @@ pub const COMMAND_YOUTUBE_SEARCH: &str = "youtube_search";
 pub const COMMAND_OPENER_OPEN_URL: &str = "plugin:opener|open_url";
 /// Canonical YouTube watch URL prefix used for opener requests.
 pub const YOUTUBE_WATCH_URL_PREFIX: &str = "https://www.youtube.com/watch?v=";
+/// Canonical YouTube playlist URL prefix used for playlist metadata requests.
+pub const YOUTUBE_PLAYLIST_URL_PREFIX: &str = "https://www.youtube.com/playlist?list=";
 
 /// Builds the argument object for `settings_update`.
 pub fn settings_update_args(patch: &SettingsPatch) -> serde_json::Value {
@@ -78,6 +80,21 @@ pub fn youtube_search_args(query: &str, limit: Option<u32>) -> serde_json::Value
 pub fn youtube_watch_url(video_id: &str) -> Option<String> {
     if is_valid_video_id(video_id) {
         Some(format!("{YOUTUBE_WATCH_URL_PREFIX}{video_id}"))
+    } else {
+        None
+    }
+}
+
+/// Builds the canonical YouTube playlist URL for a playlist ID accepted by the
+/// T-201 parser (10–64 `[A-Za-z0-9_-]`). Returns `None` for any other input so
+/// arbitrary strings never reach the playlist metadata command.
+pub fn youtube_playlist_url(playlist_id: &str) -> Option<String> {
+    let valid = (crate::app::router::MIN_PLAYLIST_ID_LENGTH
+        ..=crate::app::router::MAX_PLAYLIST_ID_LENGTH)
+        .contains(&playlist_id.len())
+        && is_valid_playlist_id(playlist_id);
+    if valid {
+        Some(format!("{YOUTUBE_PLAYLIST_URL_PREFIX}{playlist_id}"))
     } else {
         None
     }
@@ -347,6 +364,22 @@ mod tests {
             ),
             serde_json::json!({ "url": "https://www.youtube.com/playlist?list=PLfetchlyTestSmall01" })
         );
+    }
+
+    #[test]
+    fn youtube_playlist_url_validates_ids_and_builds_canonical_url() {
+        assert_eq!(
+            youtube_playlist_url("PLfetchlyTestSmall01").as_deref(),
+            Some("https://www.youtube.com/playlist?list=PLfetchlyTestSmall01")
+        );
+        for invalid in [
+            "",
+            "short",
+            "PL1234567890!",
+            "https://evil.com/playlist?list=PLfetchlyTestSmall01",
+        ] {
+            assert_eq!(youtube_playlist_url(invalid), None, "input: {invalid:?}");
+        }
     }
 
     #[test]

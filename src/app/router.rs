@@ -17,6 +17,17 @@
 //!   T-201 range (10–64 `[A-Za-z0-9_-]`). Invalid watch paths fall back to the
 //!   home route like any other unknown hash. A malformed optional `list`
 //!   query is ignored rather than failing the watch route.
+//! ## Playlist route contract (T-207)
+//! - Canonical playlist hash: `#/playlist/<playlistId>`.
+//! - Alias accepted: `#/playlist?list=<playlistId>` (the T-206 form).
+//! - `#/playlist` (no playlist ID) is valid and shows the playlist page's
+//!   empty state.
+//! - Playlist IDs must satisfy the T-201 route contract (10–64
+//!   `[A-Za-z0-9_-]`); an invalid path ID falls back to the home route, while
+//!   an invalid optional `list` query is ignored. The route keeps the
+//!   validated ID in [`RouteLocation::playlist_id`].
+//! - Watch hashes carry their playlist context in [`WatchParams::playlist_id`];
+//!   the playlist panel on the watch page consumes that context.
 //! - Unknown/empty initial hashes are normalized to `#/` with
 //!   `history.replaceState`; valid deep links keep their hash.
 
@@ -156,14 +167,22 @@ pub struct RouteLocation {
     pub route: Route,
     /// Watch route parameters (empty for other routes).
     pub watch: WatchParams,
+    /// Validated playlist ID for the playlist route (`None` for watch; watch
+    /// carries its playlist context in [`WatchParams::playlist_id`]).
+    pub playlist_id: Option<String>,
 }
 
 impl RouteLocation {
     /// Canonical home location.
     pub fn home() -> Self {
+        Self::simple(Route::Home)
+    }
+
+    fn simple(route: Route) -> Self {
         Self {
-            route: Route::Home,
+            route,
             watch: WatchParams::default(),
+            playlist_id: None,
         }
     }
 
@@ -180,46 +199,61 @@ impl RouteLocation {
         };
         let path = path_part.trim_end_matches('/');
         let path = path.strip_prefix('/').unwrap_or(path);
-        let lower = path.to_ascii_lowercase();
 
-        let route = match lower.as_str() {
-            "" => Some(Route::Home),
+        // Top-level routes (case-insensitive path match, query-aware for watch
+        // and playlist).
+        match path.to_ascii_lowercase().as_str() {
+            "" => return Some(Self::home()),
             "watch" => {
                 let watch = parse_watch_params(None, query_part)?;
                 return Some(Self {
                     route: Route::Watch,
                     watch,
+                    playlist_id: None,
                 });
             }
-            "playlist" => Some(Route::Playlist),
-            "downloads" => Some(Route::Downloads),
-            "library" => Some(Route::Library),
-            "settings" => Some(Route::Settings),
-            "about" => Some(Route::About),
-            _ => None,
-        };
-        if let Some(route) = route {
-            return Some(Self {
-                route,
-                watch: WatchParams::default(),
-            });
+            "playlist" => {
+                return Some(Self {
+                    route: Route::Playlist,
+                    watch: WatchParams::default(),
+                    playlist_id: parse_playlist_query(query_part),
+                });
+            }
+            "downloads" => return Some(Self::simple(Route::Downloads)),
+            "library" => return Some(Self::simple(Route::Library)),
+            "settings" => return Some(Self::simple(Route::Settings)),
+            "about" => return Some(Self::simple(Route::About)),
+            _ => {}
         }
 
-        // Path-form watch route: `/watch/<videoId>` (preserving ID case).
+        // Path-form routes: `/watch/<videoId>` and `/playlist/<playlistId>`
+        // (preserving ID case).
         let mut segments = path.split('/');
         let head = segments.next().unwrap_or_default();
-        if !head.eq_ignore_ascii_case("watch") {
-            return None;
+        if head.eq_ignore_ascii_case("watch") {
+            let id_segment = segments.next()?;
+            if segments.next().is_some() || !is_valid_video_id(id_segment) {
+                return None;
+            }
+            let watch = parse_watch_params(Some(id_segment), query_part)?;
+            return Some(Self {
+                route: Route::Watch,
+                watch,
+                playlist_id: None,
+            });
         }
-        let id_segment = segments.next()?;
-        if segments.next().is_some() || !is_valid_video_id(id_segment) {
-            return None;
+        if head.eq_ignore_ascii_case("playlist") {
+            let id_segment = segments.next()?;
+            if segments.next().is_some() || !is_valid_playlist_route_id(id_segment) {
+                return None;
+            }
+            return Some(Self {
+                route: Route::Playlist,
+                watch: WatchParams::default(),
+                playlist_id: Some(id_segment.to_string()),
+            });
         }
-        let watch = parse_watch_params(Some(id_segment), query_part)?;
-        Some(Self {
-            route: Route::Watch,
-            watch,
-        })
+        None
     }
 
     /// Parses a hash and falls back to the home location for unknown paths.
@@ -242,9 +276,34 @@ impl RouteLocation {
                     None => "#/watch".to_string(),
                 },
             },
+            Route::Playlist => match &self.playlist_id {
+                Some(playlist_id) => format!("#/playlist/{playlist_id}"),
+                None => "#/playlist".to_string(),
+            },
             route => route.hash(),
         }
     }
+}
+
+fn parse_playlist_query(query: Option<&str>) -> Option<String> {
+    let query = query?;
+    let mut seen = false;
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if key == "list" {
+            if seen {
+                break;
+            }
+            seen = true;
+            if is_valid_playlist_route_id(value) {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
 }
 
 fn parse_watch_params(path_video_id: Option<&str>, query: Option<&str>) -> Option<WatchParams> {
@@ -312,13 +371,14 @@ pub fn watch_hash(video_id: &str, playlist_id: Option<&str>) -> Option<String> {
     }
 }
 
-/// Builds the playlist hash (`#/playlist?list=<id>`) for a validated playlist
-/// ID, preserving the list query for T-207.
+/// Builds the canonical playlist hash (`#/playlist/<id>`) for a validated
+/// playlist ID. The legacy `#/playlist?list=<id>` alias remains accepted by
+/// the parser.
 pub fn playlist_hash(playlist_id: &str) -> Option<String> {
     if !is_valid_playlist_route_id(playlist_id) {
         return None;
     }
-    Some(format!("#/playlist?list={playlist_id}"))
+    Some(format!("#/playlist/{playlist_id}"))
 }
 
 /// Reactive current route provided to the shell and pages.
@@ -333,9 +393,13 @@ impl CurrentRoute {
     }
 
     /// Reactive route signal for the shell navigation and page outlet.
+    ///
+    /// Memoized by [`Route`] so watch/playlist parameter changes (for example
+    /// switching playlist entries) update the active page's props without
+    /// remounting the page component.
     pub fn signal(self) -> Signal<Route> {
-        let location = self.0;
-        Signal::derive(move || location.get().route)
+        let route = Memo::new(move |_| self.0.get().route);
+        route.into()
     }
 
     /// Underlying reactive location signal, including watch parameters.
@@ -590,7 +654,7 @@ mod tests {
         assert_eq!(watch_hash(video, Some("short")), None);
         assert_eq!(
             playlist_hash(playlist).as_deref(),
-            Some("#/playlist?list=PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz")
+            Some("#/playlist/PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz")
         );
         assert_eq!(playlist_hash("short"), None);
         assert!(is_valid_playlist_route_id(playlist));
@@ -603,5 +667,53 @@ mod tests {
         assert_eq!(parsed.watch.video_id.as_deref(), Some(video));
         assert_eq!(parsed.watch.playlist_id.as_deref(), Some(playlist));
         assert_eq!(parsed.canonical_hash(), hash);
+
+        // Round-trip the canonical playlist path hash through the parser.
+        let hash = playlist_hash(playlist).unwrap();
+        let parsed = RouteLocation::parse(&hash).unwrap();
+        assert_eq!(parsed.route, Route::Playlist);
+        assert_eq!(parsed.playlist_id.as_deref(), Some(playlist));
+        assert_eq!(parsed.canonical_hash(), hash);
+    }
+
+    #[test]
+    fn playlist_route_parses_path_query_alias_and_bare_forms() {
+        let playlist = "PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz";
+
+        let path = RouteLocation::parse(&format!("#/playlist/{playlist}")).unwrap();
+        assert_eq!(path.route, Route::Playlist);
+        assert_eq!(path.playlist_id.as_deref(), Some(playlist));
+        assert_eq!(path.canonical_hash(), format!("#/playlist/{playlist}"));
+
+        let alias = RouteLocation::parse(&format!("#/playlist?list={playlist}")).unwrap();
+        assert_eq!(alias.route, Route::Playlist);
+        assert_eq!(alias.playlist_id.as_deref(), Some(playlist));
+        assert_eq!(alias.canonical_hash(), format!("#/playlist/{playlist}"));
+
+        let bare = RouteLocation::parse("#/playlist").unwrap();
+        assert_eq!(bare.route, Route::Playlist);
+        assert_eq!(bare.playlist_id, None);
+        assert_eq!(bare.canonical_hash(), "#/playlist");
+
+        // Path route tolerates trailing slash and capitalisation of the
+        // static segment while preserving playlist ID case.
+        let tolerated = RouteLocation::parse("#/Playlist/PL_Aa_-0123456789/").unwrap();
+        assert_eq!(tolerated.route, Route::Playlist);
+        assert_eq!(tolerated.playlist_id.as_deref(), Some("PL_Aa_-0123456789"));
+
+        // Invalid optional query is ignored; bare playlist page still opens.
+        let bad_query = RouteLocation::parse("#/playlist?list=short").unwrap();
+        assert_eq!(bad_query.route, Route::Playlist);
+        assert_eq!(bad_query.playlist_id, None);
+
+        // Invalid playlist IDs or extra path segments are rejected.
+        for raw in [
+            "#/playlist/short",
+            "#/playlist/PL1234567890!",
+            "#/playlist/PL1234567890/extra",
+        ] {
+            assert_eq!(RouteLocation::parse(raw), None, "raw: {raw:?}");
+            assert_eq!(RouteLocation::resolve(raw), RouteLocation::home());
+        }
     }
 }

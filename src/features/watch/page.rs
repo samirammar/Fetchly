@@ -34,6 +34,7 @@ use crate::components::{
     Button, ButtonVariant, EmptyState, ErrorBanner, Icon, IconName, Skeleton, SkeletonVariant,
 };
 use crate::features::player::{PlayerStateStore, YouTubePlayer};
+use crate::features::playlist::PlaylistPanel;
 use crate::ipc;
 
 use super::video_info::{
@@ -97,7 +98,9 @@ pub fn WatchPage(
 
     let has_video = Memo::new(move |_| location.get().watch.video_id.is_some());
     let video_id_signal = Signal::derive(move || location.get().watch.video_id.unwrap_or_default());
-    let playlist_context = Signal::derive(move || location.get().watch.playlist_id);
+    let playlist_id_signal =
+        Signal::derive(move || location.get().watch.playlist_id.unwrap_or_default());
+    let has_playlist = Memo::new(move |_| !playlist_id_signal.get().is_empty());
 
     // URL bar state and authoritative validation through `parse_youtube_url`.
     let url_input = RwSignal::new(String::new());
@@ -499,15 +502,12 @@ pub fn WatchPage(
                         </section>
 
                         {move || {
-                            playlist_context.get().map(|playlist_id| {
+                            has_playlist.get().then(|| {
                                 view! {
-                                    <section class="card watch-playlist-note" aria-label="Playlist context">
-                                        <p class="watch-playlist-text">
-                                            "Playlist context: "
-                                            <code class="watch-playlist-id">{playlist_id}</code>
-                                            " — the playlist panel arrives in T-207."
-                                        </p>
-                                    </section>
+                                    <PlaylistPanel
+                                        playlist_id=playlist_id_signal
+                                        current_video_id=video_id_signal
+                                    />
                                 }
                             })
                         }}

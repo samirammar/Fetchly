@@ -9,9 +9,11 @@ use leptos::prelude::*;
 
 use crate::app::router::{Route, navigate};
 use crate::components::{Button, ButtonVariant, EmptyState, IconName, Skeleton, SkeletonVariant};
+use crate::features::playlist::PlaylistPage;
 use crate::features::watch::WatchPage;
 
-/// Renders the active route: Watch is functional, the rest are placeholders.
+/// Renders the active route: Watch and Playlist are functional, the rest are
+/// placeholders.
 #[component]
 pub fn RoutePages(#[prop(into)] route: Signal<Route>) -> impl IntoView {
     view! {
@@ -19,6 +21,8 @@ pub fn RoutePages(#[prop(into)] route: Signal<Route>) -> impl IntoView {
             let current = route.get();
             if current == Route::Watch {
                 view! { <WatchPage/> }.into_any()
+            } else if current == Route::Playlist {
+                view! { <PlaylistPage/> }.into_any()
             } else {
                 view! {
                     <div class="page">
