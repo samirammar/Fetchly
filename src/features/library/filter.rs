@@ -11,6 +11,7 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use fetchly_shared::{Language, LibraryItem, LibraryItemStatus};
 
@@ -28,6 +29,8 @@ pub const MAX_QUALITY_CHARS: usize = 32;
 pub const MAX_FORMAT_CHARS: usize = 16;
 /// Maximum displayed characters of a playlist ID token.
 pub const MAX_PLAYLIST_TOKEN_CHARS: usize = 80;
+/// Number of library cards rendered per incremental chunk (T-607).
+pub const LIBRARY_ITEM_CHUNK_SIZE: usize = 50;
 
 /// Trims and bounds a search query while preserving Unicode/Arabic text.
 pub fn normalize_query(query: &str) -> String {
@@ -40,19 +43,46 @@ fn ascii_fold(value: &str) -> String {
     value.to_ascii_lowercase()
 }
 
-/// Returns `true` when the item matches the already-normalized search needle
-/// in its title or channel. Paths and IDs are never searched.
-pub fn matches_normalized_query(item: &LibraryItem, normalized_query: &str) -> bool {
-    if normalized_query.is_empty() {
+/// ASCII-only case-insensitive substring search without allocating a folded
+/// copy of every candidate string (matches `to_ascii_lowercase().contains`).
+fn ascii_case_insensitive_contains(haystack: &str, folded_needle: &str) -> bool {
+    let needle = folded_needle.as_bytes();
+    if needle.is_empty() {
         return true;
     }
-    let needle = ascii_fold(normalized_query);
-    if ascii_fold(&item.title).contains(&needle) {
+    let haystack = haystack.as_bytes();
+    if needle.len() > haystack.len() {
+        return false;
+    }
+    haystack.windows(needle.len()).any(|window| {
+        window
+            .iter()
+            .zip(needle)
+            .all(|(byte, expected)| byte.to_ascii_lowercase() == *expected)
+    })
+}
+
+fn matches_folded_query(item: &LibraryItem, folded_needle: &str) -> bool {
+    if folded_needle.is_empty() {
+        return true;
+    }
+    if ascii_case_insensitive_contains(&item.title, folded_needle) {
         return true;
     }
     item.channel
         .as_deref()
-        .is_some_and(|channel| ascii_fold(channel).contains(&needle))
+        .is_some_and(|channel| ascii_case_insensitive_contains(channel, folded_needle))
+}
+
+fn matches_filters(item: &LibraryItem, folded_needle: &str, playlist_filter: Option<&str>) -> bool {
+    playlist_filter.is_none_or(|playlist_id| item.playlist_id.as_deref() == Some(playlist_id))
+        && matches_folded_query(item, folded_needle)
+}
+
+/// Returns `true` when the item matches the already-normalized search needle
+/// in its title or channel. Paths and IDs are never searched.
+pub fn matches_normalized_query(item: &LibraryItem, normalized_query: &str) -> bool {
+    matches_folded_query(item, &ascii_fold(normalized_query))
 }
 
 /// Filters library items by title/channel query and exact playlist ID while
@@ -62,17 +92,52 @@ pub fn filter_items(
     query: &str,
     playlist_id: Option<&str>,
 ) -> Vec<LibraryItem> {
-    let normalized = normalize_query(query);
+    let folded = ascii_fold(&normalize_query(query));
     let playlist_filter = playlist_id.map(str::trim).filter(|id| !id.is_empty());
     items
         .iter()
-        .filter(|item| {
-            playlist_filter
-                .is_none_or(|playlist_id| item.playlist_id.as_deref() == Some(playlist_id))
-                && matches_normalized_query(item, &normalized)
-        })
+        .filter(|item| matches_filters(item, &folded, playlist_filter))
         .cloned()
         .collect()
+}
+
+/// Filtered library item IDs in input order without cloning full items
+/// (T-607: used by the Library page on every search keystroke).
+pub fn filter_item_ids(
+    items: &[LibraryItem],
+    query: &str,
+    playlist_id: Option<&str>,
+) -> Vec<String> {
+    let folded = ascii_fold(&normalize_query(query));
+    let playlist_filter = playlist_id.map(str::trim).filter(|id| !id.is_empty());
+    items
+        .iter()
+        .filter(|item| matches_filters(item, &folded, playlist_filter))
+        .map(|item| item.id.clone())
+        .collect()
+}
+
+/// Clamps a requested visible library card count to the filtered total.
+pub fn clamped_library_visible_count(total: usize, visible_count: usize) -> usize {
+    visible_count.min(total)
+}
+
+/// Half-open window of library cards rendered for a visible count.
+pub fn library_visible_window(total: usize, visible_count: usize) -> Range<usize> {
+    0..clamped_library_visible_count(total, visible_count)
+}
+
+/// Next visible count after “Show more” (next library chunk).
+pub fn library_next_chunk_count(total: usize, visible_count: usize) -> usize {
+    clamped_library_visible_count(
+        total,
+        clamped_library_visible_count(total, visible_count).saturating_add(LIBRARY_ITEM_CHUNK_SIZE),
+    )
+}
+
+/// Remaining hidden library cards after the current visible window.
+pub fn library_remaining_items(total: usize, visible_count: usize) -> usize {
+    total.saturating_sub(clamped_library_visible_count(total, visible_count))
 }
 
 /// Unique, deterministically sorted playlist IDs present in the items.
@@ -1043,5 +1108,44 @@ mod tests {
         let copy = delete_dialog_copy_in(Language::Ar, &item);
         assert!(copy.description.contains("حذف"));
         assert_eq!(copy.cancel_label, t(Language::Ar, MessageKey::CommonCancel));
+    }
+
+    #[test]
+    fn filter_item_ids_matches_filter_items_without_cloning_items() {
+        let items = sample_items();
+        assert_eq!(filter_item_ids(&items, "", None), vec!["4", "3", "2", "1"]);
+        assert_eq!(filter_item_ids(&items, "EXAMPLE", None), vec!["1"]);
+        assert_eq!(
+            filter_item_ids(&items, "channel", Some("PLfetchlyTestSmall01")),
+            vec!["2", "1"]
+        );
+        assert_eq!(filter_item_ids(&items, "تجريبي", None), vec!["4"]);
+        assert!(filter_item_ids(&items, "/secret", None).is_empty());
+        // ASCII folding matches the original Unicode-preserving behavior.
+        assert_eq!(
+            filter_item_ids(&items, "قناة", Some("PLfetchlyTestSecond2")),
+            vec!["4"]
+        );
+    }
+
+    #[test]
+    fn library_chunk_window_helpers_handle_incremental_paging() {
+        assert_eq!(LIBRARY_ITEM_CHUNK_SIZE, 50);
+        assert_eq!(library_visible_window(250, LIBRARY_ITEM_CHUNK_SIZE), 0..50);
+        let next = library_next_chunk_count(250, 50);
+        assert_eq!(next, 100);
+        assert_eq!(library_visible_window(250, next), 0..100);
+        assert_eq!(library_remaining_items(250, 50), 200);
+        let final_count = library_next_chunk_count(250, 200);
+        assert_eq!(final_count, 250);
+        assert_eq!(library_visible_window(250, final_count), 0..250);
+        assert_eq!(library_remaining_items(250, final_count), 0);
+        assert_eq!(library_next_chunk_count(250, final_count), 250);
+        // Small/empty lists clamp to the actual item count.
+        assert_eq!(library_visible_window(10, 50), 0..10);
+        assert_eq!(library_next_chunk_count(10, 50), 10);
+        assert_eq!(library_remaining_items(10, 50), 0);
+        assert_eq!(library_visible_window(0, 50), 0..0);
+        assert_eq!(clamped_library_visible_count(10, 99), 10);
     }
 }

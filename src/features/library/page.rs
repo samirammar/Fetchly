@@ -54,16 +54,18 @@ use crate::components::{
 use crate::features::downloads::store::EventSubscriptionSlot;
 use crate::i18n::{
     MessageKey, delete_aria, deleted_notice, download_actions_aria, error_action, error_message,
-    open_folder_aria, opened_folder_notice, play_aria, removed_notice, t,
+    open_folder_aria, opened_folder_notice, play_aria, removed_notice, show_more_label, t,
 };
 use crate::ipc::{self, DownloadEvent, DownloadEventSubscription};
 use crate::state::settings::language_signal;
 
 use super::filter::{
-    PendingActions, RefreshFinish, RefreshStart, RefreshState, count_label_in,
-    delete_dialog_copy_in, display_channel, display_file_size_in, display_title_in,
-    download_date_label_in, filter_items, format_label, format_video_duration, has_active_filters,
-    is_missing, playlist_badge_label_in, playlist_options, quality_label_in, status_wire,
+    LIBRARY_ITEM_CHUNK_SIZE, PendingActions, RefreshFinish, RefreshStart, RefreshState,
+    count_label_in, delete_dialog_copy_in, display_channel, display_file_size_in, display_title_in,
+    download_date_label_in, filter_item_ids, format_label, format_video_duration,
+    has_active_filters, is_missing, library_next_chunk_count, library_remaining_items,
+    library_visible_window, playlist_badge_label_in, playlist_options, quality_label_in,
+    status_wire,
 };
 use super::player::LocalPlayer;
 
@@ -598,6 +600,7 @@ pub fn LibraryPage() -> impl IntoView {
     let selected_play_id = RwSignal::new(Option::<String>::None);
     let query = RwSignal::new(String::new());
     let selected_playlist = RwSignal::new(Option::<String>::None);
+    let visible_count = RwSignal::new(LIBRARY_ITEM_CHUNK_SIZE);
     let language = language_signal();
 
     let ctx = LibraryContext {
@@ -630,11 +633,21 @@ pub fn LibraryPage() -> impl IntoView {
     // If the selected playlist filter no longer exists (for example after
     // deleting its last item or refreshing), fall back to "All playlists".
     Effect::new(move |_| {
-        let options = playlist_options(&items.get());
+        let options = items.with(|items| playlist_options(items));
         if let Some(selected) = selected_playlist.get()
             && !options.iter().any(|option| option == &selected)
         {
             selected_playlist.set(None);
+        }
+    });
+
+    // Reset the incremental render window when the search/filter changes so
+    // results always start from the first chunk (T-607).
+    Effect::new(move |_| {
+        let _ = query.get();
+        let _ = selected_playlist.get();
+        if visible_count.get_untracked() != LIBRARY_ITEM_CHUNK_SIZE {
+            visible_count.set(LIBRARY_ITEM_CHUNK_SIZE);
         }
     });
 
@@ -795,19 +808,31 @@ pub fn LibraryPage() -> impl IntoView {
     let dismiss_notice = UnsyncCallback::<()>::new(move |()| ctx.action_notice.set(None));
     let close_player = UnsyncCallback::<()>::new(move |()| ctx.selected_play_id.set(None));
 
-    let options = Memo::new(move |_| playlist_options(&items.get()));
+    let options = Memo::new(move |_| items.with(|items| playlist_options(items)));
     let filtered_ids = Memo::new(move |_| {
-        filter_items(
-            &items.get(),
-            &query.get(),
-            selected_playlist.get().as_deref(),
-        )
-        .into_iter()
-        .map(|item| item.id)
-        .collect::<Vec<_>>()
+        let query = query.get();
+        let selected = selected_playlist.get();
+        items.with(|items| filter_item_ids(items, &query, selected.as_deref()))
     });
-    let total_count = Memo::new(move |_| items.get().len());
-    let filtered_count = Memo::new(move |_| filtered_ids.get().len());
+    let total_count = Memo::new(move |_| items.with(Vec::len));
+    let filtered_count = Memo::new(move |_| filtered_ids.with(Vec::len));
+    let visible_ids = Memo::new(move |_| {
+        let count = visible_count.get();
+        filtered_ids.with(|ids| {
+            let window = library_visible_window(ids.len(), count);
+            ids[window].to_vec()
+        })
+    });
+    let remaining_library = Memo::new(move |_| {
+        let count = visible_count.get();
+        filtered_ids.with(|ids| library_remaining_items(ids.len(), count))
+    });
+    let show_more_library = move |_| {
+        let total = filtered_ids.with(Vec::len);
+        visible_count.update(|current| {
+            *current = library_next_chunk_count(total, *current);
+        });
+    };
     let active_filters =
         Memo::new(move |_| has_active_filters(&query.get(), selected_playlist.get().as_deref()));
     let selected_playable_id = Memo::new(move |_| {
@@ -1212,29 +1237,51 @@ pub fn LibraryPage() -> impl IntoView {
                                         .into_any()
                                 } else {
                                     view! {
-                                        <div
-                                            class="library-grid"
-                                            role="list"
-                                            aria-label=t(current_language, MessageKey::LibraryItemsAria)
-                                        >
-                                            <For
-                                                each=move || filtered_ids.get()
-                                                key=|item_id| item_id.clone()
-                                                children=move |item_id| {
-                                                    view! {
-                                                        <LibraryItemCard
-                                                            item_id=item_id
-                                                            items=items
-                                                            pending=pending
-                                                            selected_play_id=selected_play_id
-                                                            on_play=on_play
-                                                            on_reveal=on_reveal
-                                                            on_request_delete=on_request_delete
-                                                        />
+                                        <>
+                                            <div
+                                                class="library-grid"
+                                                role="list"
+                                                aria-label=t(current_language, MessageKey::LibraryItemsAria)
+                                            >
+                                                <For
+                                                    each=move || visible_ids.get()
+                                                    key=|item_id| item_id.clone()
+                                                    children=move |item_id| {
+                                                        view! {
+                                                            <LibraryItemCard
+                                                                item_id=item_id
+                                                                items=items
+                                                                pending=pending
+                                                                selected_play_id=selected_play_id
+                                                                on_play=on_play
+                                                                on_reveal=on_reveal
+                                                                on_request_delete=on_request_delete
+                                                            />
+                                                        }
                                                     }
+                                                />
+                                            </div>
+                                            {move || {
+                                                let remaining = remaining_library.get();
+                                                if remaining == 0 {
+                                                    return None;
                                                 }
-                                            />
-                                        </div>
+                                                let current_language = language.get();
+                                                Some(
+                                                    view! {
+                                                        <div class="playlist-group-more library-show-more">
+                                                            <Button
+                                                                variant=ButtonVariant::Secondary
+                                                                size=ButtonSize::Small
+                                                                on_click=show_more_library
+                                                            >
+                                                                {show_more_label(current_language, remaining)}
+                                                            </Button>
+                                                        </div>
+                                                    },
+                                                )
+                                            }}
+                                        </>
                                     }
                                         .into_any()
                                 }

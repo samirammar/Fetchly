@@ -122,8 +122,10 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         RouteSettingsDescription => {
             "Configure downloads, default quality, concurrency, notifications, external engine paths, language, and theme."
         }
-        RouteAboutDescription => "Version, engine status, and diagnostics arrive in T-605.",
-        AboutEyebrow => "Fetchly · Phase 1 foundation",
+        RouteAboutDescription => {
+            "App version, engine status, keyboard shortcuts, local documents, and privacy-safe diagnostics."
+        }
+        AboutEyebrow => "Fetchly · About",
 
         // Common fallbacks.
         UntitledVideo => "Untitled video",
@@ -807,6 +809,85 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         NotificationSystemPlaylistCompletedTitle => "Playlist complete",
         NotificationSystemPlaylistPartialTitle => "Playlist finished with issues",
         NotificationSystemPlaylistFailedTitle => "Playlist failed",
+
+        // About & diagnostics (T-605).
+        AboutAppSectionTitle => "Application",
+        AboutAppDescription => {
+            "A lightweight, local-first YouTube player and downloader. Playback uses the official embedded player, downloads use external yt-dlp and FFmpeg, and no account or telemetry is involved."
+        }
+        AboutAppVersionLabel => "Version",
+        AboutAppIdentifierLabel => "Application ID",
+        AboutLicenseLabel => "License",
+        AboutLicenseValue => {
+            "MIT License (placeholder; final license documents are added with release docs)"
+        }
+        AboutEnginesSectionTitle => "Download engines",
+        AboutEnginesSectionDescription => {
+            "External tools discovered from Settings or PATH. Fetchly never bundles or installs them automatically."
+        }
+        AboutSystemSectionTitle => "System",
+        AboutSystemOsLabel => "Operating system",
+        AboutSystemOsVersionLabel => "OS version",
+        AboutSystemArchitectureLabel => "Architecture",
+        AboutSystemWebViewLabel => "WebView",
+        AboutSystemUnknown => "Not reported",
+        AboutDiagnosticsSectionTitle => "Diagnostics",
+        AboutDiagnosticsSectionDescription => {
+            "Copy a privacy-safe report for troubleshooting. It contains app, engine, OS, and WebView details only — never paths, usernames, titles, searches, cookies, tokens, or log contents."
+        }
+        AboutDiagnosticsLoading => "Loading diagnostics…",
+        AboutDiagnosticsLoadErrorTitle => "Couldn't load diagnostics",
+        AboutCopyDiagnostics => "Copy diagnostics",
+        AboutDiagnosticsCopied => "Diagnostics copied to clipboard.",
+        AboutDiagnosticsCopyFailed => {
+            "Couldn't copy automatically. Select the report text below and copy it manually."
+        }
+        AboutOpenLogsFolder => "Open logs folder",
+        AboutLogsFolderOpened => "Opened the logs folder.",
+        AboutLogsFolderFailedTitle => "Couldn't open the logs folder",
+        AboutDiagnosticsReportLabel => "Diagnostics report",
+        AboutDiagnosticsReportHint => "Sanitized plain text; selectable for manual copying.",
+        AboutDiagnosticsPrivacyNote => {
+            "Nothing is uploaded or sent automatically. Diagnostics stay on this device unless you copy and share them yourself."
+        }
+        AboutShortcutsSectionTitle => "Keyboard shortcuts",
+        AboutShortcutsSectionDescription => {
+            "Player shortcuts for the Watch and Library players. Shortcuts are ignored while typing in a field or when Ctrl, Alt, or Meta is held."
+        }
+        AboutShortcutScopeLabel => "Applies to",
+        AboutShortcutScopeWatch => "Watch player",
+        AboutShortcutScopeLibrary => "Library player",
+        AboutShortcutScopeBoth => "Watch and Library",
+        AboutShortcutKeySpace => "Space",
+        AboutShortcutKeyArrowLeft => "Left arrow",
+        AboutShortcutKeyArrowRight => "Right arrow",
+        AboutShortcutKeyM => "M",
+        AboutShortcutPlayPauseTitle => "Play / Pause",
+        AboutShortcutPlayPauseDescription => "Toggle playback when the player is ready.",
+        AboutShortcutSeekBackTitle => "Seek backward 5 seconds",
+        AboutShortcutSeekBackDescription => "Move the playhead back 5 seconds.",
+        AboutShortcutSeekForwardTitle => "Seek forward 5 seconds",
+        AboutShortcutSeekForwardDescription => "Move the playhead forward 5 seconds.",
+        AboutShortcutMuteTitle => "Mute / Unmute",
+        AboutShortcutMuteDescription => "Toggle audio mute.",
+        AboutDocsSectionTitle => "Documentation",
+        AboutDocsSectionDescription => {
+            "Local documents open in your default viewer. Nothing is fetched from the internet, and missing documents are skipped safely."
+        }
+        AboutDocUserGuide => "User guide",
+        AboutDocUserGuideDescription => "Search, playback, downloads, library, and settings.",
+        AboutDocUsagePolicy => "Usage policy",
+        AboutDocUsagePolicyDescription => "Public content only; no DRM, sign-in, or bypass.",
+        AboutDocThirdPartyLicenses => "Third-party licenses",
+        AboutDocThirdPartyLicensesDescription => "Bundled libraries and external engine notes.",
+        AboutDocEngineSetup => "Engine setup",
+        AboutDocEngineSetupDescription => "Installing and configuring yt-dlp and FFmpeg.",
+        AboutDocKeyboardShortcuts => "Keyboard shortcuts",
+        AboutDocKeyboardShortcutsDescription => "Player shortcut reference.",
+        AboutDocOpening => "Opening…",
+        AboutDocOpened => "Opened in your default viewer.",
+        AboutDocUnavailable => "This document isn't available in this build yet.",
+        AboutDocOpenFailedTitle => "Couldn't open the document",
     }
 }
 

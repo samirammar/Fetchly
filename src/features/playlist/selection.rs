@@ -16,6 +16,7 @@
 //! - Selected/all download requests preserve original playlist entry order.
 
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 use fetchly_shared::Language;
 use fetchly_shared::media::{PlaylistEntry, PlaylistInfo, is_valid_video_id};
@@ -25,6 +26,32 @@ use crate::i18n::{MessageKey, playlist_count, t, truncation_notice};
 
 /// Maximum entries tolerated in a playlist response (matches T-203 cap).
 pub const MAX_PLAYLIST_PANEL_ENTRIES: usize = 1000;
+/// Number of playlist entries rendered per incremental chunk (T-607).
+pub const PLAYLIST_ENTRY_CHUNK_SIZE: usize = 50;
+
+/// Clamps a requested visible playlist entry count to the entry total.
+pub fn clamped_playlist_visible_count(total: usize, visible_count: usize) -> usize {
+    visible_count.min(total)
+}
+
+/// Half-open window of playlist entries rendered for a visible count.
+pub fn playlist_visible_window(total: usize, visible_count: usize) -> Range<usize> {
+    0..clamped_playlist_visible_count(total, visible_count)
+}
+
+/// Next visible count after clicking “Show more” (next playlist chunk).
+pub fn playlist_next_chunk_count(total: usize, visible_count: usize) -> usize {
+    clamped_playlist_visible_count(
+        total,
+        clamped_playlist_visible_count(total, visible_count)
+            .saturating_add(PLAYLIST_ENTRY_CHUNK_SIZE),
+    )
+}
+
+/// Remaining hidden playlist entries after the current visible window.
+pub fn playlist_remaining_entries(total: usize, visible_count: usize) -> usize {
+    total.saturating_sub(clamped_playlist_visible_count(total, visible_count))
+}
 
 /// Returns `true` when an entry can be played/selected: it is marked
 /// available and carries a valid YouTube video ID.
@@ -732,5 +759,29 @@ mod tests {
         assert_eq!(playable_entry_count(&entries), 2);
         assert!(!entries.is_empty());
         assert_eq!(MAX_PLAYLIST_PANEL_ENTRIES, 1000);
+    }
+
+    #[test]
+    fn playlist_chunk_window_helpers_handle_large_lists() {
+        assert_eq!(PLAYLIST_ENTRY_CHUNK_SIZE, 50);
+        assert_eq!(
+            playlist_visible_window(250, PLAYLIST_ENTRY_CHUNK_SIZE),
+            0..50
+        );
+        assert_eq!(playlist_remaining_entries(250, 50), 200);
+        let next = playlist_next_chunk_count(250, 50);
+        assert_eq!(next, 100);
+        assert_eq!(playlist_visible_window(250, next), 0..100);
+        let final_count = playlist_next_chunk_count(250, 200);
+        assert_eq!(final_count, 250);
+        assert_eq!(playlist_visible_window(250, final_count), 0..250);
+        assert_eq!(playlist_remaining_entries(250, final_count), 0);
+        assert_eq!(playlist_next_chunk_count(250, final_count), 250);
+        // Small/empty playlists clamp to the actual entry count.
+        assert_eq!(playlist_visible_window(12, 50), 0..12);
+        assert_eq!(playlist_next_chunk_count(12, 50), 12);
+        assert_eq!(playlist_remaining_entries(12, 50), 0);
+        assert_eq!(playlist_visible_window(0, 50), 0..0);
+        assert_eq!(clamped_playlist_visible_count(12, 99), 12);
     }
 }

@@ -18,8 +18,9 @@ use serde::{Deserialize, Serialize};
 
 use fetchly_shared::media::{is_valid_playlist_id, is_valid_video_id};
 use fetchly_shared::{
-    ApiError, AppInfo, AppSettings, DownloadJob, DownloadStatus, EngineStatus, ErrorCode,
-    ParsedYouTubeUrl, PlaylistInfo, PlaylistSummary, SearchResult, SettingsPatch, VideoInfo,
+    ApiError, AppInfo, AppSettings, DiagnosticsInfo, DownloadJob, DownloadStatus, EngineStatus,
+    ErrorCode, ParsedYouTubeUrl, PlaylistInfo, PlaylistSummary, SearchResult, SettingsPatch,
+    VideoInfo,
 };
 
 pub mod downloads;
@@ -39,6 +40,13 @@ pub const COMMAND_SETTINGS_UPDATE: &str = "settings_update";
 pub const COMMAND_ENGINE_STATUS: &str = "engine_status";
 /// Tauri command name for `engine_refresh`.
 pub const COMMAND_ENGINE_REFRESH: &str = "engine_refresh";
+/// Tauri command name for sanitized diagnostics (`diagnostics_info`, T-605).
+pub const COMMAND_DIAGNOSTICS_INFO: &str = "diagnostics_info";
+/// Tauri command name for opening the local logs folder (`open_logs_folder`).
+pub const COMMAND_OPEN_LOGS_FOLDER: &str = "open_logs_folder";
+/// Tauri command name for opening an allowlisted local document
+/// (`open_document`).
+pub const COMMAND_OPEN_DOCUMENT: &str = "open_document";
 /// Tauri command name for `parse_youtube_url`.
 pub const COMMAND_PARSE_YOUTUBE_URL: &str = "parse_youtube_url";
 /// Tauri command name for `youtube_video_info`.
@@ -156,6 +164,55 @@ pub fn decode_dialog_open_path(value: serde_json::Value) -> Option<String> {
         }),
         _ => None,
     }
+}
+
+/// Allowlisted local documentation identifiers accepted by `open_document`
+/// (T-605). The UI sends only these stable wire IDs; paths and URLs are never
+/// accepted by the core.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DocumentationId {
+    /// User guide (`docs/user-guide.md`).
+    UserGuide,
+    /// Usage policy (`docs/usage-policy.md`).
+    UsagePolicy,
+    /// Third-party licenses (`THIRD_PARTY_LICENSES.md`).
+    ThirdPartyLicenses,
+    /// Engine setup guide (`docs/engine-setup.md`).
+    EngineSetup,
+    /// Keyboard shortcuts (`docs/keyboard-shortcuts.md`).
+    KeyboardShortcuts,
+}
+
+impl DocumentationId {
+    /// Every allowlisted document in display order.
+    pub const ALL: [Self; 5] = [
+        Self::UserGuide,
+        Self::UsagePolicy,
+        Self::ThirdPartyLicenses,
+        Self::EngineSetup,
+        Self::KeyboardShortcuts,
+    ];
+
+    /// Stable snake_case wire ID sent to `open_document`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UserGuide => "user_guide",
+            Self::UsagePolicy => "usage_policy",
+            Self::ThirdPartyLicenses => "third_party_licenses",
+            Self::EngineSetup => "engine_setup",
+            Self::KeyboardShortcuts => "keyboard_shortcuts",
+        }
+    }
+
+    /// Parses a wire ID back into its enum variant.
+    pub fn parse_wire(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|id| id.as_str() == value)
+    }
+}
+
+/// Builds the argument object for `open_document` (`{ "docId": "..." }`).
+pub fn open_document_args(doc_id: DocumentationId) -> serde_json::Value {
+    serde_json::json!({ "docId": doc_id.as_str() })
 }
 
 /// Decodes an `ApiError` JSON value, rebuilding the message/action keys from
@@ -784,6 +841,25 @@ pub async fn engine_refresh() -> Result<EngineStatus, ApiError> {
     invoke_json(COMMAND_ENGINE_REFRESH, None).await
 }
 
+/// Invokes `diagnostics_info` and returns the sanitized diagnostics payload and
+/// copy-ready report (no paths, usernames, titles, queries, or secrets).
+pub async fn diagnostics_info() -> Result<DiagnosticsInfo, ApiError> {
+    invoke_json(COMMAND_DIAGNOSTICS_INFO, None).await
+}
+
+/// Invokes `open_logs_folder` to create (if needed) and open the local logs
+/// folder through the core opener API. No path is sent from the UI.
+pub async fn open_logs_folder() -> Result<(), ApiError> {
+    invoke_unit(COMMAND_OPEN_LOGS_FOLDER, None).await
+}
+
+/// Invokes `open_document` with one allowlisted documentation ID. The core
+/// resolves the local file and returns `notFound` when it is not written or
+/// bundled yet; arbitrary paths and URLs are never accepted.
+pub async fn open_document(doc_id: DocumentationId) -> Result<(), ApiError> {
+    invoke_unit(COMMAND_OPEN_DOCUMENT, Some(open_document_args(doc_id))).await
+}
+
 /// Invokes `parse_youtube_url` to classify and normalize a pasted YouTube URL.
 pub async fn parse_youtube_url(url: &str) -> Result<ParsedYouTubeUrl, ApiError> {
     invoke_json(COMMAND_PARSE_YOUTUBE_URL, Some(parse_youtube_url_args(url))).await
@@ -1107,6 +1183,52 @@ mod tests {
             assert!(!serialized.contains("raw"));
             assert!(!serialized.contains("TypeError"));
             assert!(!serialized.contains("notARealCode"));
+        }
+    }
+
+    #[test]
+    fn diagnostics_command_names_and_document_args_match_core_contract() {
+        assert_eq!(COMMAND_DIAGNOSTICS_INFO, "diagnostics_info");
+        assert_eq!(COMMAND_OPEN_LOGS_FOLDER, "open_logs_folder");
+        assert_eq!(COMMAND_OPEN_DOCUMENT, "open_document");
+
+        let expected = [
+            (DocumentationId::UserGuide, "user_guide"),
+            (DocumentationId::UsagePolicy, "usage_policy"),
+            (DocumentationId::ThirdPartyLicenses, "third_party_licenses"),
+            (DocumentationId::EngineSetup, "engine_setup"),
+            (DocumentationId::KeyboardShortcuts, "keyboard_shortcuts"),
+        ];
+        assert_eq!(
+            DocumentationId::ALL,
+            [
+                DocumentationId::UserGuide,
+                DocumentationId::UsagePolicy,
+                DocumentationId::ThirdPartyLicenses,
+                DocumentationId::EngineSetup,
+                DocumentationId::KeyboardShortcuts,
+            ]
+        );
+        for (doc_id, wire) in expected {
+            assert_eq!(doc_id.as_str(), wire);
+            assert_eq!(DocumentationId::parse_wire(wire), Some(doc_id));
+            let args = open_document_args(doc_id);
+            assert_eq!(args, serde_json::json!({ "docId": wire }));
+            let object = args.as_object().expect("doc args object");
+            assert_eq!(object.len(), 1, "only docId may be sent");
+            assert!(!args.to_string().contains('/'));
+            assert!(!args.to_string().contains("http"));
+            assert!(!args.to_string().contains(".."));
+        }
+        for invalid in [
+            "",
+            "../secret",
+            "/etc/passwd",
+            "https://example.com/doc",
+            "docs/keyboard-shortcuts.md",
+            "USER_GUIDE",
+        ] {
+            assert_eq!(DocumentationId::parse_wire(invalid), None, "{invalid:?}");
         }
     }
 

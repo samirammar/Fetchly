@@ -17,6 +17,7 @@ pub mod services;
 use tauri::Manager;
 
 use crate::app::AppState;
+use crate::app::commands::diagnostics as diagnostics_commands;
 use crate::app::commands::downloads as downloads_commands;
 use crate::app::commands::library as library_commands;
 use crate::app::commands::system as system_commands;
@@ -58,6 +59,9 @@ pub fn run() {
             system_commands::engine_status,
             system_commands::engine_refresh,
             system_commands::notification_decide,
+            diagnostics_commands::diagnostics_info,
+            diagnostics_commands::open_logs_folder,
+            diagnostics_commands::open_document,
             youtube_commands::parse_youtube_url,
             youtube_commands::youtube_video_info,
             youtube_commands::youtube_playlist_info,

@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 pub mod app;
+pub mod diagnostics;
 pub mod download;
 pub mod error;
 pub mod events;
@@ -23,6 +24,7 @@ pub mod media;
 pub mod settings;
 
 pub use app::AppInfo;
+pub use diagnostics::{DiagnosticsEngine, DiagnosticsInfo};
 pub use download::{
     DownloadJob, DownloadStage, DownloadStatus, PlannedItem, PlaylistPlan, PlaylistSkipReason,
     PlaylistSummary, SkippedItem,

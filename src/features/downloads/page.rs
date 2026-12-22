@@ -273,92 +273,111 @@ fn JobCard(
     on_action: UnsyncCallback<JobActionRequest>,
 ) -> impl IntoView {
     let language = language_signal();
-    let entry_job_id = job_id.clone();
-    let entry = Signal::derive(move || {
-        store
-            .state()
-            .with(|state| state.jobs().get(&entry_job_id).cloned())
-    });
+    let entry = store.job_entry(&job_id);
 
     let title = Memo::new(move |_| {
-        entry
-            .get()
-            .map(|entry| display_job_title_in(&entry.job, language.get()).to_string())
-            .unwrap_or_default()
+        entry.with(|entry| {
+            entry
+                .as_ref()
+                .map(|entry| display_job_title_in(&entry.job, language.get()).to_string())
+                .unwrap_or_default()
+        })
     });
     let channel = Memo::new(move |_| {
-        entry
-            .get()
-            .and_then(|entry| display_job_channel(&entry.job).map(str::to_string))
+        entry.with(|entry| {
+            entry
+                .as_ref()
+                .and_then(|entry| display_job_channel(&entry.job).map(str::to_string))
+        })
     });
     let duration = Memo::new(move |_| {
-        entry
-            .get()
-            .and_then(|entry| format_video_duration(entry.job.duration_seconds))
+        entry.with(|entry| {
+            entry
+                .as_ref()
+                .and_then(|entry| format_video_duration(entry.job.duration_seconds))
+        })
     });
     let retry_count = Memo::new(move |_| {
-        entry
-            .get()
-            .and_then(|entry| retry_count_label_in(language.get(), entry.job.retry_count))
+        entry.with(|entry| {
+            entry
+                .as_ref()
+                .and_then(|entry| retry_count_label_in(language.get(), entry.job.retry_count))
+        })
     });
     let preset = Memo::new(move |_| {
-        entry
-            .get()
-            .map(|entry| entry.job.preset)
-            .unwrap_or(FormatPreset::Best)
+        entry.with(|entry| {
+            entry
+                .as_ref()
+                .map(|entry| entry.job.preset)
+                .unwrap_or(FormatPreset::Best)
+        })
     });
     let status = Memo::new(move |_| {
-        entry
-            .get()
-            .map(|entry| entry.job.status)
-            .unwrap_or(DownloadStatus::Queued)
+        entry.with(|entry| {
+            entry
+                .as_ref()
+                .map(|entry| entry.job.status)
+                .unwrap_or(DownloadStatus::Queued)
+        })
     });
-    let progress = Signal::derive(move || entry.get().and_then(|entry| entry.job.progress));
+    let progress = Signal::derive(move || {
+        entry.with(|entry| entry.as_ref().and_then(|entry| entry.job.progress))
+    });
     let stage = Memo::new(move |_| {
-        entry
-            .get()
-            .and_then(|entry| active_stage_label_in(language.get(), entry.stage))
+        entry.with(|entry| {
+            entry
+                .as_ref()
+                .and_then(|entry| active_stage_label_in(language.get(), entry.stage))
+        })
     });
-    let show_progress = Memo::new(move |_| match entry.get() {
-        Some(entry) => match entry.job.status {
-            DownloadStatus::Running => true,
-            DownloadStatus::Paused => {
-                entry.job.progress.is_some() || entry.job.downloaded_bytes.is_some()
-            }
-            _ => false,
-        },
-        None => false,
+    let show_progress = Memo::new(move |_| {
+        entry.with(|entry| match entry.as_ref() {
+            Some(entry) => match entry.job.status {
+                DownloadStatus::Running => true,
+                DownloadStatus::Paused => {
+                    entry.job.progress.is_some() || entry.job.downloaded_bytes.is_some()
+                }
+                _ => false,
+            },
+            None => false,
+        })
     });
     let transferred = Memo::new(move |_| {
-        let entry = entry.get()?;
-        if matches!(
-            entry.job.status,
-            DownloadStatus::Running | DownloadStatus::Paused
-        ) {
-            format_transferred_in(
-                language.get(),
-                entry.job.downloaded_bytes,
-                entry.job.total_bytes,
-            )
-        } else {
-            None
-        }
+        entry.with(|entry| {
+            let entry = entry.as_ref()?;
+            if matches!(
+                entry.job.status,
+                DownloadStatus::Running | DownloadStatus::Paused
+            ) {
+                format_transferred_in(
+                    language.get(),
+                    entry.job.downloaded_bytes,
+                    entry.job.total_bytes,
+                )
+            } else {
+                None
+            }
+        })
     });
     let speed = Memo::new(move |_| {
-        let entry = entry.get()?;
-        if entry.job.status == DownloadStatus::Running {
-            format_speed_in(language.get(), entry.job.speed_bps)
-        } else {
-            None
-        }
+        entry.with(|entry| {
+            let entry = entry.as_ref()?;
+            if entry.job.status == DownloadStatus::Running {
+                format_speed_in(language.get(), entry.job.speed_bps)
+            } else {
+                None
+            }
+        })
     });
     let eta = Memo::new(move |_| {
-        let entry = entry.get()?;
-        if entry.job.status == DownloadStatus::Running {
-            format_eta_in(language.get(), entry.job.eta_seconds)
-        } else {
-            None
-        }
+        entry.with(|entry| {
+            let entry = entry.as_ref()?;
+            if entry.job.status == DownloadStatus::Running {
+                format_eta_in(language.get(), entry.job.eta_seconds)
+            } else {
+                None
+            }
+        })
     });
     let status_note = Memo::new(move |_| {
         let key = match status.get() {
@@ -371,43 +390,55 @@ fn JobCard(
         Some(t(language.get(), key))
     });
     let failure_message = Memo::new(move |_| {
-        let entry = entry.get()?;
-        let language = language.get();
-        job_error_message_in(&entry.job, language)
+        entry.with(|entry| {
+            let entry = entry.as_ref()?;
+            let language = language.get();
+            job_error_message_in(&entry.job, language)
+        })
     });
     let failure_action = Memo::new(move |_| {
-        let entry = entry.get()?;
-        let language = language.get();
-        job_error_action_in(&entry.job, language)
+        entry.with(|entry| {
+            let entry = entry.as_ref()?;
+            let language = language.get();
+            job_error_action_in(&entry.job, language)
+        })
     });
     let failure_action_key = Memo::new(move |_| {
-        entry.get().map_or_else(String::new, |entry| {
-            entry
-                .job
-                .error_code
-                .map(|code| code.suggested_action_key().to_string())
-                .unwrap_or_else(|| "action_retry".to_string())
+        entry.with(|entry| {
+            entry.as_ref().map_or_else(String::new, |entry| {
+                entry
+                    .job
+                    .error_code
+                    .map(|code| code.suggested_action_key().to_string())
+                    .unwrap_or_else(|| "action_retry".to_string())
+            })
         })
     });
     let failure_key = Memo::new(move |_| {
-        entry
-            .get()
-            .and_then(|entry| job_error_key(&entry.job).map(str::to_string))
+        entry.with(|entry| {
+            entry
+                .as_ref()
+                .and_then(|entry| job_error_key(&entry.job).map(str::to_string))
+        })
     });
     let actions: Memo<&'static [JobAction]> = Memo::new(move |_| {
-        entry
-            .get()
-            .map(|entry| actions_for_job(&entry.job))
-            .unwrap_or(&[])
+        entry.with(|entry| {
+            entry
+                .as_ref()
+                .map(|entry| actions_for_job(&entry.job))
+                .unwrap_or(&[])
+        })
     });
     let retry_limit_reached = Memo::new(move |_| {
-        let Some(entry) = entry.get() else {
-            return false;
-        };
-        matches!(
-            entry.job.status,
-            DownloadStatus::Failed | DownloadStatus::Canceled
-        ) && !retry_available(&entry.job)
+        entry.with(|entry| {
+            let Some(entry) = entry.as_ref() else {
+                return false;
+            };
+            matches!(
+                entry.job.status,
+                DownloadStatus::Failed | DownloadStatus::Canceled
+            ) && !retry_available(&entry.job)
+        })
     });
     let pending_job_id = job_id.clone();
     let pending = Memo::new(move |_| {

@@ -427,37 +427,51 @@ pub fn PlaylistGroupCard(
     let language = language_signal();
     let title = Memo::new(move |_| {
         let current_language = language.get();
-        model
-            .get()
-            .map(|group| {
-                group
-                    .summary
-                    .title
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|title| !title.is_empty())
-                    .map(str::to_string)
-                    .unwrap_or_else(|| t(current_language, MessageKey::NavPlaylist).to_string())
-            })
-            .unwrap_or_else(|| t(current_language, MessageKey::NavPlaylist).to_string())
+        model.with(|model| {
+            model
+                .as_ref()
+                .map(|group| {
+                    group
+                        .summary
+                        .title
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|title| !title.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| t(current_language, MessageKey::NavPlaylist).to_string())
+                })
+                .unwrap_or_else(|| t(current_language, MessageKey::NavPlaylist).to_string())
+        })
     });
     let summary = Memo::new(move |_| {
-        model
-            .get()
-            .map(|group| group.summary)
-            .unwrap_or_else(|| empty_playlist_summary(&placeholder_id))
+        model.with(|model| {
+            model
+                .as_ref()
+                .map(|group| group.summary.clone())
+                .unwrap_or_else(|| empty_playlist_summary(&placeholder_id))
+        })
     });
     let derived_summary = Memo::new(move |_| {
-        model
-            .get()
-            .map(|group| group.derived_summary)
-            .unwrap_or(false)
+        model.with(|model| model.as_ref().is_some_and(|group| group.derived_summary))
     });
-    let actions = Memo::new(move |_| model.get().map(|group| group.actions).unwrap_or_default());
-    let entry_ids =
-        Memo::new(move |_| model.get().map(|group| group.entry_ids).unwrap_or_default());
-    let entry_count = Memo::new(move |_| entry_ids.get().len());
-    let overall_progress = Signal::derive(move || summary.get().overall_progress);
+    let actions = Memo::new(move |_| {
+        model.with(|model| {
+            model
+                .as_ref()
+                .map(|group| group.actions)
+                .unwrap_or_default()
+        })
+    });
+    let entry_ids = Memo::new(move |_| {
+        model.with(|model| {
+            model
+                .as_ref()
+                .map(|group| group.entry_ids.clone())
+                .unwrap_or_default()
+        })
+    });
+    let entry_count = Memo::new(move |_| entry_ids.with(Vec::len));
+    let overall_progress = Signal::derive(move || summary.with(|summary| summary.overall_progress));
 
     let summary_error = {
         let playlist_id = playlist_id.clone();
@@ -487,12 +501,16 @@ pub fn PlaylistGroupCard(
     let expanded = RwSignal::new(false);
     let visible_count = RwSignal::new(GROUP_ENTRY_CHUNK_SIZE);
     let visible_ids = Memo::new(move |_| {
-        let ids = entry_ids.get();
-        let window = visible_window(ids.len(), visible_count.get());
-        ids[window].to_vec()
+        let count = visible_count.get();
+        entry_ids.with(|ids| {
+            let window = visible_window(ids.len(), count);
+            ids[window].to_vec()
+        })
     });
-    let remaining =
-        Memo::new(move |_| remaining_entries(entry_ids.get().len(), visible_count.get()));
+    let remaining = Memo::new(move |_| {
+        let count = visible_count.get();
+        entry_ids.with(|ids| remaining_entries(ids.len(), count))
+    });
     let entries_dom_id = format!("playlist-group-entries-{playlist_id}");
     let entries_dom_id_for_button = entries_dom_id.clone();
 
@@ -502,7 +520,7 @@ pub fn PlaylistGroupCard(
         visible_count.set(GROUP_ENTRY_CHUNK_SIZE);
     };
     let show_more = move |_| {
-        let total = entry_ids.get_untracked().len();
+        let total = entry_ids.with(Vec::len);
         visible_count.update(|current| {
             *current = next_chunk_count(total, *current);
         });
@@ -843,14 +861,7 @@ fn PlaylistGroupEntryRow(
     on_retry_entry: UnsyncCallback<String>,
 ) -> impl IntoView {
     let language = language_signal();
-    let entry = {
-        let job_id = job_id.clone();
-        Signal::derive(move || {
-            store
-                .state()
-                .with(|state| state.jobs().get(&job_id).cloned())
-        })
-    };
+    let entry = store.job_entry(&job_id);
     let index_label = Memo::new(move |_| {
         entry
             .get()

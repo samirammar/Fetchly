@@ -36,16 +36,19 @@ use crate::features::watch::video_info::format_duration_in;
 use crate::i18n::{
     MessageKey, download_all_unavailable_aria, download_selected_unavailable_aria, error_action,
     error_message, playlist_entries_aria, playlist_entry_aria, playlist_play_entry_aria,
-    playlist_select_entry_aria, playlist_selection_summary, t, watch_thumbnail_alt,
+    playlist_select_entry_aria, playlist_selection_summary, show_more_label, t,
+    watch_thumbnail_alt,
 };
 use crate::ipc;
 use crate::state::settings::language_signal;
 
 use super::selection::{
-    PlaylistDownloadMode, SelectionAction, build_download_request, display_entry_channel,
-    display_entry_title_in, display_playlist_channel, display_playlist_title_in, entry_navigation,
-    entry_thumbnail_url, first_playable_entry, is_entry_playable, playable_entry_count,
-    playlist_count_label_in, reduce_selection, truncation_notice_in, unavailable_reason_label_in,
+    PLAYLIST_ENTRY_CHUNK_SIZE, PlaylistDownloadMode, SelectionAction, build_download_request,
+    display_entry_channel, display_entry_title_in, display_playlist_channel,
+    display_playlist_title_in, entry_navigation, entry_thumbnail_url, first_playable_entry,
+    is_entry_playable, playable_entry_count, playlist_count_label_in, playlist_next_chunk_count,
+    playlist_remaining_entries, playlist_visible_window, reduce_selection, truncation_notice_in,
+    unavailable_reason_label_in,
 };
 use super::state::{PlaylistLoadState, PlaylistRequest, PlaylistStateMachine};
 
@@ -110,6 +113,8 @@ pub fn PlaylistPanel(
     let machine = RwSignal::new(PlaylistStateMachine::new());
     let language = language_signal();
     let selection = RwSignal::new(super::selection::PlaylistSelection::new());
+    let visible_count = RwSignal::new(PLAYLIST_ENTRY_CHUNK_SIZE);
+    let loaded_key = RwSignal::new(None::<(String, u64)>);
     let start_dialog_target = RwSignal::new(Option::<PlaylistStartTarget>::None);
     let start_dialog_open = Signal::derive(move || start_dialog_target.get().is_some());
     let start_dialog_signal = Signal::derive(move || start_dialog_target.get());
@@ -145,6 +150,32 @@ pub fn PlaylistPanel(
         });
         if let Some(request) = request {
             spawn_playlist_request(request, machine, Arc::clone(&effect_mounted));
+        }
+    });
+
+    // Reset the incremental entry window whenever a new playlist load completes.
+    Effect::new(move |_| {
+        let state = machine.with(|machine| machine.state().clone());
+        match state {
+            PlaylistLoadState::Ready {
+                playlist_id: active_id,
+                request_id,
+                ..
+            } => {
+                let key = (active_id, request_id);
+                if loaded_key.get_untracked().as_ref() != Some(&key) {
+                    loaded_key.set(Some(key));
+                    visible_count.set(PLAYLIST_ENTRY_CHUNK_SIZE);
+                }
+            }
+            PlaylistLoadState::NoPlaylist
+            | PlaylistLoadState::Loading { .. }
+            | PlaylistLoadState::Error { .. } => {
+                if loaded_key.get_untracked().is_some() {
+                    loaded_key.set(None);
+                    visible_count.set(PLAYLIST_ENTRY_CHUNK_SIZE);
+                }
+            }
         }
     });
 
@@ -406,21 +437,10 @@ pub fn PlaylistPanel(
                                 })
                         };
 
-                        let rows = info
-                            .entries
-                            .iter()
-                            .cloned()
-                            .map(|entry| {
-                                render_entry_row(
-                                    entry,
-                                    &active_id,
-                                    &info,
-                                    current_video_id,
-                                    selection,
-                                    current_language,
-                                )
-                            })
-                            .collect_view();
+                        let total_entries = info.entries.len();
+                        let entries_for_each = Arc::clone(&info);
+                        let entries_for_rows = Arc::clone(&info);
+                        let rows_playlist_id = active_id.clone();
 
                         view! {
                             <header class="playlist-header">
@@ -506,8 +526,57 @@ pub fn PlaylistPanel(
                                 class="playlist-entries"
                                 aria-label=playlist_entries_aria(current_language, &title)
                             >
-                                {rows}
+                                <For
+                                    each=move || {
+                                        let count = visible_count.get();
+                                        let window = playlist_visible_window(
+                                            entries_for_each.entries.len(),
+                                            count,
+                                        );
+                                        window.collect::<Vec<_>>()
+                                    }
+                                    key=|position| *position
+                                    children=move |position| {
+                                        let entry = entries_for_rows.entries[position].clone();
+                                        render_entry_row(
+                                            entry,
+                                            &rows_playlist_id,
+                                            &entries_for_rows,
+                                            current_video_id,
+                                            selection,
+                                            current_language,
+                                        )
+                                    }
+                                />
                             </ul>
+                            {move || {
+                                let remaining =
+                                    playlist_remaining_entries(total_entries, visible_count.get());
+                                if remaining == 0 {
+                                    return None;
+                                }
+                                let current_language = language.get();
+                                Some(
+                                    view! {
+                                        <div class="playlist-group-more">
+                                            <Button
+                                                variant=ButtonVariant::Secondary
+                                                size=ButtonSize::Small
+                                                on_click=move |_| {
+                                                    visible_count.update(|current| {
+                                                        *current = playlist_next_chunk_count(
+                                                            total_entries,
+                                                            *current,
+                                                        );
+                                                    });
+                                                }
+                                            >
+                                                {show_more_label(current_language, remaining)}
+                                            </Button>
+                                        </div>
+                                    },
+                                )
+                            }}
                             <div class="playlist-download-actions">
                                 {download_selected_button}
                                 {download_all_button}

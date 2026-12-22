@@ -124,8 +124,10 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         RouteSettingsDescription => {
             "اضبط التنزيلات والجودة الافتراضية والتزامن والإشعارات ومسارات المحركات الخارجية واللغة والمظهر."
         }
-        RouteAboutDescription => "الإصدار وحالة المحرك والتشخيصات ستصل في T-605.",
-        AboutEyebrow => "Fetchly · أساس المرحلة 1",
+        RouteAboutDescription => {
+            "إصدار التطبيق وحالة المحركات واختصارات لوحة المفاتيح والمستندات المحلية والتشخيصات الآمنة للخصوصية."
+        }
+        AboutEyebrow => "Fetchly · حول",
 
         // Common fallbacks.
         UntitledVideo => "فيديو بلا عنوان",
@@ -755,6 +757,83 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         NotificationSystemPlaylistCompletedTitle => "اكتملت قائمة التشغيل",
         NotificationSystemPlaylistPartialTitle => "انتهت قائمة التشغيل مع مشكلات",
         NotificationSystemPlaylistFailedTitle => "فشلت قائمة التشغيل",
+
+        // About & diagnostics (T-605).
+        AboutAppSectionTitle => "التطبيق",
+        AboutAppDescription => {
+            "مشغّل ومحمّل يوتيوب خفيف يعمل محليًا أولًا. يُستخدم المشغّل الرسمي المضمّن للتشغيل وأدوات yt-dlp وFFmpeg الخارجية للتنزيل، دون حسابات أو قياس استخدام."
+        }
+        AboutAppVersionLabel => "الإصدار",
+        AboutAppIdentifierLabel => "معرّف التطبيق",
+        AboutLicenseLabel => "الترخيص",
+        AboutLicenseValue => "رخصة MIT (قيمة مبدئية؛ تُستكمل مستندات الترخيص مع مستندات الإصدار)",
+        AboutEnginesSectionTitle => "محركات التنزيل",
+        AboutEnginesSectionDescription => {
+            "أدوات خارجية يُعثر عليها من الإعدادات أو PATH. لا يضمّن Fetchly هذه الأدوات ولا يثبّتها تلقائيًا."
+        }
+        AboutSystemSectionTitle => "النظام",
+        AboutSystemOsLabel => "نظام التشغيل",
+        AboutSystemOsVersionLabel => "إصدار نظام التشغيل",
+        AboutSystemArchitectureLabel => "المعمارية",
+        AboutSystemWebViewLabel => "محرّك WebView",
+        AboutSystemUnknown => "غير مُبلَغ",
+        AboutDiagnosticsSectionTitle => "التشخيصات",
+        AboutDiagnosticsSectionDescription => {
+            "انسخ تقريرًا آمنًا للخصوصية لأغراض استكشاف الأخطاء. يحتوي فقط على تفاصيل التطبيق والمحركات ونظام التشغيل وWebView — بلا مسارات أو أسماء مستخدمين أو عناوين أو عمليات بحث أو ملفات تعريف ارتباط أو رموز أو محتويات سجلات."
+        }
+        AboutDiagnosticsLoading => "جارٍ تحميل التشخيصات...",
+        AboutDiagnosticsLoadErrorTitle => "تعذّر تحميل التشخيصات",
+        AboutCopyDiagnostics => "نسخ التشخيصات",
+        AboutDiagnosticsCopied => "تم نسخ التشخيصات إلى الحافظة.",
+        AboutDiagnosticsCopyFailed => "تعذّر النسخ تلقائيًا. حدّد نص التقرير أدناه وانسخه يدويًا.",
+        AboutOpenLogsFolder => "فتح مجلد السجلات",
+        AboutLogsFolderOpened => "تم فتح مجلد السجلات.",
+        AboutLogsFolderFailedTitle => "تعذّر فتح مجلد السجلات",
+        AboutDiagnosticsReportLabel => "تقرير التشخيصات",
+        AboutDiagnosticsReportHint => "نص عادي منقّح؛ قابل للتحديد للنسخ اليدوي.",
+        AboutDiagnosticsPrivacyNote => {
+            "لا يُرفع أي شيء أو يُرسل تلقائيًا. تبقى التشخيصات على هذا الجهاز ما لم تنسخها وتشاركها بنفسك."
+        }
+        AboutShortcutsSectionTitle => "اختصارات لوحة المفاتيح",
+        AboutShortcutsSectionDescription => {
+            "اختصارات المشغّل في صفحتي المشاهدة والمكتبة. تُتجاهل الاختصارات أثناء الكتابة في حقل أو عند الضغط على Ctrl أو Alt أو Meta."
+        }
+        AboutShortcutScopeLabel => "ينطبق على",
+        AboutShortcutScopeWatch => "مشغّل المشاهدة",
+        AboutShortcutScopeLibrary => "مشغّل المكتبة",
+        AboutShortcutScopeBoth => "المشاهدة والمكتبة",
+        AboutShortcutKeySpace => "مسافة",
+        AboutShortcutKeyArrowLeft => "السهم الأيسر",
+        AboutShortcutKeyArrowRight => "السهم الأيمن",
+        AboutShortcutKeyM => "حرف M",
+        AboutShortcutPlayPauseTitle => "تشغيل / إيقاف مؤقت",
+        AboutShortcutPlayPauseDescription => {
+            "تبديل التشغيل والإيقاف المؤقت عندما يكون المشغّل جاهزًا."
+        }
+        AboutShortcutSeekBackTitle => "الرجوع 5 ثوانٍ",
+        AboutShortcutSeekBackDescription => "تحريك مؤشر التشغيل للخلف 5 ثوانٍ.",
+        AboutShortcutSeekForwardTitle => "التقدّم 5 ثوانٍ",
+        AboutShortcutSeekForwardDescription => "تحريك مؤشر التشغيل للأمام 5 ثوانٍ.",
+        AboutShortcutMuteTitle => "كتم / إلغاء الكتم",
+        AboutShortcutMuteDescription => "تبديل كتم الصوت.",
+        AboutDocsSectionTitle => "المستندات",
+        AboutDocsSectionDescription => {
+            "تُفتح المستندات المحلية في العارض الافتراضي. لا يُجلب أي شيء من الإنترنت، وتُتخطّى المستندات غير المتاحة بأمان."
+        }
+        AboutDocUserGuide => "دليل المستخدم",
+        AboutDocUserGuideDescription => "البحث والتشغيل والتنزيلات والمكتبة والإعدادات.",
+        AboutDocUsagePolicy => "سياسة الاستخدام",
+        AboutDocUsagePolicyDescription => "محتوى عام فقط؛ بلا DRM أو تسجيل دخول أو تجاوز.",
+        AboutDocThirdPartyLicenses => "تراخيص الأطراف الثالثة",
+        AboutDocThirdPartyLicensesDescription => "المكتبات المضمّنة وملاحظات المحركات الخارجية.",
+        AboutDocEngineSetup => "إعداد المحركات",
+        AboutDocEngineSetupDescription => "تثبيت yt-dlp وFFmpeg وضبطهما.",
+        AboutDocKeyboardShortcuts => "اختصارات لوحة المفاتيح",
+        AboutDocKeyboardShortcutsDescription => "مرجع اختصارات المشغّل.",
+        AboutDocOpening => "جارٍ الفتح...",
+        AboutDocOpened => "تم الفتح في العارض الافتراضي.",
+        AboutDocUnavailable => "هذه المستند غير متاح في هذا الإصدار بعد.",
+        AboutDocOpenFailedTitle => "تعذّر فتح المستند",
     }
 }
 

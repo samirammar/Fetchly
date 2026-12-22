@@ -20,13 +20,15 @@
 
 #![allow(dead_code)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use fetchly_shared::{
     ApiError, DownloadJob, DownloadProgressEvent, DownloadStage, DownloadStateEvent,
     DownloadStatus, ErrorCode, Language, PlaylistSummary,
 };
 use leptos::prelude::*;
+use leptos::reactive::owner::LocalStorage;
 
 use crate::i18n::{MessageKey, t};
 use crate::ipc::{DownloadEvent, DownloadEventSubscription};
@@ -38,6 +40,14 @@ pub const MAX_JOB_RETRIES: u32 = 3;
 
 /// Upper bound of events buffered while the initial list snapshot is in flight.
 pub const MAX_BUFFERED_EVENTS: usize = 512;
+
+/// Maximum interval between reactive progress flushes (T-607).
+///
+/// Progress events are coalesced per job and applied at most once per interval
+/// so event floods never trigger a full Downloads re-render per event. State
+/// changes (terminal/status transitions) are applied immediately and flush any
+/// pending progress first so event ordering is preserved.
+pub const PROGRESS_FLUSH_INTERVAL_MS: u32 = 50;
 
 /// A lifecycle action exposed on a job card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -298,6 +308,55 @@ impl FilterCounts {
             DownloadFilter::Completed => self.completed,
             DownloadFilter::Failed => self.failed,
         }
+    }
+}
+
+/// Pure per-job coalescing buffer for high-frequency `download://progress`
+/// events (T-607).
+///
+/// At most one pending event is kept per job ID (the newest one wins), so a
+/// burst of hundreds of progress events collapses into at most one update per
+/// active job when the reactive store flushes. Pending events are returned in
+/// deterministic job-ID order.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ProgressCoalescer {
+    pending: BTreeMap<String, DownloadProgressEvent>,
+}
+
+impl ProgressCoalescer {
+    /// Creates an empty coalescer.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Queues an event, replacing any older pending event for the same job.
+    ///
+    /// Returns `true` when this is the first pending event (a flush should be
+    /// scheduled).
+    pub fn enqueue(&mut self, event: DownloadProgressEvent) -> bool {
+        let was_empty = self.pending.is_empty();
+        self.pending.insert(event.job_id.clone(), event);
+        was_empty
+    }
+
+    /// Number of distinct jobs with a pending progress update.
+    pub fn len(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Whether no progress update is pending.
+    pub fn is_empty(&self) -> bool {
+        self.pending.is_empty()
+    }
+
+    /// Takes all pending events (latest per job) in job-ID order.
+    pub fn take_pending(&mut self) -> Vec<DownloadProgressEvent> {
+        std::mem::take(&mut self.pending).into_values().collect()
+    }
+
+    /// Drops all pending events.
+    pub fn clear(&mut self) {
+        self.pending.clear();
     }
 }
 
@@ -627,6 +686,24 @@ impl DownloadsState {
     /// Entries visible under the active filter.
     pub fn visible_entries(&self) -> Vec<&DownloadEntry> {
         self.jobs.filtered_entries(self.filter)
+    }
+
+    /// Applies a batch of progress events to known running jobs.
+    ///
+    /// Returns the IDs of jobs whose entry actually changed, in input order.
+    /// Used by the reactive store to coalesce progress floods; events for
+    /// unknown or non-running jobs are ignored exactly like `apply_progress`.
+    pub fn apply_progress_events(&mut self, events: &[DownloadProgressEvent]) -> Vec<String> {
+        if !matches!(self.load, LoadState::Ready) {
+            return Vec::new();
+        }
+        let mut applied = Vec::new();
+        for event in events {
+            if self.jobs.apply_progress(event) {
+                applied.push(event.job_id.clone());
+            }
+        }
+        applied
     }
 
     /// Job counts for every filter tab.
@@ -1050,10 +1127,22 @@ impl<T: EventSubscriptionHandle> Drop for EventSubscriptionSlot<T> {
     }
 }
 
+type JobEntrySignal = RwSignal<Option<DownloadEntry>>;
+type JobSignalRegistry = StoredValue<RefCell<HashMap<String, JobEntrySignal>>, LocalStorage>;
+
 /// Copyable reactive store handle used by the Downloads page.
+///
+/// The full [`DownloadsState`] signal drives list structure, filters, counts,
+/// summaries, and pending actions. Per-job entry signals (created lazily by
+/// cards through [`Self::job_entry`]) are synchronized only for jobs whose
+/// entry actually changed, so a progress flush for one active download does not
+/// recompute every other job card's derived fields (T-607).
 #[derive(Clone, Copy)]
 pub struct DownloadsStore {
     state: RwSignal<DownloadsState>,
+    progress: RwSignal<ProgressCoalescer>,
+    flush_scheduled: RwSignal<bool>,
+    job_signals: JobSignalRegistry,
 }
 
 impl Default for DownloadsStore {
@@ -1067,6 +1156,9 @@ impl DownloadsStore {
     pub fn new() -> Self {
         Self {
             state: RwSignal::new(DownloadsState::new()),
+            progress: RwSignal::new(ProgressCoalescer::new()),
+            flush_scheduled: RwSignal::new(false),
+            job_signals: StoredValue::new_local(RefCell::new(HashMap::new())),
         }
     }
 
@@ -1075,8 +1167,169 @@ impl DownloadsStore {
         self.state.read_only()
     }
 
+    /// Returns the dedicated reactive entry signal for one job card.
+    ///
+    /// The signal is initialized from the current state and updated only when
+    /// that job's entry changes, isolating card updates from unrelated jobs.
+    pub fn job_entry(&self, job_id: &str) -> JobEntrySignal {
+        let initial = self
+            .state
+            .try_with_untracked(|state| state.jobs().get(job_id).cloned())
+            .unwrap_or(None);
+        let registered = self.job_signals.try_update_value(|registry| {
+            let mut registry = registry.borrow_mut();
+            if let Some(&existing) = registry.get(job_id)
+                && existing.try_with_untracked(|_| ()).is_some()
+            {
+                return (existing, false);
+            }
+            let signal = RwSignal::new(initial.clone());
+            registry.insert(job_id.to_owned(), signal);
+            (signal, true)
+        });
+        match registered {
+            Some((signal, false)) => {
+                if signal
+                    .try_with_untracked(|current| current != &initial)
+                    .unwrap_or(false)
+                {
+                    signal.try_update(|current| *current = initial);
+                }
+                signal
+            }
+            Some((signal, true)) => signal,
+            None => RwSignal::new(initial),
+        }
+    }
+
+    /// Updates the cached entry signals for the given changed job IDs.
+    fn sync_job_signals(&self, job_ids: &[String]) {
+        if job_ids.is_empty() {
+            return;
+        }
+        let signals = self
+            .job_signals
+            .try_with_value(|registry| {
+                let registry = registry.borrow();
+                job_ids
+                    .iter()
+                    .filter_map(|job_id| registry.get(job_id).copied())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        if signals.is_empty() {
+            return;
+        }
+        let entries = self
+            .state
+            .try_with_untracked(|state| {
+                job_ids
+                    .iter()
+                    .map(|job_id| state.jobs().get(job_id).cloned())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        for (signal, entry) in signals.into_iter().zip(entries) {
+            if signal
+                .try_with_untracked(|current| current != &entry)
+                .unwrap_or(false)
+            {
+                signal.try_update(|current| *current = entry);
+            }
+        }
+    }
+
+    /// Updates every cached entry signal (used after snapshot replacement).
+    fn sync_all_job_signals(&self) {
+        let current: HashMap<String, Option<DownloadEntry>> = self
+            .state
+            .try_with_untracked(|state| {
+                state
+                    .jobs()
+                    .entries()
+                    .iter()
+                    .map(|entry| (entry.job.id.clone(), Some(entry.clone())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.job_signals.try_with_value(|registry| {
+            let registry = registry.borrow();
+            for (job_id, signal) in registry.iter() {
+                let entry = current.get(job_id).cloned().flatten();
+                if signal
+                    .try_with_untracked(|value| value != &entry)
+                    .unwrap_or(false)
+                {
+                    signal.try_update(|value| *value = entry);
+                }
+            }
+        });
+    }
+
+    /// Schedules one coalesced progress flush when none is already pending.
+    fn schedule_progress_flush(&self) {
+        let newly_scheduled = self.flush_scheduled.try_update(|scheduled| {
+            if *scheduled {
+                false
+            } else {
+                *scheduled = true;
+                true
+            }
+        });
+        if newly_scheduled != Some(true) {
+            return;
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let store = *self;
+            let _ = leptos::prelude::set_timeout_with_handle(
+                move || {
+                    store.flush_progress();
+                },
+                std::time::Duration::from_millis(u64::from(PROGRESS_FLUSH_INTERVAL_MS)),
+            );
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.flush_progress();
+        }
+    }
+
+    /// Applies all pending coalesced progress updates in one state update.
+    ///
+    /// Returns `true` when at least one running job entry changed.
+    pub fn flush_progress(&self) -> bool {
+        if self
+            .flush_scheduled
+            .try_update(|scheduled| std::mem::replace(scheduled, false))
+            .is_none()
+        {
+            return false;
+        }
+        let pending = self
+            .progress
+            .try_update(ProgressCoalescer::take_pending)
+            .unwrap_or_default();
+        if pending.is_empty() {
+            return false;
+        }
+        let mut applied_ids = Vec::new();
+        let updated = self.state.try_update(|state| {
+            applied_ids = state.apply_progress_events(&pending);
+        });
+        if updated.is_some() && !applied_ids.is_empty() {
+            self.sync_job_signals(&applied_ids);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Starts a new initial load generation.
     pub fn begin_load(&self) -> u64 {
+        self.progress.try_update(ProgressCoalescer::clear);
+        self.flush_scheduled
+            .try_update(|scheduled| *scheduled = false);
         let mut generation = 0;
         self.state.update(|state| {
             generation = state.begin_initial_load();
@@ -1094,15 +1347,81 @@ impl DownloadsStore {
         self.state.update(|state| {
             applied = state.complete_initial_load(generation, result);
         });
+        if applied {
+            self.sync_all_job_signals();
+        }
         applied
     }
 
     /// Applies one decoded download event incrementally.
+    ///
+    /// Progress events are coalesced per job and flushed on the next
+    /// [`PROGRESS_FLUSH_INTERVAL_MS`] tick; state/summary events flush pending
+    /// progress first and apply immediately so terminal states are never
+    /// delayed or overwritten by stale progress.
     pub fn apply_event(&self, event: DownloadEvent) -> bool {
+        match event {
+            DownloadEvent::Progress(progress) => self.queue_progress(progress),
+            other => self.apply_event_immediately(other),
+        }
+    }
+
+    fn queue_progress(&self, progress: DownloadProgressEvent) -> bool {
+        let ready = self
+            .state
+            .try_with_untracked(|state| matches!(state.load(), LoadState::Ready))
+            .unwrap_or(false);
+        if !ready {
+            return self
+                .state
+                .try_update(|state| state.apply_event(DownloadEvent::Progress(progress)))
+                .unwrap_or(false);
+        }
+        let running = self
+            .state
+            .try_with_untracked(|state| {
+                state
+                    .jobs()
+                    .get(&progress.job_id)
+                    .is_some_and(|entry| entry.job.status == DownloadStatus::Running)
+            })
+            .unwrap_or(false);
+        if !running {
+            return false;
+        }
+        let first = self
+            .progress
+            .try_update(|coalescer| coalescer.enqueue(progress))
+            .unwrap_or(false);
+        if first {
+            self.schedule_progress_flush();
+        }
+        false
+    }
+
+    fn apply_event_immediately(&self, event: DownloadEvent) -> bool {
+        let pending = self
+            .progress
+            .try_update(ProgressCoalescer::take_pending)
+            .unwrap_or_default();
+        let state_event_job_id = match &event {
+            DownloadEvent::State(state_event) => Some(state_event.job.id.clone()),
+            _ => None,
+        };
+        let mut applied_ids = Vec::new();
         let mut applied = false;
-        self.state.update(|state| {
+        let updated = self.state.try_update(|state| {
+            if !pending.is_empty() {
+                applied_ids.extend(state.apply_progress_events(&pending));
+            }
             applied = state.apply_event(event);
         });
+        if updated.is_some() {
+            if let Some(job_id) = state_event_job_id {
+                applied_ids.push(job_id);
+            }
+            self.sync_job_signals(&applied_ids);
+        }
         applied
     }
 
@@ -1133,6 +1452,9 @@ impl DownloadsStore {
         self.state.update(|state| {
             completed = state.complete_action(job_id, action, result);
         });
+        if completed {
+            self.sync_job_signals(&[job_id.to_owned()]);
+        }
         completed
     }
 
@@ -1244,12 +1566,12 @@ mod tests {
         DownloadEvent::State(Box::new(DownloadStateEvent { job, reason: None }))
     }
 
-    fn progress_event(
+    fn progress_payload(
         job_id: &str,
         progress: Option<f64>,
         stage: Option<DownloadStage>,
-    ) -> DownloadEvent {
-        DownloadEvent::Progress(DownloadProgressEvent {
+    ) -> DownloadProgressEvent {
+        DownloadProgressEvent {
             job_id: job_id.into(),
             progress,
             downloaded_bytes: Some(512),
@@ -1258,7 +1580,15 @@ mod tests {
             speed_bps: Some(256),
             eta_seconds: Some(8),
             stage,
-        })
+        }
+    }
+
+    fn progress_event(
+        job_id: &str,
+        progress: Option<f64>,
+        stage: Option<DownloadStage>,
+    ) -> DownloadEvent {
+        DownloadEvent::Progress(progress_payload(job_id, progress, stage))
     }
 
     fn ready_state(jobs: Vec<DownloadJob>) -> DownloadsState {
@@ -1284,6 +1614,73 @@ mod tests {
             .iter()
             .map(|entry| entry.job.id.as_str())
             .collect()
+    }
+
+    #[test]
+    fn progress_coalescer_keeps_latest_per_job_and_flushes_deterministically() {
+        let mut coalescer = ProgressCoalescer::new();
+        assert!(coalescer.is_empty());
+        assert!(coalescer.take_pending().is_empty());
+
+        let mut first_b = progress_payload(ID_B, Some(0.1), None);
+        first_b.downloaded_bytes = Some(100);
+        assert!(
+            coalescer.enqueue(first_b),
+            "first enqueue schedules a flush"
+        );
+        let mut latest_b = progress_payload(ID_B, Some(0.9), Some(DownloadStage::Muxing));
+        latest_b.downloaded_bytes = Some(900);
+        assert!(
+            !coalescer.enqueue(latest_b),
+            "another event for a pending job does not reschedule"
+        );
+        assert!(!coalescer.enqueue(progress_payload(ID_A, Some(0.4), None)));
+        assert_eq!(coalescer.len(), 2);
+        assert!(!coalescer.is_empty());
+
+        let pending = coalescer.take_pending();
+        assert!(coalescer.is_empty());
+        assert_eq!(pending.len(), 2);
+        // Deterministic job-ID order (ID_A before ID_B).
+        assert_eq!(pending[0].job_id, ID_A);
+        assert_eq!(pending[0].progress, Some(0.4));
+        assert_eq!(pending[1].job_id, ID_B);
+        // Latest event for B replaced the older one.
+        assert_eq!(pending[1].progress, Some(0.9));
+        assert_eq!(pending[1].downloaded_bytes, Some(900));
+        assert_eq!(pending[1].stage, Some(DownloadStage::Muxing));
+
+        assert!(coalescer.enqueue(progress_payload(ID_A, Some(0.5), None)));
+        coalescer.clear();
+        assert!(coalescer.is_empty());
+    }
+
+    #[test]
+    fn apply_progress_events_tracks_only_running_jobs_and_requires_ready_state() {
+        let mut loading = DownloadsState::new();
+        assert!(
+            loading
+                .apply_progress_events(&[progress_payload(ID_A, Some(0.2), None)])
+                .is_empty()
+        );
+
+        let mut state = ready_state(vec![
+            job(ID_A, DownloadStatus::Running, "2026-12-21T00:00:00.000Z"),
+            job(ID_B, DownloadStatus::Queued, "2026-12-21T00:00:01.000Z"),
+            job(ID_C, DownloadStatus::Paused, "2026-12-21T00:00:02.000Z"),
+        ]);
+        let applied = state.apply_progress_events(&[
+            progress_payload(ID_B, Some(0.2), None),
+            progress_payload(ID_A, Some(0.3), Some(DownloadStage::Downloading)),
+            progress_payload(ID_C, Some(0.4), None),
+            progress_payload("unknown-job", Some(0.5), None),
+        ]);
+        assert_eq!(applied, vec![ID_A.to_string()]);
+        assert_eq!(state.jobs().get(ID_A).unwrap().job.progress, Some(0.3));
+        assert_eq!(state.jobs().get(ID_B).unwrap().job.progress, None);
+        assert_eq!(state.jobs().get(ID_C).unwrap().job.progress, None);
+        // Applying an empty batch is a no-op.
+        assert!(state.apply_progress_events(&[]).is_empty());
     }
 
     #[test]

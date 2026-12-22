@@ -1,4 +1,5 @@
-//! Hash-based routing for the Tauri WebView (T-106, extended by T-206).
+//! Hash-based routing for the Tauri WebView (T-106, extended by T-206; the
+//! About route is wired to the functional T-605 About & Diagnostics page).
 //!
 //! Tauri serves the packaged UI from a custom protocol without a server-side
 //! fallback for deep links. Hash routing (`#/watch`) keeps every route inside
