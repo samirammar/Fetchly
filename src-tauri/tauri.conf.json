@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "fetchly",
+  "productName": "Fetchly",
   "version": "0.1.0",
   "identifier": "com.samirammar.fetchly",
   "build": {
@@ -13,7 +13,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "fetchly",
+        "title": "Fetchly",
         "width": 800,
         "height": 600
       }
@@ -32,6 +32,34 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "publisher": "Fetchly contributors",
+    "category": "Video",
+    "shortDescription": "Lightweight YouTube video player, downloader, and local library",
+    "longDescription": "Fetchly is a lightweight, local-first desktop app for public YouTube content. It plays videos through YouTube's official embedded player, downloads single videos or full/partial playlists with externally installed yt-dlp and FFmpeg, manages a persistent download queue with safe pause/resume/cancel, and keeps a local library of completed downloads with in-app playback.\n\nFetchly does not bundle yt-dlp or FFmpeg, never bypasses DRM, paywalls, logins, or age/geographic restrictions, and stores all data locally with no telemetry, accounts, or cloud sync.",
+    "copyright": "Copyright (c) 2026 Fetchly contributors",
+    "license": "MIT",
+    "licenseFile": "../LICENSE",
+    "resources": {
+      "../docs/user-guide.md": "docs/user-guide.md",
+      "../docs/usage-policy.md": "docs/usage-policy.md",
+      "../docs/engine-setup.md": "docs/engine-setup.md",
+      "../docs/keyboard-shortcuts.md": "docs/keyboard-shortcuts.md",
+      "../THIRD_PARTY_LICENSES.md": "THIRD_PARTY_LICENSES.md",
+      "../LICENSE": "LICENSE"
+    },
+    "linux": {
+      "deb": {
+        "section": "video",
+        "priority": "optional",
+        "depends": ["xdg-utils"],
+        "recommends": [
+          "gstreamer1.0-plugins-base",
+          "gstreamer1.0-plugins-good",
+          "gstreamer1.0-gtk3",
+          "gstreamer1.0-libav"
+        ]
+      }
+    }
   }
 }

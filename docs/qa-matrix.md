@@ -20,6 +20,9 @@ taxonomy, performance, security/CSP).
 >   (Linux packaging), **T-706** (final release verification) or manual QA.
 > - **WIN NOT RUN** — no Windows environment was available for T-702; all Windows manual
 >   checks are deferred to T-703/T-706.
+> - **PACKAGE BUILD PASS** — Linux package build + static content inspection only
+>   (T-704, see [§8](#8-linux-packaging-verification-t-704)); not a clean-machine install
+>   or GUI check.
 > - **NOT RUN** — explicitly not performed; see notes/blockers for why.
 
 **T-702 verification environment:** Fedora Linux 44 (headless automation environment),
@@ -63,7 +66,7 @@ and `FFmpeg 8.1.3` from `PATH`. No real Tauri/WebView window check was performed
 | S9 | **Error taxonomy & user-facing safe messages** | Unified context-aware classifier maps all 20 sanitized stderr fixtures, exit code 130 → Canceled, IO/process errors safely; `ApiError` JSON unchanged; `ErrorCode` metadata/retryable/action keys stable; EN/AR catalog covers all 29 codes + 12 actions; restricted/private/sign-in copy states unsupported/no bypass; UI never shows raw stderr/paths/details. | `src-tauri/src/errors/classify.rs` unit tests (9); `src-tauri/tests/error_taxonomy.rs` (4: all fixtures per context, sanitized fixtures, API metadata completeness, safe log summaries); `crates/shared/src/error.rs` tests; UI `src/i18n/mod.rs` error tests; `src/features/downloads/format.rs` error copy tests; dialog error-copy tests. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; **GUI NOT RUN** | Real failure UI/notification copy in Tauri WebView + RTL Arabic error rendering remains T-703/T-706 manual. |
 | S10 | **Performance & responsiveness** | Progress coalescing (50 ms) and immediate state/summary ordering; per-job entry signals avoid full-list re-renders; 50-item incremental rendering for Library/playlist panel/group entries; lightweight filtering; documented CDP before/after benchmarks. | T-607 UI store/model tests (progress coalescing/ordering, chunk window math, signal lazy sync); `src/features/downloads/store.rs`, `playlist_group.rs`, `library/filter.rs` tests; docs/performance.md benchmarks; adapted CDP smokes `t607-t306` 46/46, `t607-t308` 13/13, `t607-t602` 50/50. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; real low-end device perf **NOT RUN** | Benchmarks are headless Chrome/CDP against mocked IPC on this Linux host; real WebView2/WebKitGTK performance remains manual. |
 | S11 | **Security, CSP, capabilities & path containment** | Production CSP allows only official YouTube frame (`frame-src https://www.youtube.com`), `i.ytimg.com` images, local `fetchly-media` media, self scripts/WASM; no wildcard/unsafe-eval; least-privilege capabilities (`core:default`, dialog open only, five notification permissions, scoped YouTube opener only); no UI paths/raw engine options; local media only library records; planner/preview no side effects. | `src-tauri/tests/csp_config.rs` (4: production CSP, dev CSP, least-privilege capability test, opener URL scope glob); `src-tauri/tests/media_protocol.rs` (13); `src-tauri/tests/library_files.rs` (10); `src-tauri/tests/playlist_planner.rs::playlist_plan_preview_skips_duplicates_existing_items_and_never_modifies_state`; `src-tauri/tests/download_ipc.rs::invalid_start_inputs_and_job_ids_are_rejected_before_side_effects`; `src/ipc/mod.rs::decode_error_json_never_leaks_transport_or_unknown_error_text`. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS** | Validated statically/unit/integration; real Tauri capability enforcement in packaged builds is part of T-703/T-704 smoke. |
-| S12 | **Packaging install / launch / uninstall** | Build and install Windows/Linux package on a clean environment; launch app; verify version/metadata, missing/present engine handling, playback, short download, library, settings, uninstall/cleanup; record signing/SmartScreen notes. | Not automated in T-702; T-701 CI covers fmt/clippy/offline tests/WASM/Trunk build only. | **WIN NOT RUN** — T-703 | **NOT RUN** — T-704 | Release packaging gate G7; T-703/T-704 will update this matrix with build hashes/install results and real GUI/manual checks. |
+| S12 | **Packaging install / launch / uninstall** | Build and install Windows/Linux package on a clean environment; launch app; verify version/metadata, missing/present engine handling, playback, short download, library, settings, uninstall/cleanup; record signing/SmartScreen notes. | **T-704:** `.deb` and AppImage built with `cargo tauri build --bundles deb` / `--bundles appimage --ci` and inspected (`ar`/`tar`/`--appimage-extract`/`desktop-file-validate` + bundled-doc resource resolution); exact artifacts/sizes/SHA-256 and findings in §8. Clean-machine install/GUI not automated. | **WIN NOT RUN** — T-703 | **PACKAGE BUILD PASS** — `.deb` + AppImage built and inspected (§8); clean Ubuntu 22.04+ install/launch/core flow **NOT RUN** — T-706/manual | T-704 config verified: package metadata, `.desktop`, icons, bundled About docs at exact `/usr/lib/Fetchly` resource paths, deb dependencies. Fedora 44-built artifacts require glibc 2.39 (Ubuntu 24.04+); rebuild on Ubuntu 22.04 (glibc 2.35) for 22.04-compatible release packages. See §8. |
 
 ---
 
@@ -159,12 +162,17 @@ YouTube playback and any GUI/WebView interaction.
    process-tree cancellation, Windows path sanitization on NTFS, Windows media protocol
    mapping and OS integrations (notifications, picker, opener, reveal) are all **deferred
    to T-703/T-706/manual QA**. Windows status in this matrix is `WIN NOT RUN`.
-3. **Linux packaged GUI/OS QA not executed:** T-704 packaging/install, real WebKitGTK
-   embedded player/YouTube, local `<video>` playback/seeking/fullscreen/M4A/WebM, real OS
-   notifications + permission/tap, clipboard diagnostics, folder picker dialog, reveal in
-   file manager, external browser opener, window-close shutdown and visual RTL/theme checks
-   remain deferred to T-704/T-706/manual QA. Linux automated status covers service/UI
-   logic and mocked CDP only, plus the real-engine service-level check above.
+3. **Linux packaged GUI/OS QA not executed:** T-704 built and inspected the Linux `.deb`
+   and AppImage in the headless Fedora 44 environment (§8) and verified package metadata,
+   desktop entry, icons, and bundled About documentation resources. Clean-machine Ubuntu
+   22.04+ install/launch, real WebKitGTK embedded player/YouTube, local `<video>`
+   playback/seeking/fullscreen/M4A/WebM, real OS notifications + permission/tap, clipboard
+   diagnostics, folder picker dialog, reveal in file manager, external browser opener,
+   window-close shutdown and visual RTL/theme checks remain deferred to T-706/manual QA.
+   The T-704 artifacts built on Fedora 44 require glibc 2.39 (Ubuntu 24.04+) and are not
+   release-ready Ubuntu 22.04 binaries; rebuild/smoke-test final packages on Ubuntu 22.04
+   (glibc 2.35) before sign-off. Linux automated status covers service/UI logic, mocked
+   CDP, and the real-engine service-level check above.
 4. **Offline automated tests unchanged:** all committed tests remain offline using
    fixtures/fake engine/temporary SQLite; no internet-dependent test was added. Real
    network was used only for the manually run and deleted harness.
@@ -235,3 +243,97 @@ filename/hash, and date:
 9. Record results in this matrix's Windows/Linux status columns with exact build/date; do
    not mark a manual row passed based only on automated tests. Clean up downloaded test
    files and verify no leftover engine/chrome processes.
+
+---
+
+## 8. Linux Packaging Verification (T-704)
+
+**Date:** 2026-12-22  
+**Environment:** Fedora Linux 44 Workstation (headless, x86_64), `rustc`/`cargo`
+1.98.1, Trunk 0.22.2, `tauri-cli` 2.13.1, WebKitGTK 4.1 2.54.3, GTK 3.24.52,
+libsoup 3.6.6, GStreamer 1.28.9, `desktop-file-validate` present; `dpkg-deb`
+and `rpmbuild` not installed; no X/Wayland display or Xvfb; host glibc 2.43. No
+system packages were installed and the host was not modified; package
+inspection used temporary directories under `/tmp/opencode`.
+
+**Configuration (`src-tauri/tauri.conf.json`):** product name `Fetchly` (UI and
+packaging consistency; Linux resource dir becomes `/usr/lib/Fetchly`), version
+`0.1.0` (T-706 bumps to `1.0.0`), identifier `com.samirammar.fetchly` unchanged,
+window title `Fetchly`, CSP/devCsp and capabilities untouched, category `Video`,
+short/long descriptions, copyright, MIT license + `../LICENSE` license file,
+publisher, `bundle.resources` mapping the five About documents to their exact
+resource paths (`docs/user-guide.md`, `docs/usage-policy.md`,
+`docs/engine-setup.md`, `docs/keyboard-shortcuts.md`,
+`THIRD_PARTY_LICENSES.md`) plus `LICENSE`; `bundle.targets: "all"` retained for
+cross-platform (future Windows) packaging with `--bundles` selecting Linux
+formats; deb `section: video`, `priority: optional`, `depends: ["xdg-utils"]`
+(Tauri auto-adds `libwebkit2gtk-4.1-0` and `libgtk-3-0`), and `recommends` for
+GStreamer local-playback plugins (`gstreamer1.0-plugins-base`,
+`gstreamer1.0-plugins-good`, `gstreamer1.0-gtk3`, `gstreamer1.0-libav`). All
+referenced icons exist and were validated (32/128/256 PNG + `.ico`/`.icns`; no
+icon files changed).
+
+**Build results:**
+
+| Command | Result | Artifact | Size | SHA-256 |
+|---|---|---|---|---|
+| `cargo tauri build --bundles deb --ci` | **PASS** — cold LTO release build 10m 50s incl. `trunk build` | `target/release/bundle/deb/Fetchly_0.1.0_amd64.deb` | 7,872,572 B (7.51 MiB) | `13d26f3a009e3e1a2b99db68f21a5bc068a8291ed929ee00e043283cf1bff12d` |
+| `cargo tauri build --bundles appimage --ci` | **PASS** — release rebuild 3m 52s; linuxdeploy tools downloaded to `~/.cache/tauri` | `target/release/bundle/appimage/Fetchly_0.1.0_amd64.AppImage` | 109,660,664 B (104.58 MiB) | `b9ed2e8f5d13f0baf4c4a6d820ccafe50ae979bef82c7d93599ef9efb2579330` |
+
+**Package inspection (no system install):**
+
+- **`.deb`** (`ar x` + `tar` in `/tmp/opencode`): `debian-binary` = `2.0`;
+  `control` — Package `fetchly`, Version `0.1.0`, Architecture `amd64`,
+  Installed-Size `14916`, Maintainer `Fetchly contributors`, Section `video`,
+  Priority `optional`, Depends `xdg-utils, libwebkit2gtk-4.1-0, libgtk-3-0`,
+  Recommends four GStreamer packages, short + long descriptions present;
+  `md5sums` covers 12 files. Data contains `/usr/bin/fetchly` (14,993,480 B,
+  mode 755, bundle marker `..._DEB`), `/usr/share/applications/Fetchly.desktop`
+  (`desktop-file-validate` exit 0: Name `Fetchly`, Exec/Icon `fetchly`,
+  Categories `AudioVideo;Video;`, Comment = short description, `Terminal=false`,
+  `Type=Application`), valid hicolor icons `32x32`, `128x128`, `256x256@2`
+  (`128x128@2x.png`), and bundled resources at
+  `/usr/lib/Fetchly/{docs/user-guide.md,docs/usage-policy.md,docs/engine-setup.md,docs/keyboard-shortcuts.md,THIRD_PARTY_LICENSES.md,LICENSE}`.
+  All six resources match repository SHA-256 and resolve under the exact
+  `DocumentationId` relative paths from resource root `/usr/lib/Fetchly`
+  (canonical containment check passes). `ldd` showed no missing libraries on
+  the build host.
+- **AppImage** (`--appimage-extract`, no FUSE): exit 0; AppDir contains
+  `AppRun`/`AppRun.wrapped`, `apprun-hooks/linuxdeploy-plugin-gtk.sh`,
+  `.DirIcon`/`Fetchly.desktop`/`fetchly.png` symlinks, `Fetchly.png`,
+  `usr/bin/fetchly` (15,031,233 B, mode 755, marker `..._APP`), the same
+  validated `.desktop`, GTK/WebKitGTK 4.1/GStreamer core libraries plus WebKit
+  process/injected-bundle files and typelibs, and the same bundled resources at
+  `usr/lib/Fetchly/` matching repo bytes (551 files, 294 MB extracted). No
+  GStreamer plugin modules (`libgst*.so`) or `xdg-utils` are bundled;
+  `bundleMediaFramework` remains disabled, so local playback still relies on
+  host GStreamer plugins and `xdg-utils` is still a host runtime dependency.
+- **glibc baseline finding:** the release binary built on Fedora 44 references
+  `GLIBC_2.39` symbols (host glibc 2.43). Ubuntu 24.04 has glibc 2.39; Ubuntu
+  22.04 has glibc 2.35, and AppImages do not bundle glibc (and bundle
+  Fedora-built libraries). Therefore the exact artifacts above validate the
+  config, bundling, metadata, and bundled resources but are **not runnable on
+  Ubuntu 22.04** and are not release-ready 1.0 binaries. T-706/CI must rebuild
+  and smoke-test final `.deb`/AppImage on Ubuntu 22.04 (glibc 2.35) or an
+  equivalent oldest supported baseline. (Deb `Maintainer` lacks a contact email
+  because Cargo `authors` is `Fetchly contributors`; non-blocking metadata
+  follow-up outside T-704 ownership.)
+
+**Automated verification:** `cargo test -p fetchly --test csp_config --offline`
+PASS 4/4; `cargo check -p fetchly --offline` PASS; `cargo clippy -p fetchly
+--all-targets --offline -- -D warnings` PASS; `cargo fmt --check` PASS;
+`cargo test -p fetchly --offline` PASS 445 (299 lib + 146 integration) on clean
+rerun. Test-flake note: one earlier full-suite run concurrent with another
+cargo process failed `download_manager::active_downloads_never_exceed_the_configured_concurrency_limit`
+at `assert!(active.is_empty())` (trailing state event not yet recorded when
+status completed under load); the isolated test passed 3/3 reruns and the
+clean full rerun passed 445/445. No Rust source changed in T-704; this is a
+pre-existing timing race and a follow-up test-hardening item.
+
+**Manual checks NOT RUN (deferred to T-706/manual QA):** clean Ubuntu
+22.04/24.04 install via `apt install ./Fetchly_0.1.0_amd64.deb`, desktop launch,
+packaged About documentation buttons in a real Tauri window, WebKitGTK embedded
+YouTube playback (Open Decision #6 error 153 remains unchanged), short real
+download, local `<video>`/M4A playback/seeking/fullscreen, OS
+notifications/clipboard/pickers/opener/reveal, uninstall cleanup; Windows
+build/install checks remain T-703. No clean-machine or GUI pass is claimed.
