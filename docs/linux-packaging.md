@@ -18,7 +18,7 @@ metadata:
 | Field | Value | Purpose |
 |---|---|---|
 | `productName` | `Fetchly` | Window/desktop name, package filename prefix, and Linux resource directory name (`/usr/lib/Fetchly`). |
-| `version` | `0.1.0` | Kept for T-704; T-706 bumps the release version (e.g. `1.0.0`). |
+| `version` | `1.0.0` | Release version (bumped from `0.1.0` in T-706). |
 | `identifier` | `com.samirammar.fetchly` | Stable app data/log directory and package identity. |
 | `bundle.targets` | `"all"` | Keeps the configuration ready for Windows (NSIS/MSI) packaging in T-703. On Linux, pass `--bundles deb` or `--bundles appimage` because the full set also includes RPM and Pacman targets that require host tools (`rpmbuild`, `makepkg`). |
 | `bundle.category` | `Video` | Freedesktop desktop categories `AudioVideo;Video;` and macOS video category. |
@@ -125,10 +125,10 @@ cargo tauri build --bundles deb,appimage
 the release binary with the workspace release profile (LTO, strip, abort). On a
 cold build this can take several minutes.
 
-Expected artifacts for version `0.1.0` on x86_64:
+Expected artifacts for version `1.0.0` on x86_64:
 
-- `target/release/bundle/deb/Fetchly_0.1.0_amd64.deb`
-- `target/release/bundle/appimage/Fetchly_0.1.0_amd64.AppImage`
+- `target/release/bundle/deb/Fetchly_1.0.0_amd64.deb`
+- `target/release/bundle/appimage/Fetchly_1.0.0_amd64.AppImage`
 
 Do not run plain `cargo tauri build` on a host without RPM/Pacman tooling: with
 `bundle.targets: "all"` Tauri's Linux target expansion also selects `rpm` and
@@ -141,7 +141,7 @@ restricting the Windows target list for T-703; Linux builds select formats with
 ### Debian package (`.deb`)
 
 ```bash
-sudo apt install ./target/release/bundle/deb/Fetchly_0.1.0_amd64.deb
+sudo apt install ./target/release/bundle/deb/Fetchly_1.0.0_amd64.deb
 fetchly                  # or launch Fetchly from the desktop menu
 sudo apt remove fetchly  # uninstall (keeps user data under ~/.local/share)
 ```
@@ -165,8 +165,8 @@ installed separately and configured in Settings or placed on `PATH`.
 ### AppImage
 
 ```bash
-chmod +x target/release/bundle/appimage/Fetchly_0.1.0_amd64.AppImage
-./target/release/bundle/appimage/Fetchly_0.1.0_amd64.AppImage
+chmod +x target/release/bundle/appimage/Fetchly_1.0.0_amd64.AppImage
+./target/release/bundle/appimage/Fetchly_1.0.0_amd64.AppImage
 ```
 
 The AppImage contains the binary, desktop entry, icon, and the same bundled
@@ -208,6 +208,13 @@ and `rpmbuild` **not** installed (Tauri's pure-Rust deb bundler does not need
 using Tauri's embedded linuxdeploy GTK plugin). Host glibc is 2.43.
 
 **Build commands and results:**
+
+> **Note:** The packages recorded below were built while the workspace version
+> was the pre-release `0.1.0`. They remain historical T-704 compatibility and
+> packaging evidence only; they are **not** `1.0.0` release artifacts and must
+> be rebuilt, re-inspected, and smoke-tested on the Ubuntu 22.04 baseline after
+> the T-706 version bump. The ignored `target/` copies of these `0.1.0` bundles
+> are stale and must not be published.
 
 | Command | Result | Artifact |
 |---|---|---|
@@ -270,7 +277,7 @@ sign-off:
 1. Install the `.deb` (or run the AppImage) on a clean Ubuntu 22.04 and 24.04
    VM/container with a desktop session; verify apt resolves every dependency
    and `fetchly` launches from the menu.
-2. Confirm About shows `Fetchly 0.1.0` (or the release version), the engine
+2. Confirm About shows `Fetchly 1.0.0`, the engine
    cards show Missing on a fresh profile, and all five documentation buttons
    open the bundled files without the repository present.
 3. Install `yt-dlp` and `FFmpeg` (see [engine-setup.md](engine-setup.md)),

@@ -202,7 +202,7 @@ async fn playlist_plan_preview_skips_duplicates_existing_items_and_never_modifie
         emitter.clone(),
         AppInfo {
             name: "Fetchly".to_owned(),
-            version: "0.1.0".to_owned(),
+            version: env!("CARGO_PKG_VERSION").to_owned(),
             identifier: "com.samirammar.fetchly".to_owned(),
         },
     )

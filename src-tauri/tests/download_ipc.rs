@@ -899,7 +899,7 @@ async fn app_state_settings_fake_engine_flow_completes_through_command_helpers()
     );
     let info = AppInfo {
         name: "Fetchly".to_owned(),
-        version: "0.1.0".to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
         identifier: "com.samirammar.fetchly".to_owned(),
     };
     let state = AppState::initialize_with(paths, Arc::new(NoopEventEmitter), info)

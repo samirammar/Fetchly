@@ -1,6 +1,6 @@
 [package]
 name = "fetchly-shared"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 description = "Shared Fetchly domain types and DTOs (serde only)"
 publish = false

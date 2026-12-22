@@ -24,7 +24,7 @@ mod tests {
     fn app_info_roundtrips_with_camel_case_fields() {
         let info = AppInfo {
             name: "Fetchly".into(),
-            version: "0.1.0".into(),
+            version: "1.0.0".into(),
             identifier: "com.samirammar.fetchly".into(),
         };
         let value = serde_json::to_value(&info).unwrap();
@@ -32,14 +32,14 @@ mod tests {
             value,
             json!({
                 "name": "Fetchly",
-                "version": "0.1.0",
+                "version": "1.0.0",
                 "identifier": "com.samirammar.fetchly"
             })
         );
 
         let parsed: AppInfo = serde_json::from_value(json!({
             "name": "Fetchly",
-            "version": "0.1.0",
+            "version": "1.0.0",
             "identifier": "com.samirammar.fetchly",
             "extra": true
         }))

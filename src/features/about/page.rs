@@ -818,7 +818,7 @@ mod tests {
         DiagnosticsInfo {
             app: AppInfo {
                 name: "Fetchly".into(),
-                version: "0.1.0".into(),
+                version: "1.0.0".into(),
                 identifier: "com.samirammar.fetchly".into(),
             },
             yt_dlp: fetchly_shared::DiagnosticsEngine {
@@ -835,7 +835,7 @@ mod tests {
             arch: "x86_64".into(),
             os_version: Some("6.8.0".into()),
             webview: Some("WebKitGTK 2.48.5".into()),
-            report: "Fetchly diagnostics\nApp: Fetchly 0.1.0".into(),
+            report: "Fetchly diagnostics\nApp: Fetchly 1.0.0".into(),
         }
     }
 

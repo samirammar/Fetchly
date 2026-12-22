@@ -1484,7 +1484,7 @@ async fn app_state_wires_download_manager_and_does_not_auto_start_jobs_on_restar
     );
     let info = AppInfo {
         name: "Fetchly".to_owned(),
-        version: "0.1.0".to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
         identifier: "com.samirammar.fetchly".to_owned(),
     };
     let emitter_impl = TestEmitter::new();

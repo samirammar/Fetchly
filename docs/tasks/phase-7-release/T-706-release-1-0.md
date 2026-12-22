@@ -3,11 +3,11 @@
 | Field | Value |
 |---|---|
 | Phase | 7 — Testing, Packaging & 1.0 Release |
-| Status | ⬜ Not started |
+| Status | ⛔ Blocked |
 | Estimate | 4–6 hours |
 | Dependencies | T-703, T-704, T-705, T-702 |
 | Priority | Critical |
-| Owner | — |
+| Owner | release subagent (orchestrated by main agent) |
 
 ## Goal
 Prepare the 1.0 release: freeze versions, write release notes, perform final verification of gates/tests/packages, and publish the release on GitHub with its artifacts.
@@ -25,42 +25,82 @@ Prepare the 1.0 release: freeze versions, write release notes, perform final ver
   - Post-1.0 features.
 
 ## Implementation Steps
-1. Bump the version and update changelog/release docs.
-2. Run CI and verify all gates G0–G6 are documented as complete.
-3. Build final packages, verify checksums, and publish the release.
-4. Run a smoke test from published packages and close G7 in PROGRESS.
+1. [x] Bump the version and update changelog/release docs. — Done (version `1.0.0` in all four workspace crates, `Cargo.lock`, and `src-tauri/tauri.conf.json`; new `CHANGELOG.md` + `docs/release-notes-1.0.md`; version-dependent tests/docs updated).
+2. [x] Run CI and verify all gates G0–G6 are documented as complete. — Local equivalents of every `.github/workflows/ci.yml` check passed offline; G0–G6 are documented closed in `docs/PROGRESS.md` (read-only check; G7 remains open). GitHub-hosted CI on a pushed commit is **not runnable here** (no remote/token) and is tracked as a remaining release blocker.
+3. [ ] Build final packages, verify checksums, and publish the release. — **Blocked:** requires a Windows x64 host (MSVC/NSIS/WiX + signing decision) and an Ubuntu 22.04 (glibc 2.35) baseline host to build 1.0.0 Windows/Linux packages, plus a GitHub remote/token to tag `v1.0.0` and publish artifacts with verified SHA-256 checksums. No fake packages, checksums, tags, or releases were created.
+4. [ ] Run a smoke test from published packages and close G7 in PROGRESS. — **Blocked** on steps 2 (pushed-commit CI) and 3 (published packages), clean-machine Windows/Ubuntu QA, and real Tauri/WebView/OS manual QA (including Open Decision #6 Linux production embed origin). G7 remains open.
 
 ## Deliverables
-- Git tag and GitHub release `v1.0.0` with packages and checksums.
-- `CHANGELOG.md` and `docs/release-notes-1.0.md`.
-- Updated `docs/PROGRESS.md` with G7 closed.
+- Git tag and GitHub release `v1.0.0` with packages and checksums. — **Not created (blocked by environment; no remote/token/Windows/Ubuntu baseline hosts).**
+- `CHANGELOG.md` and `docs/release-notes-1.0.md`. — **Created and linked from README; honest unreleased/blocked status, known limitations, verification summary, and remaining release checklist included.**
+- Updated `docs/PROGRESS.md` with G7 closed. — **Not done in T-706 (strict ownership: `docs/PROGRESS.md` is orchestrator-owned); G7 must stay open until blockers clear.**
 
 ## Definition of Done
-- [ ] All implementation steps are completed within the defined scope.
-- [ ] Deliverables exist and are wired together.
-- [ ] Required tests are written and passing.
-- [ ] No new fmt/clippy/typecheck/build errors.
-- [ ] Task status is updated in this file and in `docs/PROGRESS.md`.
-- [ ] Any decision or deviation is recorded in the execution log and decision log.
-- [ ] All gates G0–G7 are documented as complete.
-- [ ] Published packages pass a clean smoke test.
-- [ ] No known blocking defects remain and known limitations are documented in release notes.
+- [ ] All implementation steps are completed within the defined scope. — Steps 1–2 complete; steps 3–4 blocked on external platform hosts/QA credentials (see Blockers).
+- [ ] Deliverables exist and are wired together. — `CHANGELOG.md` and `docs/release-notes-1.0.md` exist and are wired from README; `v1.0.0` tag/GitHub release and G7-closed PROGRESS update are pending release blockers.
+- [x] Required tests are written and passing. — No new release-only tests required; version-dependent app-info/diagnostics expectations updated; all existing shared/core/UI/fake-engine suites pass offline (see Execution Log).
+- [x] No new fmt/clippy/typecheck/build errors. — `cargo fmt --check`, native/WASM clippy, WASM check, `trunk build --offline`, and `csp_config` all pass.
+- [ ] Task status is updated in this file and in `docs/PROGRESS.md`. — This file is set to `⛔ Blocked`; orchestrator must update the `docs/PROGRESS.md` tracking row, dashboard, §8 Blockers, and execution log (subagent may not edit `docs/PROGRESS.md`).
+- [ ] Any decision or deviation is recorded in the execution log and decision log. — Decision summary is recorded in this Execution Log; orchestrator must add the corresponding Decision Log entry (D-059) in `docs/PROGRESS.md`.
+- [ ] All gates G0–G7 are documented as complete. — G0–G6 are documented closed in `docs/PROGRESS.md`; **G7 remains open** pending final packages/CI/manual QA/release.
+- [ ] Published packages pass a clean smoke test. — **Blocked:** no `1.0.0` Windows or Ubuntu-baseline Linux packages exist/published; clean smoke test not run; stale ignored `0.1.0` Fedora bundles must not be used.
+- [x] No known blocking defects remain and known limitations are documented in release notes. — `docs/qa-matrix.md` records no unresolved automated blocking defects; known limitations and environment/release blockers are documented in `CHANGELOG.md` and `docs/release-notes-1.0.md` (real manual QA NOT RUN items remain explicit release blockers, not claimed passed).
 
 ## Testing & Verification
-- Smoke test final packages on Windows and Linux.
-- Verify checksums, tag, and version.
+- Smoke test final packages on Windows and Linux. — **NOT RUN (blocked: no 1.0.0 packages built; no Windows host or Ubuntu 22.04 baseline host, no real Tauri/WebView GUI in headless environment).**
+- Verify checksums, tag, and version. — **Version verified** (`1.0.0` across four crates, `Cargo.lock`, `tauri.conf.json`, `cargo metadata`); **checksums and `v1.0.0` tag NOT created** (no release packages/remote).
 
 ## Expected Files
-- `Cargo.toml`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`
+- `Cargo.toml`, `src-tauri/Cargo.toml`, `crates/shared/Cargo.toml`, `test-support/fake-engine/Cargo.toml`, `Cargo.lock`, `src-tauri/tauri.conf.json`
 - `CHANGELOG.md`
 - `docs/release-notes-1.0.md`
-- `docs/PROGRESS.md`
+- `docs/PROGRESS.md` (orchestrator-owned, not edited by T-706 subagent)
 
 ## Notes & Risks
 - Never publish packages that were not tested on their platform.
 - Be explicit in release notes about the yt-dlp/FFmpeg requirement and legal constraints.
+- Never fabricate packages, checksums, tags, GitHub releases, or test results; existing ignored `0.1.0` Fedora bundles are stale and not release artifacts.
+
+## Blockers
+1. **Windows x64 packaging + QA + signing decision (release blocker):** current host is headless Fedora 44 Linux with no Windows host/VM, no `x86_64-pc-windows-msvc` target/MSVC/Visual Studio Build Tools, no NSIS/WiX tooling, and no code-signing certificate. Windows NSIS/MSI `1.0.0` packages are NOT BUILT and all Windows clean-machine/install/launch/playback/download/uninstall/sign checks are NOT RUN (`WIN NOT RUN`). Needed: Windows x64 build host per `docs/windows-packaging.md` §3, build `Fetchly_1.0.0_x64-setup.exe` + `Fetchly_1.0.0_x64_en-US.msi`, decide/apply real signing or document unsigned SmartScreen warning, record sizes/SHA-256, complete §8 clean-machine checklist, update `docs/qa-matrix.md` §9 Windows columns only with actual evidence.
+2. **Ubuntu 22.04 glibc 2.35 baseline rebuild + smoke (release blocker):** current host is Fedora 44 (glibc 2.43); existing ignored T-704 `0.1.0` `.deb`/AppImage require GLIBC_2.39 and are not runnable on Ubuntu 22.04 (glibc 2.35). No Ubuntu 22.04 baseline host/VM/image was available (docker daemon unavailable; podman has only a postgres image; no system/toolchain installs permitted). Needed: rebuild `Fetchly_1.0.0_amd64.deb` and `Fetchly_1.0.0_amd64.AppImage` on Ubuntu 22.04 (or equivalent oldest supported baseline), inspect metadata/desktop/icons/bundled docs/resources, record sizes/SHA-256, run clean-machine Ubuntu 22.04/24.04 install/launch/core-flow smoke tests, update `docs/qa-matrix.md` Linux columns and `docs/linux-packaging.md`.
+3. **GitHub remote/token/CI/tag/release (blocker):** `git remote -v` is empty, `gh` CLI is not installed, and no GitHub token environment variable is present; no push, GitHub Actions run, `v1.0.0` tag, or GitHub Release was possible. Needed: add a GitHub remote with credentials, push the release commit, confirm `.github/workflows/ci.yml` green on that commit, create `v1.0.0` tag, publish GitHub Release with verified Windows + Ubuntu-baseline Linux artifacts and SHA-256 checksums; then final smoke from published artifacts.
+4. **Real Tauri/WebView/OS manual QA + Open Decision #6 (release blocker/risk):** headless environment cannot run real Tauri/WebView windows or OS integrations. All automated verification is offline fixtures/fake-engine/unit/integration/headless Chrome CDP mocks. Manual real YouTube embedded playback (Linux packaged `tauri://localhost` returns YouTube error 153 — Open Decision #6 unresolved; Windows WebView2 `http://tauri.localhost` expected but unverified), Open on YouTube, embed-disabled fallback, native pickers, clipboard, OS notifications, reveal/delete, local codecs/seeking/fullscreen, RTL/themes/accessibility remain NOT RUN; `docs/qa-matrix.md` §7 must be executed on real Windows and Ubuntu 22.04/24.04 desktops. After all above pass, mark T-706 complete, update `docs/PROGRESS.md` dashboard, and close G7.
 
 ## Execution Log
-- **Started:** —
-- **Completed:** —
-- **Notes/Deviations:** —
+- **Started:** 2026-12-22 (release subagent; wave 7.4; orchestrated by main agent)
+- **Completed:** — (blocked 2026-12-22; release preparation/verification completed within environment limits)
+- **Implementation:**
+  - **Version bump to `1.0.0`:** updated `Cargo.toml` (`fetchly-ui`), `src-tauri/Cargo.toml` (`fetchly`), `crates/shared/Cargo.toml` (`fetchly-shared`), `test-support/fake-engine/Cargo.toml` (`fetchly-fake-engine`), and the top-level `version` field in `src-tauri/tauri.conf.json` to `1.0.0`. Preserved `productName`, `identifier`, CSP/devCsp, capabilities, icons, product/bundle metadata, `bundle.resources`, Linux deb settings, Windows WebView2/NSIS/WiX settings, and `bundle.targets: "all"`. Updated `Cargo.lock` via `cargo check -p fetchly -p fetchly-shared --offline`: only the four workspace package entries changed to `1.0.0`; `cargo metadata --offline --no-deps` confirmed `fetchly`, `fetchly-ui`, `fetchly-shared`, and `fetchly-fake-engine` are `1.0.0`; unrelated lock entries with `0.1.0` versions untouched. No new crates/dependencies.
+  - **Version-dependent tests/fixtures updated:** `src-tauri/src/app/commands/diagnostics.rs` `sample_app()` and report assertions now use `env!("CARGO_PKG_VERSION")` (no stale hardcoded app version; sanitizer fixture updated to `1.0.0`); test `AppInfo` fixtures in `src-tauri/src/app/state.rs` and integration tests (`e2e_flows.rs`, `library_files.rs`, `library_service.rs`, `resume_reconciliation.rs`, `playlist_download.rs`, `playlist_planner.rs`, `single_download_flow.rs`, `download_ipc.rs`, `download_manager.rs`) now use `env!("CARGO_PKG_VERSION")`; shared `app.rs`/`diagnostics.rs` serde fixtures and About page sample fixture updated to `1.0.0`. Production logic unchanged (no behavior changes outside version metadata/tests).
+  - **Release documentation created:** new **`CHANGELOG.md`** with a 1.0.0 section (marked unreleased/publishing blocked, no fabricated release URL/checksum) summarizing all delivered phases/features (Tauri/Leptos/Trunk/SQLite YouTube-only app; shell/routing/themes/RTL; official postMessage embed player; URL parsing/search/metadata/playlist adapters; single + playlist downloads with quality presets/audio M4A; queue/resume/`--continue`/startup reconciliation/artifact cleanup/safe naming; library/`fetchly-media` local playback/reveal/delete; Settings; notifications/aggregation; About/diagnostics; unified safe error taxonomy; rolling sanitized logs; performance polish; offline test infrastructure/CI; packaging/docs/licenses) plus known limitations and out-of-scope backlog (T-801..T-805, live downloads/no bypass/no telemetry, etc.). New **`docs/release-notes-1.0.md`** with highlights, system requirements, unbundled external engine requirement + setup docs link, Linux (`Fetchly_1.0.0_amd64.deb`/`.AppImage`) and Windows (`Fetchly_1.0.0_x64-setup.exe`/`_x64_en-US.msi`) install notes explicitly marked not yet built/published, usage-policy/legal/license links, known limitations/release blockers, exact T-706 verification summary, and the 6-step remaining release checklist before publishing. Verified 89 local markdown links across CHANGELOG/release notes/README/packaging docs/qa-matrix: 0 broken; release-notes anchors resolve.
+  - **Version/artifact references updated in docs (minimal targeted edits; NOT RUN statuses/claims preserved):** `README.md` status blockquote notes `1.0.0` bump and that ignored `0.1.0` T-704 verification bundles are stale/not release artifacts; Linux/Windows expected artifact names and install commands updated `0.1.0` → `1.0.0`; Linux baseline limitation clarified; added CHANGELOG/release-notes links to Documentation list. `docs/windows-packaging.md` config version row, NSIS/MSI headings, expected artifact names/paths, install and signature-verification commands updated to `1.0.0` (Windows NOT RUN/validation sections unchanged). `docs/linux-packaging.md` config version row, expected artifacts/install commands/manual checklist updated to `1.0.0`; historical T-704 `0.1.0` build results/checksums/control-field evidence retained accurately with an explicit stale/not-release/rebuild note. `docs/qa-matrix.md` current version noted `1.0.0` (T-703/T-704 validated at `0.1.0`), T-704 build table marked stale `0.1.0` verification artifacts not to be published, Linux manual install command and expected Windows artifact names updated to `1.0.0`; all `WIN NOT RUN`/`GUI NOT RUN`/NOT RUN statuses and claims preserved. `docs/PROGRESS.md`, other task files, source logic, capabilities/CSP, `.github/**` untouched; no git commit.
+  - **Environment evidence for blockers (no installs/host changes):** host `Linux 7.3.6-200.fc44.x86_64` / Fedora Linux 44 Workstation x86_64, glibc 2.43; `rustc`/`cargo` 1.98.1; Trunk 0.22.2; `cargo tauri --version` `tauri-cli 2.13.1`; `rustup target list --installed` = `wasm32-unknown-unknown`, `x86_64-unknown-linux-gnu` only (no `x86_64-pc-windows-msvc`); `makensis`/`candle`/`light`/`wine` absent; no Windows host/VM/NSIS/WiX/signing cert; `git remote -v` empty; `gh` not found; token env check found no GitHub token (pattern inspected, no secrets printed); docker daemon unavailable, podman images only `docker.io/library/postgres:16-alpine` (no Ubuntu 22.04 glibc 2.35 baseline image/VM); no git tags (`git tag --list` empty). Existing ignored `target/release/bundle/{deb/Fetchly_0.1.0_amd64.deb (7,872,572 B), appimage/Fetchly_0.1.0_amd64.AppImage (109,660,664 B)}` left untouched (stale T-704 Fedora packages); existing `target/release/fetchly` requires `GLIBC_2.39`. Did not run `cargo tauri build` (Fedora packages explicitly invalid for Ubuntu 22.04 baseline); no tag/release/push; no system modifications or toolchain installs.
+- **Files changed/created:**
+  - Modified: `Cargo.toml`, `Cargo.lock`, `src-tauri/Cargo.toml`, `crates/shared/Cargo.toml`, `test-support/fake-engine/Cargo.toml`, `src-tauri/tauri.conf.json`, `src-tauri/src/app/state.rs`, `src-tauri/src/app/commands/diagnostics.rs`, `src-tauri/tests/{e2e_flows,library_files,library_service,resume_reconciliation,playlist_download,playlist_planner,single_download_flow,download_ipc,download_manager}.rs`, `crates/shared/src/{app,diagnostics}.rs`, `src/features/about/page.rs`, `README.md`, `docs/windows-packaging.md`, `docs/linux-packaging.md`, `docs/qa-matrix.md`, `docs/tasks/phase-7-release/T-706-release-1-0.md`.
+  - New: `CHANGELOG.md`, `docs/release-notes-1.0.md`.
+  - Not touched: `docs/PROGRESS.md` (pre-existing orchestrator edit remains; T-706 did not modify it), other task files, `.github/**`, capabilities/CSP, `LICENSE`/`THIRD_PARTY_LICENSES.md`/user-guide/engine-setup/usage-policy, icons. Pre-existing orchestrator edits (`docs/PROGRESS.md`, task-file start header) remain. No git commit.
+- **Validation commands/results (exact, all run sequentially on Fedora 44 host, offline flags):**
+  - `cargo fmt --check` → **PASS** (exit 0).
+  - `cargo test -p fetchly-shared --offline` → **PASS** — 37 passed, 0 failed.
+  - `cargo test -p fetchly-fake-engine --offline` → **PASS** — 38 passed (19 unit + 4 fixtures + 15 scenarios), 0 failed.
+  - `cargo test -p fetchly --offline` → **PASS** — 445 passed = 299 lib/unit + 146 integration, 0 failed (clean standalone run; log `/tmp/opencode/t706-core-tests.log`).
+  - `cargo test -p fetchly-ui --offline` → **PASS** — 258 passed, 0 failed.
+  - `cargo clippy -p fetchly-shared -p fetchly -p fetchly-fake-engine --all-targets --offline -- -D warnings` → **PASS** (exit 0).
+  - `cargo clippy -p fetchly-ui --all-targets --offline -- -D warnings` → **PASS** (exit 0).
+  - `cargo check -p fetchly-ui --target wasm32-unknown-unknown --offline` → **PASS** (exit 0).
+  - `cargo clippy -p fetchly-ui --target wasm32-unknown-unknown --offline -- -D warnings` → **PASS** (exit 0).
+  - `PATH="$HOME/.cache/trunk/wasm-bindgen-0.2.130:$PATH" trunk build --offline` → **PASS** (Trunk 0.22.2, `✅ success`, `dist/` rebuilt).
+  - `cargo test -p fetchly --test csp_config --offline` → **PASS** — 4/4 (production CSP, dev CSP, least-privilege capabilities, opener scope).
+  - JSON parse + Python `jsonschema` 4.26.0 Draft 7 against Tauri CLI 2.13.1 `config.schema.json` → **PASS** — 0 errors; parsed `version=1.0.0`, `identifier=com.samirammar.fetchly`, `productName=Fetchly`.
+  - `cargo tauri info` → **PASS** (exit 0; CLI 2.13.1 loaded/validated config; reports Fedora 44, WebKitGTK 4.1 2.54.3, rsvg2 not installed as pre-existing host state, tauri 2.13.1/tauri-build 2.8.1, CSP/frontendDist/devUrl).
+  - `cargo check -p fetchly -p fetchly-shared --offline` → **PASS** (updated `Cargo.lock`; four workspace packages `1.0.0`).
+  - `cargo metadata --offline --no-deps` → **PASS** — `fetchly-shared 1.0.0`, `fetchly 1.0.0`, `fetchly-fake-engine 1.0.0`, `fetchly-ui 1.0.0`.
+  - `docs/qa-matrix.md` review → no unresolved automated blocking defects documented; manual `WIN NOT RUN`/`GUI NOT RUN`/clean-install items remain explicit release blockers; `docs/PROGRESS.md` read-only check → G0–G6 documented closed, G7 open.
+  - `git status --short`/`git diff --stat` → only intended files modified/created (above) plus pre-existing orchestrator edits (`docs/PROGRESS.md`, task file start header); `git diff -- Cargo.lock` shows only the four workspace package version lines changed.
+- **Deviations / limitations:**
+  - **Task blocked (not completed):** final `1.0.0` package builds/checksums, `v1.0.0` tag/GitHub Release, pushed-commit CI run, clean-machine/package smoke tests, and G7 closure cannot be done in this environment (no Windows host/MSVC/NSIS/WiX/signing cert; no Ubuntu 22.04 glibc 2.35 baseline host; no git remote/gh/token; no real Tauri/WebView GUI). No artifacts/checksums/tags/releases fabricated; stale ignored `0.1.0` Fedora bundles left untouched and explicitly marked stale/unusable for release. Task status set `⛔ Blocked`; G7 remains open; orchestrator to document blockers in `docs/PROGRESS.md` §8, update dashboard/tracking row, and keep G7 open.
+  - `docs/PROGRESS.md` not edited per strict ownership; other task files/T-703/T-704 NOT RUN statuses and `docs/qa-matrix.md` manual NOT RUN claims preserved (only version numbers/artifact names/stale-bundle annotations updated accurately).
+  - `cargo tauri build` deliberately not run for Fedora packages (would take ~10+ min and produce Ubuntu-22.04-incompatible artifacts).
+  - No new crates/dependencies, no source-logic/capabilities/CSP/`.github/**` changes, no system modifications/toolchain installs, no git commit.
+- **Decision summary (orchestrator assigns D-number; no D-number assigned here):** T-706 release preparation/blocker decision: bump all four workspace packages (`fetchly-ui`, `fetchly`, `fetchly-shared`, `fetchly-fake-engine`) and `src-tauri/tauri.conf.json` top-level `version` to `1.0.0` (identifier/productName/CSP/capabilities/icons/bundle Windows+Linux metadata/resources preserved; `Cargo.lock` workspace entries updated only; production behavior unchanged; version-dependent test fixtures/expectations use `env!("CARGO_PKG_VERSION")` or `1.0.0`). Create `CHANGELOG.md` and `docs/release-notes-1.0.md` with full 1.0 feature summary, external yt-dlp/FFmpeg/Deno requirement, usage/legal/license links, known limitations/backlog, exact verification results, and remaining release checklist; update expected `1.0.0` artifact/install references in README and packaging/QA docs while preserving historical T-704 `0.1.0` Fedora build evidence annotated as stale/not release artifacts. Final offline verification passes: `cargo fmt --check`; shared 37; fake-engine 38 (19+4+15); core 445 (299 lib + 146 integration); UI 258; native + UI host/WASM clippy `-D warnings`; WASM check; `trunk build --offline`; `csp_config` 4/4; JSON + Tauri CLI 2.13.1 config schema 0 errors + `cargo tauri info`; version consistency verified. Release remains blocked pending external steps: (1) build/sign/clean-machine QA Windows NSIS/MSI `1.0.0` on Windows x64 host + signing decision and update qa-matrix Windows; (2) rebuild/inspect/checksum/smoke-test Linux `.deb`/AppImage `1.0.0` on Ubuntu 22.04 glibc 2.35 baseline and update qa-matrix/packaging docs; (3) push commit + green GitHub Actions CI + create `v1.0.0` tag + GitHub Release with verified artifacts/checksums; (4) complete real Tauri/WebView/OS manual QA including resolving/accepting Open Decision #6 Linux production embed origin error 153 and verifying Windows WebView2 playback, final smoke from published packages, then close T-706/G7. No packages, checksums, tags, releases, or pass claims fabricated; stale `0.1.0` artifacts untouched/unused; no PROGRESS edit/commit/system changes.

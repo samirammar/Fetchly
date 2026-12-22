@@ -113,7 +113,7 @@ mod tests {
         let info = DiagnosticsInfo {
             app: AppInfo {
                 name: "Fetchly".into(),
-                version: "0.1.0".into(),
+                version: "1.0.0".into(),
                 identifier: "com.samirammar.fetchly".into(),
             },
             yt_dlp: DiagnosticsEngine {
@@ -130,7 +130,7 @@ mod tests {
             arch: "x86_64".into(),
             os_version: Some("6.8.0".into()),
             webview: None,
-            report: "Fetchly diagnostics\nApp: Fetchly 0.1.0".into(),
+            report: "Fetchly diagnostics\nApp: Fetchly 1.0.0".into(),
         };
         let value = serde_json::to_value(&info).unwrap();
         assert_eq!(value["app"]["name"], "Fetchly");
@@ -151,7 +151,7 @@ mod tests {
         let parsed: DiagnosticsInfo = serde_json::from_value(json!({
             "app": {
                 "name": "Fetchly",
-                "version": "0.1.0",
+                "version": "1.0.0",
                 "identifier": "com.samirammar.fetchly"
             },
             "os": "windows",

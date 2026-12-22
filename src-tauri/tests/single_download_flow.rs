@@ -1344,7 +1344,7 @@ async fn completed_flow_persists_across_restart_without_auto_start() {
     );
     let info = AppInfo {
         name: "Fetchly".to_owned(),
-        version: "0.1.0".to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
         identifier: "com.samirammar.fetchly".to_owned(),
     };
     let fake_engine = fake_engine_binary().to_string_lossy().into_owned();

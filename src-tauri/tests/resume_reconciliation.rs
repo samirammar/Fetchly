@@ -99,7 +99,7 @@ fn test_paths(root: &Path) -> AppPaths {
 fn test_app_info() -> AppInfo {
     AppInfo {
         name: "Fetchly".to_owned(),
-        version: "0.1.0".to_owned(),
+        version: env!("CARGO_PKG_VERSION").to_owned(),
         identifier: "com.samirammar.fetchly".to_owned(),
     }
 }

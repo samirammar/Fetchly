@@ -845,7 +845,7 @@ mod tests {
     fn sample_app() -> AppInfo {
         AppInfo {
             name: "Fetchly".into(),
-            version: "0.1.0".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
             identifier: "com.samirammar.fetchly".into(),
         }
     }
@@ -917,7 +917,7 @@ mod tests {
     fn build_diagnostics_sanitizes_paths_usernames_secrets_and_bounds_report() {
         let app = AppInfo {
             name: "Fetchly".into(),
-            version: "0.1.0 /home/alice/secret token=abc".into(),
+            version: "1.0.0 /home/alice/secret token=abc".into(),
             identifier: "com.samirammar.fetchly".into(),
         };
         let status = EngineStatus {
@@ -1079,7 +1079,10 @@ mod tests {
             report: String::new(),
         };
         let report = format_diagnostics_report(&full);
-        assert!(report.contains("App: Fetchly 0.1.0 (com.samirammar.fetchly)"));
+        assert!(report.contains(&format!(
+            "App: Fetchly {} (com.samirammar.fetchly)",
+            env!("CARGO_PKG_VERSION")
+        )));
         assert!(report.contains("WebView: unavailable"));
         assert!(report.contains("FFmpeg: missing"));
     }
@@ -1101,7 +1104,10 @@ mod tests {
         assert_eq!(info.arch, "x86_64");
         assert_eq!(info.os_version.as_deref(), Some("6.8.0-test"));
         assert_eq!(info.webview.as_deref(), Some("WebKitGTK 2.48.5"));
-        assert!(info.report.contains("App: Fetchly 0.1.0"));
+        assert!(
+            info.report
+                .contains(&format!("App: Fetchly {}", env!("CARGO_PKG_VERSION")))
+        );
         assert!(info.report.contains("yt-dlp: missing"));
         assert!(!info.report.contains("alice"));
         assert!(!info.report.contains("/home/"));

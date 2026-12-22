@@ -271,7 +271,7 @@ inspection used temporary directories under `/tmp/opencode`.
 
 **Configuration (`src-tauri/tauri.conf.json`):** product name `Fetchly` (UI and
 packaging consistency; Linux resource dir becomes `/usr/lib/Fetchly`), version
-`0.1.0` (T-706 bumps to `1.0.0`), identifier `com.samirammar.fetchly` unchanged,
+`0.1.0` at T-704 verification (T-706 bumped it to `1.0.0`), identifier `com.samirammar.fetchly` unchanged,
 window title `Fetchly`, CSP/devCsp and capabilities untouched, category `Video`,
 short/long descriptions, copyright, MIT license + `../LICENSE` license file,
 publisher, `bundle.resources` mapping the five About documents to their exact
@@ -286,7 +286,13 @@ GStreamer local-playback plugins (`gstreamer1.0-plugins-base`,
 referenced icons exist and were validated (32/128/256 PNG + `.ico`/`.icns`; no
 icon files changed).
 
-**Build results:**
+**Build results (stale pre-release `0.1.0` verification artifacts):**
+
+> These packages were built while the workspace version was `0.1.0`. T-706
+> bumped the version to `1.0.0`; the ignored `target/` copies of these `0.1.0`
+> bundles are stale, not 1.0 release artifacts, and must not be published. Final
+> `1.0.0` `.deb`/AppImage packages must be rebuilt on the Ubuntu 22.04 baseline
+> and re-inspected/re-recorded here before release.
 
 | Command | Result | Artifact | Size | SHA-256 |
 |---|---|---|---|---|
@@ -344,7 +350,7 @@ clean full rerun passed 445/445. No Rust source changed in T-704; this is a
 pre-existing timing race and a follow-up test-hardening item.
 
 **Manual checks NOT RUN (deferred to T-706/manual QA):** clean Ubuntu
-22.04/24.04 install via `apt install ./Fetchly_0.1.0_amd64.deb`, desktop launch,
+22.04/24.04 install via `apt install ./Fetchly_1.0.0_amd64.deb`, desktop launch,
 packaged About documentation buttons in a real Tauri window, WebKitGTK embedded
 YouTube playback (Open Decision #6 error 153 remains unchanged), short real
 download, local `<video>`/M4A playback/seeking/fullscreen, OS
@@ -392,7 +398,7 @@ changes were made.
   §6.
 - `bundle.targets` remains `"all"`; Windows builds select formats with
   `cargo tauri build --bundles nsis,msi` on a Windows host. Product name
-  `Fetchly`, version `0.1.0` (T-706 bumps to `1.0.0`), identifier
+  `Fetchly`, version `0.1.0` at T-703 validation (T-706 bumped it to `1.0.0`), identifier
   `com.samirammar.fetchly`, publisher/descriptions/copyright/MIT license +
   `../LICENSE`, CSP/capabilities, and the six bundled About resources
   (`docs/user-guide.md`, `docs/usage-policy.md`, `docs/engine-setup.md`,
@@ -424,8 +430,8 @@ concurrently with a lightweight status command failed
 rerun passed 445/445. No Rust source changed in T-703; pre-existing timing
 sensitivity, follow-up test hardening outside T-703 scope.
 
-**Expected Windows artifacts (NOT BUILT):** `Fetchly_0.1.0_x64-setup.exe`
-(NSIS) and `Fetchly_0.1.0_x64_en-US.msi` (MSI) under
+**Expected Windows artifacts (NOT BUILT; release version `1.0.0`):**
+`Fetchly_1.0.0_x64-setup.exe` (NSIS) and `Fetchly_1.0.0_x64_en-US.msi` (MSI) under
 `target/release/bundle/{nsis,msi}/` in this workspace (or
 `src-tauri/target/release/bundle/{nsis,msi}/` in a standalone Tauri layout).
 

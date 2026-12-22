@@ -23,7 +23,7 @@ T-704/T-705 and adds Windows-specific settings under `bundle.windows`:
 | Field | Value | Purpose |
 |---|---|---|
 | `productName` | `Fetchly` | Window title, installer display name, installation folder (`Fetchly`), WiX `Product Name`. |
-| `version` | `0.1.0` | Kept for T-703; T-706 bumps the release version (e.g. `1.0.0`). WiX requires numeric `major.minor.patch[.build]`. |
+| `version` | `1.0.0` | Release version (bumped from `0.1.0` in T-706). WiX requires numeric `major.minor.patch[.build]`. |
 | `identifier` | `com.samirammar.fetchly` | Stable app data/log directory identity and MSI/bundle identifier. |
 | `bundle.targets` | `"all"` | Cross-platform target selection (unchanged from T-704). On Windows, build with `--bundles nsis,msi` (see §4). |
 | `bundle.publisher` | `Fetchly contributors` | WiX `Manufacturer` / NSIS publisher metadata. |
@@ -117,7 +117,7 @@ Tauri's `WebviewInstallMode` enum supports `skip`, `downloadBootstrapper`,
 - `silent: true` matches Tauri's default and avoids an extra WebView2 prompt;
   the NSIS/WiX scripts pass `/silent` to Microsoft's bootstrapper.
 
-### NSIS installer (`Fetchly_0.1.0_x64-setup.exe`)
+### NSIS installer (`Fetchly_1.0.0_x64-setup.exe`)
 
 | Setting | Value | Rationale |
 |---|---|---|
@@ -132,7 +132,7 @@ The NSIS installer creates the Start Menu shortcut, registers the uninstaller
 and application metadata, and supports the standard Tauri uninstall flow.
 Installing and uninstalling do **not** delete user downloads or app data.
 
-### WiX MSI installer (`Fetchly_0.1.0_x64_en-US.msi`)
+### WiX MSI installer (`Fetchly_1.0.0_x64_en-US.msi`)
 
 | Setting | Value | Rationale |
 |---|---|---|
@@ -195,21 +195,21 @@ selects both native Windows targets (plain `cargo tauri build` on Windows also
 selects both native Windows targets, while on Linux the same flag selects
 Linux formats).
 
-Expected artifacts for version `0.1.0` on x64 (confirmed from
+Expected artifacts for version `1.0.0` on x64 (confirmed from
 `tauri-bundler` 2.11.1 naming logic, **not yet produced**):
 
-- NSIS: `Fetchly_0.1.0_x64-setup.exe`
-- MSI: `Fetchly_0.1.0_x64_en-US.msi` (because `wix.language` is `en-US`)
+- NSIS: `Fetchly_1.0.0_x64-setup.exe`
+- MSI: `Fetchly_1.0.0_x64_en-US.msi` (because `wix.language` is `en-US`)
 
 They are written under the Cargo target directory's `release/bundle/`:
 
 - In this Cargo workspace (target directory at the repository root):
-  - `target/release/bundle/nsis/Fetchly_0.1.0_x64-setup.exe`
-  - `target/release/bundle/msi/Fetchly_0.1.0_x64_en-US.msi`
+  - `target/release/bundle/nsis/Fetchly_1.0.0_x64-setup.exe`
+  - `target/release/bundle/msi/Fetchly_1.0.0_x64_en-US.msi`
 - Equivalent layout when the Cargo target directory is inside `src-tauri/`
   (standalone Tauri project convention):
-  - `src-tauri/target/release/bundle/nsis/Fetchly_0.1.0_x64-setup.exe`
-  - `src-tauri/target/release/bundle/msi/Fetchly_0.1.0_x64_en-US.msi`
+  - `src-tauri/target/release/bundle/nsis/Fetchly_1.0.0_x64-setup.exe`
+  - `src-tauri/target/release/bundle/msi/Fetchly_1.0.0_x64_en-US.msi`
 
 Record the final artifact names, sizes, and SHA-256 hashes on the Windows build
 host for the release record; no Windows artifacts exist from this headless
@@ -219,7 +219,7 @@ Linux environment.
 
 ### NSIS (recommended per-user installer, no admin required)
 
-- Run `Fetchly_0.1.0_x64-setup.exe` and follow the wizard (license page,
+- Run `Fetchly_1.0.0_x64-setup.exe` and follow the wizard (license page,
   install directory). Default install location: `%LOCALAPPDATA%\Fetchly`.
 - A Start Menu shortcut named **Fetchly** is created; the app is registered in
   Windows Settings > Apps for the current user.
@@ -231,11 +231,11 @@ Linux environment.
 
 ### MSI (per-machine, requires administrator)
 
-- Install with `msiexec /i Fetchly_0.1.0_x64_en-US.msi` (or double-click the
+- Install with `msiexec /i Fetchly_1.0.0_x64_en-US.msi` (or double-click the
   MSI and approve UAC). Default install location: `C:\Program Files\Fetchly`.
 - Creates the Start Menu shortcut and a standard Windows Installer entry.
 - Uninstall through Windows Settings > Apps or
-  `msiexec /x Fetchly_0.1.0_x64_en-US.msi`. User downloads and app data are
+  `msiexec /x Fetchly_1.0.0_x64_en-US.msi`. User downloads and app data are
   left in place.
 
 ### Runtime data locations on Windows
@@ -299,7 +299,7 @@ config):
   the NSIS/MSI outputs (and NSIS plugins/uninstaller where applicable); test
   the full signing flow on Windows.
 - After signing, verify with PowerShell:
-  `Get-AuthenticodeSignature .\Fetchly_0.1.0_x64-setup.exe | Format-List Status,StatusMessage,SignerCertificate`
+  `Get-AuthenticodeSignature .\Fetchly_1.0.0_x64-setup.exe | Format-List Status,StatusMessage,SignerCertificate`
   and `signtool verify /pa /all <file>` for both the NSIS and MSI artifacts;
   expected status is `Valid` (unsigned builds report `NotSigned`).
 - The certificate itself, its password, and any HSM credentials must never be

@@ -15,10 +15,13 @@ Built with **Tauri 2** (Rust core) + **Leptos 0.8** (CSR Rust/WASM) + **Trunk**
 > smoke checks: settings, bilingual English/Arabic UI with RTL, accessibility
 > and keyboard shortcuts, notifications, About & Diagnostics, local rolling
 > logs, and library/local playback are in place. Phase 7 (testing, packaging,
-> 1.0 release) is in progress: Linux `.deb` and AppImage packages build and
-> their contents and bundled documentation resources were inspected in the
-> headless authoring environment (see
-> [docs/linux-packaging.md](docs/linux-packaging.md)); the Windows bundle
+> 1.0 release) is in progress: the workspace and bundle version is `1.0.0`
+> (bumped from `0.1.0` in T-706), and release preparation (changelog, release
+> notes, offline verification) is done. Linux `.deb` and AppImage packages
+> built during T-704 at `0.1.0` and their contents/bundled documentation
+> resources were inspected in the headless authoring environment (see
+> [docs/linux-packaging.md](docs/linux-packaging.md)); those ignored `0.1.0`
+> artifacts are stale verification builds and must not be released. The Windows bundle
 > configuration and documentation are in place (see
 > [docs/windows-packaging.md](docs/windows-packaging.md)), but Windows
 > NSIS/MSI packages were **not** built or verified in this headless Linux
@@ -169,22 +172,22 @@ configuration is used for Windows packaging (see
 select formats with `--bundles`: the full Linux `"all"` expansion also includes
 `rpm` and `pacman`, which require `rpmbuild`/`makepkg` on the build host.
 
-Expected artifacts for version `0.1.0` on x86_64:
+Expected artifacts for version `1.0.0` on x86_64:
 
-- `target/release/bundle/deb/Fetchly_0.1.0_amd64.deb`
-- `target/release/bundle/appimage/Fetchly_0.1.0_amd64.AppImage`
+- `target/release/bundle/deb/Fetchly_1.0.0_amd64.deb`
+- `target/release/bundle/appimage/Fetchly_1.0.0_amd64.AppImage`
 
 **Install and run:**
 
 ```bash
 # Debian/Ubuntu package (apt resolves declared dependencies)
-sudo apt install ./target/release/bundle/deb/Fetchly_0.1.0_amd64.deb
+sudo apt install ./target/release/bundle/deb/Fetchly_1.0.0_amd64.deb
 fetchly                  # or launch Fetchly from the desktop menu
 sudo apt remove fetchly
 
 # AppImage (no system install)
-chmod +x target/release/bundle/appimage/Fetchly_0.1.0_amd64.AppImage
-./target/release/bundle/appimage/Fetchly_0.1.0_amd64.AppImage
+chmod +x target/release/bundle/appimage/Fetchly_1.0.0_amd64.AppImage
+./target/release/bundle/appimage/Fetchly_1.0.0_amd64.AppImage
 ```
 
 The `.deb` depends on `xdg-utils` (opening links, logs, and documents) plus
@@ -280,24 +283,24 @@ config stays cross-platform; on Windows pass `--bundles nsis,msi` to select
 both native installer targets explicitly. Tauri runs `trunk build` and the
 release build (LTO), so a cold build takes several minutes.
 
-Expected artifacts for version `0.1.0` on x64 (not produced in the headless
+Expected artifacts for version `1.0.0` on x64 (not produced in the headless
 Linux authoring environment):
 
 - In this Cargo workspace (target directory at the repository root):
-  - `target/release/bundle/nsis/Fetchly_0.1.0_x64-setup.exe`
-  - `target/release/bundle/msi/Fetchly_0.1.0_x64_en-US.msi`
+  - `target/release/bundle/nsis/Fetchly_1.0.0_x64-setup.exe`
+  - `target/release/bundle/msi/Fetchly_1.0.0_x64_en-US.msi`
 - Equivalent path in a standalone `src-tauri`-only Tauri layout:
-  - `src-tauri/target/release/bundle/nsis/Fetchly_0.1.0_x64-setup.exe`
-  - `src-tauri/target/release/bundle/msi/Fetchly_0.1.0_x64_en-US.msi`
+  - `src-tauri/target/release/bundle/nsis/Fetchly_1.0.0_x64-setup.exe`
+  - `src-tauri/target/release/bundle/msi/Fetchly_1.0.0_x64_en-US.msi`
 
 **Install and run:**
 
 ```powershell
 # NSIS per-user installer (no admin needed; installs to %LOCALAPPDATA%\Fetchly)
-.\target\release\bundle\nsis\Fetchly_0.1.0_x64-setup.exe
+.\target\release\bundle\nsis\Fetchly_1.0.0_x64-setup.exe
 
 # MSI per-machine installer (requires administrator elevation)
-msiexec /i .\target\release\bundle\msi\Fetchly_0.1.0_x64_en-US.msi
+msiexec /i .\target\release\bundle\msi\Fetchly_1.0.0_x64_en-US.msi
 ```
 
 Uninstall through **Windows Settings > Apps** (search for Fetchly) or the
@@ -460,9 +463,11 @@ from the browser when you choose **Open on YouTube**.
   [docs/windows-packaging.md](docs/windows-packaging.md). Never treat an
   unsigned package as signed.
 - **Linux release build baseline:** the T-704 verification packages were built
-  on Fedora 44 and require glibc 2.39 (Ubuntu 24.04+); rebuild release packages
-  on Ubuntu 22.04 (glibc 2.35) or an equivalent oldest supported baseline
-  before publishing 1.0 Linux artifacts for Ubuntu 22.04+.
+  on Fedora 44 at pre-release version `0.1.0` and require glibc 2.39
+  (Ubuntu 24.04+); they are stale verification artifacts and not 1.0 release
+  packages. Rebuild final `1.0.0` packages on Ubuntu 22.04 (glibc 2.35) or an
+  equivalent oldest supported baseline before publishing 1.0 Linux artifacts
+  for Ubuntu 22.04+.
 - **yt-dlp JS runtime:** recent `yt-dlp` warns when no supported JavaScript
   runtime is found; install Deno on `PATH` for full format availability.
   Fetchly does not separately detect/display this warning.
@@ -485,6 +490,11 @@ For full details and the current execution status, see
 
 ## Documentation
 
+- [CHANGELOG.md](CHANGELOG.md) — release history, 1.0.0 feature summary, and
+  known limitations
+- [docs/release-notes-1.0.md](docs/release-notes-1.0.md) — Fetchly 1.0 release
+  notes, install/engine requirements, verification status, and remaining
+  release checklist (platform packaging/QA blockers)
 - [docs/user-guide.md](docs/user-guide.md) — step-by-step usage: search, watch,
   single/playlist download, queue, library, settings, About/diagnostics,
   notifications, privacy, troubleshooting, known issues
