@@ -1190,6 +1190,13 @@ pub(super) fn opened_folder_notice(title: Option<&str>) -> String {
     }
 }
 
+pub(super) fn opened_player_notice(title: Option<&str>) -> String {
+    match title {
+        Some(title) => format!("Opened \"{title}\" in the system video player."),
+        None => "Opened in the system video player.".to_string(),
+    }
+}
+
 pub(super) fn removed_notice(title: &str) -> String {
     format!("Removed \"{title}\" from your library.")
 }

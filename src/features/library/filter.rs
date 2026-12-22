@@ -545,6 +545,7 @@ pub fn delete_dialog_copy(item: &LibraryItem) -> DeleteDialogCopy {
 /// transitions and duplicate-click rejection can be unit-tested).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PendingActions {
+    play: BTreeSet<String>,
     reveal: BTreeSet<String>,
     delete: BTreeSet<String>,
 }
@@ -553,6 +554,26 @@ impl PendingActions {
     /// Creates empty pending sets.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Marks opening the item in the system video player pending. Rejects empty
+    /// IDs and any action already in flight for that item.
+    pub fn begin_play(&mut self, item_id: &str) -> bool {
+        if item_id.is_empty() || self.is_any_pending(item_id) {
+            return false;
+        }
+        self.play.insert(item_id.to_owned());
+        true
+    }
+
+    /// Clears play pending for an item.
+    pub fn finish_play(&mut self, item_id: &str) -> bool {
+        self.play.remove(item_id)
+    }
+
+    /// Whether opening in the system video player is pending for the item.
+    pub fn is_play_pending(&self, item_id: &str) -> bool {
+        self.play.contains(item_id)
     }
 
     /// Marks reveal pending for an item. Rejects empty IDs and any action
@@ -597,12 +618,14 @@ impl PendingActions {
 
     /// Whether any action is pending for the item.
     pub fn is_any_pending(&self, item_id: &str) -> bool {
-        self.is_reveal_pending(item_id) || self.is_delete_pending(item_id)
+        self.is_play_pending(item_id)
+            || self.is_reveal_pending(item_id)
+            || self.is_delete_pending(item_id)
     }
 
-    /// Whether any reveal/delete action is pending for any item.
+    /// Whether any play/reveal/delete action is pending for any item.
     pub fn has_any(&self) -> bool {
-        !self.reveal.is_empty() || !self.delete.is_empty()
+        !self.play.is_empty() || !self.reveal.is_empty() || !self.delete.is_empty()
     }
 }
 
@@ -1098,8 +1121,22 @@ mod tests {
     fn pending_actions_track_reveal_and_delete_per_item() {
         let mut pending = PendingActions::new();
         assert!(!pending.has_any());
+        assert!(!pending.begin_play(""));
         assert!(!pending.begin_reveal(""));
         assert!(!pending.begin_delete(""));
+
+        assert!(pending.begin_play("p"));
+        assert!(pending.is_play_pending("p"));
+        assert!(pending.is_any_pending("p"));
+        assert!(pending.has_any());
+        assert!(!pending.begin_play("p"), "duplicate play rejected");
+        assert!(
+            !pending.begin_reveal("p"),
+            "reveal blocked while play pending"
+        );
+        assert!(pending.finish_play("p"));
+        assert!(!pending.finish_play("p"));
+        assert!(!pending.has_any());
 
         assert!(pending.begin_reveal("a"));
         assert!(pending.is_reveal_pending("a"));

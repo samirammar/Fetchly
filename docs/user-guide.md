@@ -463,7 +463,7 @@ Fetchly **never starts or resumes downloads automatically on launch**.
 
 ---
 
-## 8. Library and local playback
+## 8. Library and system playback
 
 Every verified completed download is added automatically to the **Library**.
 The page refreshes automatically when a download completes (or use
@@ -486,8 +486,12 @@ The page refreshes automatically when a download completes (or use
 
 ### Item actions
 
-- **Play** (available items only) opens the local player inline on the page.
-  **Play** is disabled for missing items.
+- **Play** (available items only) opens the downloaded file in your operating
+  system's default video player (for example the default player associated
+  with `.mp4`/`.webm`/`.m4a` files). The file is **not** played inside Fetchly.
+  Fetchly validates the library record and file path inside the download root
+  and asks the OS to launch its default player; the UI sends only the record
+  ID, never a filesystem path. **Play** is disabled for missing items.
 - **Open folder** reveals the verified downloaded file in your operating
   system's file manager (available items only). Missing items disable it.
 - **Delete** opens a confirmation dialog:
@@ -503,36 +507,29 @@ The page refreshes automatically when a download completes (or use
 Changing the download folder in Settings does **not** move existing files;
 the library keeps pointing at existing files until you remove them.
 
-### Local player
+### Playing a library item
 
-Playing a library item opens the inline **Local player**:
+Pressing **Play** on an available item launches the **operating system's
+default media player** with the verified downloaded file:
 
-- The core resolves the playback URL from the **library record ID** (never a
-  filesystem path) through the validated `library_media_url` command: on Linux
-  it points to the app's tokenized loopback HTTP media endpoint
-  (`http://127.0.0.1:<port>/media/<token>/item/<id>`, required because
-  WebKitGTK's GStreamer media backend cannot stream from custom URI schemes);
-  on Windows it uses `http://fetchly-media.localhost/item/<id>`; on other Unix
-  targets it uses `fetchly-media://localhost/item/<id>`. Both the custom
-  protocol and the loopback server accept library records only, validate
-  download-root containment on every request, and support HTTP Range so seeking
-  does not load the whole file into memory. The player never accepts file paths
-  from the UI and is offline-capable.
-- Controls: **Play/Pause**, seek timeline, time display, **Mute/Unmute**,
-  volume slider, and **Fullscreen** when the platform webview supports it.
-  Keyboard shortcuts `Space`, `ArrowLeft`, `ArrowRight`, and `M` work while
-  the player is ready and not inside a form control.
-- **Back to library** / **Close player** closes the player and returns to the
-  grid. Choosing **Play** on another item switches the player to that item.
-- Error states: **File missing** (explains the file is gone and offers a way
-  back; no destructive action here), **Item not found**, invalid ID, media
-  decode/read errors, and load errors. Errors never expose raw browser or
-  path details.
-- Playback support depends on the codecs supported by your platform's
-  webview. Fetchly prefers H.264/AAC MP4 for video and M4A for audio, and
-  supports MP4/M4V (`video/mp4`), M4A (`audio/mp4`), and WebM (`video/webm`)
-  through the media protocol; other formats aren't converted. WebM playback
-  depends on the webview's codecs.
+- The UI calls `library_play(itemId)` with only the **library record ID** (never
+  a filesystem path). The core loads the record, verifies that the recorded
+  path is lexically and canonically inside the effective download root and
+  resolves to a regular non-symlink file, then opens that validated path with
+  the OS default application through the opener plugin's Rust API (no broad
+  opener path permission is given to the WebView).
+- Playback controls, supported codecs, subtitles, window behavior, and
+  fullscreen are provided by your installed system video player, not by
+  Fetchly. If no application is associated with the file type, the system
+  player refuses to launch, or permissions deny the launch, Fetchly shows a
+  safe dismissible error banner instead of raw OS details.
+- **Play** is disabled for missing items; if the file disappears after the
+  library was loaded, the core returns a safe not-found error and the banner
+  explains the failure. Restore or move the file and press **Refresh** in the
+  Library, or use **Remove record**.
+- The UI shows a brief success notice (for example “Opened 'Title' in the
+  system video player.”) and keeps the Library usable. No video is embedded or
+  streamed inside the Library page.
 
 ---
 
@@ -664,8 +661,8 @@ The **About** page (`#/about`) contains:
   - Nothing is uploaded or sent automatically. If copying or opening fails,
     safe error messages and Retry/dismiss controls appear.
 - **Keyboard shortcuts:** a localized list of the playback shortcuts from the
-  active shortcut metadata (Space, arrow keys, M; applies to Watch and
-  Library players).
+  active shortcut metadata (Space, arrow keys, M; applies to the Watch
+  player).
 - **Documentation:** buttons that open local documents in your system's
   default viewer (nothing is fetched from the internet):
   - **User guide** — `docs/user-guide.md` (this page)
@@ -756,10 +753,10 @@ reference. Summary:
 
 | Action | Keys | Works on |
 |---|---|---|
-| Play / Pause | `Space` | Watch player, Library player |
-| Seek backward 5 seconds | `ArrowLeft` | Watch player, Library player |
-| Seek forward 5 seconds | `ArrowRight` | Watch player, Library player |
-| Mute / Unmute | `M` | Watch player, Library player |
+| Play / Pause | `Space` | Watch player |
+| Seek backward 5 seconds | `ArrowLeft` | Watch player |
+| Seek forward 5 seconds | `ArrowRight` | Watch player |
+| Mute / Unmute | `M` | Watch player |
 
 Shortcuts are ignored while typing in inputs/textareas/selects/contenteditable
 elements or when focus is on a button/link, when `Ctrl`/`Alt`/`Meta` is held
@@ -876,8 +873,9 @@ Common cases:
 | Message / symptom | What to do |
 |---|---|
 | Item shows **Missing** | The file was moved/deleted outside Fetchly. **Open folder** and **Play** are disabled; use **Remove record** to clean the library entry. |
-| **Can't play this file** / **This file format isn't supported** | The file may be damaged or use a codec the platform webview can't decode. Try MP4 (H.264/AAC) quality presets; on Linux, ensure GStreamer codec plugins are installed. |
-| **File missing** in local player | The file disappeared after opening the player; return to the library and remove the record or restore the file. |
+| **Play** doesn't open anything / no video player appears | Fetchly hands the verified file to the operating system's default application. Check that a default video player is associated with the file type (for example `.mp4`) and try **Open folder** to open it manually. |
+| **Play** shows a permission/not-found error | The file may have disappeared or the system denied launching the player. Press **Refresh** in the Library, restore the file, or check file permissions; errors never include raw paths. |
+| The system player can't play the codec | Codec support is determined by the external player you have installed, not by Fetchly. Try another player or codec support; Fetchly does not transcode library files. |
 | **Delete** seems to do nothing / fails | Check permissions on the file and folder; missing files can only be removed from the library record, not deleted again. |
 | **Open folder** fails | The OS file manager/opener refused; check permissions or open the download folder manually. |
 

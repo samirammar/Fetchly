@@ -18,8 +18,12 @@
 //!   dismissible `ErrorBanner`.
 //!
 //! ## Actions and safety
-//! - Open folder calls `library_reveal(itemId)` for Available items only;
-//!   Missing items explain why Play/Open folder are disabled.
+//! - **Play** calls `library_play(itemId)` for Available items only and opens
+//!   the verified local file in the operating system's default video player
+//!   (path validation and OS launch happen in the core; no filesystem path is
+//!   ever sent from the UI). Missing items explain why Play/Open folder are
+//!   disabled.
+//! - Open folder calls `library_reveal(itemId)` for Available items only.
 //! - Delete always opens the shared accessible `Modal` first. Available items
 //!   warn that the file is permanently deleted from disk and removed from the
 //!   library (cannot be undone); Missing items explain that only the library
@@ -28,15 +32,6 @@
 //! - `library_delete(itemId, deleteFile)` receives only the record ID and boolean;
 //!   errors render safe localized `ErrorCode` copy, never raw paths/details, and
 //!   `file_path` is never placed in the DOM.
-//!
-//! ## Local playback (T-504)
-//! Play buttons select an Available item ID into `selected_play_id`. The
-//! dedicated `section.library-player-region` with `data-library-player-region`
-//! and `data-item-id` renders `<LocalPlayer library_item_id=item_id
-//! on_close=close_player/>`; `close_player` clears the selection and returns to
-//! the library grid. Missing items stay unplayable, selecting another item
-//! switches the player to the new ID, and the player itself streams through the
-//! `fetchly-media://` protocol by record ID only (no paths or `asset:`).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,7 +49,8 @@ use crate::components::{
 use crate::features::downloads::store::EventSubscriptionSlot;
 use crate::i18n::{
     MessageKey, delete_aria, deleted_notice, download_actions_aria, error_action, error_message,
-    open_folder_aria, opened_folder_notice, play_aria, removed_notice, show_more_label, t,
+    open_folder_aria, opened_folder_notice, opened_player_notice, play_aria, removed_notice,
+    show_more_label, t,
 };
 use crate::ipc::{self, DownloadEvent, DownloadEventSubscription};
 use crate::state::settings::language_signal;
@@ -67,7 +63,6 @@ use super::filter::{
     library_visible_window, playlist_badge_label_in, playlist_options, quality_label_in,
     status_wire,
 };
-use super::player::LocalPlayer;
 
 /// Dictionary key for the heading of the delete/remove confirmation dialog.
 pub const DELETE_MODAL_TITLE: MessageKey = MessageKey::LibraryDeleteModalTitle;
@@ -101,6 +96,7 @@ struct LibraryBannerError {
 /// is resolved in the current UI language at render time.
 #[derive(Debug, Clone, PartialEq)]
 enum LibraryNotice {
+    OpenedPlayer(Option<String>),
     OpenedFolder(Option<String>),
     Removed(Option<String>),
     Deleted(Option<String>),
@@ -138,7 +134,6 @@ struct LibraryContext {
     delete_target: RwSignal<Option<LibraryItem>>,
     banner_error: RwSignal<Option<LibraryBannerError>>,
     action_notice: RwSignal<Option<LibraryNotice>>,
-    selected_play_id: RwSignal<Option<String>>,
 }
 
 /// Attempts to install the download-event subscription. Failures are
@@ -311,7 +306,6 @@ fn LibraryItemCard(
     item_id: String,
     items: RwSignal<Vec<LibraryItem>>,
     pending: RwSignal<PendingActions>,
-    selected_play_id: RwSignal<Option<String>>,
     on_play: UnsyncCallback<String>,
     on_reveal: UnsyncCallback<String>,
     on_request_delete: UnsyncCallback<String>,
@@ -373,14 +367,6 @@ fn LibraryItemCard(
             .unwrap_or(LibraryItemStatus::Available)
     });
     let has_facts = Memo::new(move |_| size.get().is_some() || date.get().is_some());
-    let playing = {
-        let item_id = item_id.clone();
-        Memo::new(move |_| {
-            selected_play_id.with(|selected| selected.as_deref() == Some(item_id.as_str()))
-                && !missing.get()
-        })
-    };
-
     let play_click = {
         let item_id = item_id.clone();
         UnsyncCallback::<()>::new(move |()| on_play.run(item_id.clone()))
@@ -400,7 +386,6 @@ fn LibraryItemCard(
             role="listitem"
             data-item-id=item_id
             data-status=move || status_wire(status.get())
-            data-playing=move || playing.get().to_string()
         >
             <div class="library-card-head">
                 <div class="library-card-heading">
@@ -517,6 +502,7 @@ fn LibraryItemCard(
                 let current_id = current.id.clone();
                 let pending_state = pending.get();
                 let busy = pending_state.is_any_pending(&current_id);
+                let playing = pending_state.is_play_pending(&current_id);
                 let revealing = pending_state.is_reveal_pending(&current_id);
                 let deleting = pending_state.is_delete_pending(&current_id);
                 let missing_now = is_missing(&current);
@@ -552,6 +538,7 @@ fn LibraryItemCard(
                                 variant=ButtonVariant::Primary
                                 size=ButtonSize::Small
                                 disabled=missing_now || busy
+                                loading=playing
                                 aria_label=play_signal
                                 on_click=play_click
                             >
@@ -597,7 +584,6 @@ pub fn LibraryPage() -> impl IntoView {
     let delete_target = RwSignal::new(Option::<LibraryItem>::None);
     let banner_error = RwSignal::new(Option::<LibraryBannerError>::None);
     let action_notice = RwSignal::new(Option::<LibraryNotice>::None);
-    let selected_play_id = RwSignal::new(Option::<String>::None);
     let query = RwSignal::new(String::new());
     let selected_playlist = RwSignal::new(Option::<String>::None);
     let visible_count = RwSignal::new(LIBRARY_ITEM_CHUNK_SIZE);
@@ -613,7 +599,6 @@ pub fn LibraryPage() -> impl IntoView {
         delete_target,
         banner_error,
         action_notice,
-        selected_play_id,
     };
 
     let subscription_slot: SubscriptionSlot =
@@ -665,17 +650,48 @@ pub fn LibraryPage() -> impl IntoView {
         start_refresh(ctx, subscription_slot, Arc::clone(&refresh_mounted));
     });
 
+    let play_mounted = Arc::clone(&mounted);
     let on_play = UnsyncCallback::<String>::new(move |item_id: String| {
-        let available = ctx
+        let Some(playable) = ctx
             .items
             .get_untracked()
-            .iter()
-            .any(|item| item.id == item_id && item.status == LibraryItemStatus::Available);
-        if available {
-            ctx.selected_play_id.set(Some(item_id));
-            ctx.banner_error.set(None);
-            ctx.action_notice.set(None);
+            .into_iter()
+            .find(|item| item.id == item_id && item.status == LibraryItemStatus::Available)
+        else {
+            return;
+        };
+        let mut begun = false;
+        ctx.pending.update(|pending| {
+            begun = pending.begin_play(&item_id);
+        });
+        if !begun {
+            return;
         }
+        let title = notice_title(&playable);
+        let mounted = Arc::clone(&play_mounted);
+        spawn_local(async move {
+            let result = ipc::library_play(&item_id).await;
+            if !mounted.load(Ordering::Relaxed) {
+                return;
+            }
+            ctx.pending.update(|pending| {
+                pending.finish_play(&item_id);
+            });
+            match result {
+                Ok(()) => {
+                    ctx.banner_error.set(None);
+                    ctx.action_notice
+                        .set(Some(LibraryNotice::OpenedPlayer(title)));
+                }
+                Err(error) => {
+                    ctx.action_notice.set(None);
+                    ctx.banner_error.set(Some(LibraryBannerError {
+                        title: LIBRARY_ACTION_ERROR_TITLE,
+                        error,
+                    }));
+                }
+            }
+        });
     });
 
     let reveal_mounted = Arc::clone(&mounted);
@@ -778,9 +794,6 @@ pub fn LibraryPage() -> impl IntoView {
                 Ok(()) => {
                     ctx.items
                         .update(|items| items.retain(|item| item.id != target_id));
-                    if ctx.selected_play_id.get_untracked().as_deref() == Some(target_id.as_str()) {
-                        ctx.selected_play_id.set(None);
-                    }
                     ctx.banner_error.set(None);
                     ctx.action_notice.set(Some(if was_missing {
                         LibraryNotice::Removed(target_title)
@@ -806,7 +819,6 @@ pub fn LibraryPage() -> impl IntoView {
     let clear_query = UnsyncCallback::<()>::new(move |()| query.set(String::new()));
     let dismiss_banner = UnsyncCallback::<()>::new(move |()| ctx.banner_error.set(None));
     let dismiss_notice = UnsyncCallback::<()>::new(move |()| ctx.action_notice.set(None));
-    let close_player = UnsyncCallback::<()>::new(move |()| ctx.selected_play_id.set(None));
 
     let options = Memo::new(move |_| items.with(|items| playlist_options(items)));
     let filtered_ids = Memo::new(move |_| {
@@ -835,16 +847,6 @@ pub fn LibraryPage() -> impl IntoView {
     };
     let active_filters =
         Memo::new(move |_| has_active_filters(&query.get(), selected_playlist.get().as_deref()));
-    let selected_playable_id = Memo::new(move |_| {
-        let selected = selected_play_id.get()?;
-        items.with(|items| {
-            items
-                .iter()
-                .any(|item| item.id == selected && item.status == LibraryItemStatus::Available)
-                .then_some(selected)
-        })
-    });
-    let player_open = Memo::new(move |_| selected_playable_id.get().is_some());
     view! {
         <div class="page library-page">
             <header class="page-header">
@@ -880,6 +882,9 @@ pub fn LibraryPage() -> impl IntoView {
                     .get()
                     .map(|notice| {
                         let message = match notice {
+                            LibraryNotice::OpenedPlayer(title) => {
+                                opened_player_notice(current_language, title.as_deref())
+                            }
                             LibraryNotice::OpenedFolder(title) => {
                                 opened_folder_notice(current_language, title.as_deref())
                             }
@@ -1175,31 +1180,6 @@ pub fn LibraryPage() -> impl IntoView {
                             </section>
 
                             {move || {
-                                player_open
-                                    .get()
-                                    .then(|| {
-                                        let player_item_id = Signal::derive(move || {
-                                            selected_playable_id.get().unwrap_or_default()
-                                        });
-                                        view! {
-                                            <section
-                                                class="card library-player-region"
-                                                data-library-player-region="true"
-                                                data-item-id=move || {
-                                                    selected_playable_id.get().unwrap_or_default()
-                                                }
-                                                aria-label=t(current_language, MessageKey::LibraryLocalPlayerAria)
-                                            >
-                                                <LocalPlayer
-                                                    library_item_id=player_item_id
-                                                    on_close=close_player
-                                                />
-                                            </section>
-                                        }
-                                    })
-                            }}
-
-                            {move || {
                                 if total_count.get() == 0 {
                                     view! {
                                         <div class="card library-empty-card">
@@ -1253,7 +1233,6 @@ pub fn LibraryPage() -> impl IntoView {
                                                                 item_id=item_id
                                                                 items=items
                                                                 pending=pending
-                                                                selected_play_id=selected_play_id
                                                                 on_play=on_play
                                                                 on_reveal=on_reveal
                                                                 on_request_delete=on_request_delete

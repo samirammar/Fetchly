@@ -8,6 +8,8 @@
 //! - `library_verify` with no arguments
 //! - `library_remove_record` with `{ "itemId": "<uuid>" }`
 //! - `library_reveal` with `{ "itemId": "<uuid>" }`
+//! - `library_play` with `{ "itemId": "<uuid>" }` opening the verified file in
+//!   the operating system's default video player
 //! - `library_delete` with `{ "itemId": "<uuid>", "deleteFile": true|false }`
 //! - `library_media_url` with `{ "itemId": "<uuid>" }` returning the core-owned
 //!   playback URL (Linux loopback HTTP or the platform-mapped local protocol)
@@ -31,6 +33,9 @@ pub const COMMAND_LIBRARY_REMOVE_RECORD: &str = "library_remove_record";
 /// Tauri command name: reveal a library file in the OS file manager
 /// (`library_reveal`).
 pub const COMMAND_LIBRARY_REVEAL: &str = "library_reveal";
+/// Tauri command name: open a library file in the OS default video player
+/// (`library_play`).
+pub const COMMAND_LIBRARY_PLAY: &str = "library_play";
 /// Tauri command name: delete a library record and optionally its file
 /// (`library_delete`).
 pub const COMMAND_LIBRARY_DELETE: &str = "library_delete";
@@ -72,6 +77,14 @@ pub fn library_remove_record_args(item_id: &str) -> serde_json::Value {
 /// Only the record ID is sent; the core resolves and validates the stored
 /// file path itself.
 pub fn library_reveal_args(item_id: &str) -> serde_json::Value {
+    serde_json::json!({ "itemId": item_id })
+}
+
+/// Builds the argument object for `library_play`.
+///
+/// Only the record ID is sent; the core resolves the stored path, validates it
+/// inside the download root, and launches the system default video player.
+pub fn library_play_args(item_id: &str) -> serde_json::Value {
     serde_json::json!({ "itemId": item_id })
 }
 
@@ -122,6 +135,12 @@ pub async fn library_remove_record(item_id: &str) -> Result<(), ApiError> {
     .await
 }
 
+/// Invokes `library_play` to open the verified library file in the operating
+/// system's default video player. Only the library record ID is sent.
+pub async fn library_play(item_id: &str) -> Result<(), ApiError> {
+    invoke_unit(COMMAND_LIBRARY_PLAY, Some(library_play_args(item_id))).await
+}
+
 /// Invokes `library_reveal` to reveal the record's verified file in the OS
 /// file manager (path validation and OS reveal happen in the core).
 pub async fn library_reveal(item_id: &str) -> Result<(), ApiError> {
@@ -165,6 +184,7 @@ mod tests {
         assert_eq!(COMMAND_LIBRARY_VERIFY, "library_verify");
         assert_eq!(COMMAND_LIBRARY_REMOVE_RECORD, "library_remove_record");
         assert_eq!(COMMAND_LIBRARY_REVEAL, "library_reveal");
+        assert_eq!(COMMAND_LIBRARY_PLAY, "library_play");
         assert_eq!(COMMAND_LIBRARY_DELETE, "library_delete");
         assert_eq!(COMMAND_LIBRARY_MEDIA_URL, "library_media_url");
     }
@@ -206,6 +226,7 @@ mod tests {
         let id = "11111111-1111-4111-8111-111111111111";
         for args in [
             library_remove_record_args(id),
+            library_play_args(id),
             library_reveal_args(id),
             library_media_url_args(id),
         ] {
@@ -268,6 +289,12 @@ mod tests {
         match reveal.as_mut().poll(&mut context) {
             Poll::Ready(Err(error)) => assert_eq!(error.code, ErrorCode::Internal),
             _ => panic!("native library_reveal stub must fail immediately"),
+        }
+
+        let mut play = std::pin::pin!(library_play(id));
+        match play.as_mut().poll(&mut context) {
+            Poll::Ready(Err(error)) => assert_eq!(error.code, ErrorCode::Internal),
+            _ => panic!("native library_play stub must fail immediately"),
         }
 
         let mut delete = std::pin::pin!(library_delete(id, true));

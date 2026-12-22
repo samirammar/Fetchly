@@ -1137,6 +1137,13 @@ pub(super) fn opened_folder_notice(title: Option<&str>) -> String {
     }
 }
 
+pub(super) fn opened_player_notice(title: Option<&str>) -> String {
+    match title {
+        Some(title) => format!("تم فتح «{title}» في مشغّل الفيديو الخاص بالنظام."),
+        None => "تم الفتح في مشغّل الفيديو الخاص بالنظام.".to_string(),
+    }
+}
+
 pub(super) fn removed_notice(title: &str) -> String {
     format!("تمت إزالة «{title}» من مكتبتك.")
 }

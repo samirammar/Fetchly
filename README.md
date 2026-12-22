@@ -133,13 +133,11 @@ Download all `1.0.0` assets from
   running jobs become Paused; nothing auto-starts), and `--continue` resume.
 - **Library:** completed downloads indexed automatically with search (title/
   channel), playlist filter showing stored playlist titles (ID fallback), card
-  playlist-title badges, missing-file badges, refresh/verify, **Open folder**,
-  confirmed **Delete** (file permanently or record-only when missing), and an
-  inline local `<video>` player streaming by library record ID with HTTP Range
-  support and keyboard controls (core `library_media_url`: Linux tokenized
-  `127.0.0.1` loopback HTTP media server because WebKitGTK cannot stream
-  custom schemes; Windows `http://fetchly-media.localhost` / other
-  `fetchly-media://` custom protocol).
+  playlist-title badges, missing-file badges, refresh/verify, **Play** (opens
+  the verified file in the operating system's default video player; the UI
+  sends only the library record ID and the core validates containment before
+  launching), **Open folder**, and confirmed **Delete** (file permanently or
+  record-only when missing).
 - **Settings:** optional **YouTube account** card (official Google/YouTube
   sign-in window for authorized private/membership viewing/downloading,
   disconnect clears local browsing data), sidebar account card with

@@ -21,7 +21,7 @@ use tauri::State;
 
 use crate::app::state::AppState;
 use crate::media_protocol::{MediaEndpoint, media_url_for_endpoint};
-use crate::services::{FileRevealer, LibraryFiles, OpenerRevealer};
+use crate::services::{FileOpener, FileRevealer, LibraryFiles, OpenerFileOpener, OpenerRevealer};
 
 /// Tauri command name: list/search/filter library records (`library_list`).
 pub const COMMAND_LIBRARY_LIST: &str = "library_list";
@@ -32,6 +32,9 @@ pub const COMMAND_LIBRARY_REMOVE_RECORD: &str = "library_remove_record";
 /// Tauri command name: reveal a library file in the OS file manager
 /// (`library_reveal`).
 pub const COMMAND_LIBRARY_REVEAL: &str = "library_reveal";
+/// Tauri command name: open a library file in the OS default video player
+/// (`library_play`).
+pub const COMMAND_LIBRARY_PLAY: &str = "library_play";
 /// Tauri command name: delete a library record and optionally its file
 /// (`library_delete`).
 pub const COMMAND_LIBRARY_DELETE: &str = "library_delete";
@@ -143,6 +146,29 @@ pub async fn reveal_library_item_with(
         .map_err(ApiError::from)
 }
 
+/// Testable helper: validates the record ID, verifies the recorded path is a
+/// regular file inside the effective download root, and opens it with the
+/// injected system-player opener.
+pub async fn play_library_item_with(
+    state: &AppState,
+    item_id: &str,
+    opener: Arc<dyn FileOpener>,
+) -> Result<(), ApiError> {
+    validate_library_item_id(item_id)?;
+    let root = effective_download_root(state).await?;
+    LibraryFiles::with_opener(state.pool().clone(), root, opener)
+        .open_with_default_player(item_id)
+        .await
+        .map_err(ApiError::from)
+}
+
+/// Testable helper: validates the record ID and opens the verified file in the
+/// OS default video player through the production opener plugin Rust API (no
+/// UI opener path capability).
+pub async fn play_library_item(state: &AppState, item_id: &str) -> Result<(), ApiError> {
+    play_library_item_with(state, item_id, Arc::new(OpenerFileOpener)).await
+}
+
 /// Testable helper: validates the record ID and reveals the verified file
 /// through the production opener plugin Rust API (no UI opener capability).
 pub async fn reveal_library_item(state: &AppState, item_id: &str) -> Result<(), ApiError> {
@@ -163,6 +189,14 @@ pub async fn delete_library_item(
         .delete(item_id, delete_file)
         .await
         .map_err(ApiError::from)
+}
+
+/// Opens a library item's verified file in the OS default video player. The UI
+/// sends only the record ID; path validation and the OS launch happen in the
+/// core with no broadened opener capability.
+#[tauri::command]
+pub async fn library_play(state: State<'_, AppState>, item_id: String) -> Result<(), ApiError> {
+    play_library_item(state.inner(), &item_id).await
 }
 
 /// Reveals a library item's verified file inside the effective download root
@@ -227,12 +261,37 @@ mod tests {
     use crate::repositories::{
         DownloadsRepository, LibraryRepository, SqliteDownloadsRepository, SqliteLibraryRepository,
     };
-    use crate::services::RevealError;
+    use crate::services::{OpenError, RevealError};
 
     async fn test_state() -> AppState {
         AppState::in_memory_for_tests(Arc::new(NoopEventEmitter))
             .await
             .expect("in-memory app state")
+    }
+
+    #[derive(Default)]
+    struct RecordingOpener {
+        opened: Mutex<Vec<PathBuf>>,
+    }
+
+    impl RecordingOpener {
+        fn new() -> Arc<Self> {
+            Arc::new(Self::default())
+        }
+
+        fn opened_paths(&self) -> Vec<PathBuf> {
+            self.opened.lock().expect("opened lock").clone()
+        }
+    }
+
+    impl FileOpener for RecordingOpener {
+        fn open_with_default_player(&self, path: &Path) -> Result<(), OpenError> {
+            self.opened
+                .lock()
+                .expect("opened lock")
+                .push(path.to_path_buf());
+            Ok(())
+        }
     }
 
     #[derive(Default)]
@@ -287,6 +346,7 @@ mod tests {
         assert_eq!(COMMAND_LIBRARY_REMOVE_RECORD, "library_remove_record");
         assert_eq!(COMMAND_LIBRARY_REVEAL, "library_reveal");
         assert_eq!(COMMAND_LIBRARY_DELETE, "library_delete");
+        assert_eq!(COMMAND_LIBRARY_PLAY, "library_play");
     }
 
     #[test]
@@ -549,6 +609,79 @@ mod tests {
         assert_eq!(error.code, ErrorCode::InvalidInput);
 
         let _ = std::fs::remove_dir_all(&temp_root);
+        state.pool().close().await;
+    }
+
+    #[tokio::test]
+    async fn play_helper_opens_only_verified_contained_files_in_system_player() {
+        let state = test_state().await;
+        let temp_root = std::env::temp_dir().join(format!("fetchly-t505-play-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&temp_root).expect("create temp root");
+        state
+            .settings()
+            .update(&SettingsPatch {
+                download_dir: Some(Some(temp_root.to_string_lossy().into_owned())),
+                ..SettingsPatch::default()
+            })
+            .await
+            .expect("configure download root");
+
+        let repo = SqliteLibraryRepository::new(state.pool().clone());
+        let file = temp_root.join("lecture.mp4");
+        std::fs::write(&file, b"media bytes").expect("write media");
+        let item = sample_library_item(&Uuid::new_v4().to_string(), &file);
+        repo.insert(&item).await.expect("insert item");
+        let outside_dir =
+            std::env::temp_dir().join(format!("fetchly-t505-outside-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&outside_dir).expect("create outside");
+        let outside = outside_dir.join("secret.mp4");
+        std::fs::write(&outside, b"outside").expect("write outside");
+        let outside_item = sample_library_item(&Uuid::new_v4().to_string(), &outside);
+        repo.insert(&outside_item)
+            .await
+            .expect("insert outside item");
+
+        let opener = RecordingOpener::new();
+        play_library_item_with(&state, &item.id, opener.clone())
+            .await
+            .expect("open item in system player");
+        assert_eq!(
+            opener.opened_paths(),
+            vec![std::fs::canonicalize(&file).expect("canonical file")]
+        );
+
+        let error = play_library_item_with(&state, "not-a-uuid", opener.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("item_id: invalid library item ID")
+        );
+
+        let missing_id = Uuid::new_v4().to_string();
+        let error = play_library_item_with(&state, &missing_id, opener.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::NotFound);
+
+        // Path outside the configured root is rejected before any OS launch.
+        let error = play_library_item_with(&state, &outside_item.id, opener.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::PathOutsideRoot);
+        assert_eq!(opener.opened_paths().len(), 1);
+
+        // Missing file after indexing is rejected before reaching the opener.
+        std::fs::remove_file(&file).expect("remove file");
+        let error = play_library_item_with(&state, &item.id, opener.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::NotFound);
+        assert_eq!(opener.opened_paths().len(), 1);
+
+        let _ = std::fs::remove_dir_all(&temp_root);
+        let _ = std::fs::remove_dir_all(&outside_dir);
         state.pool().close().await;
     }
 }

@@ -25,7 +25,8 @@ pub use engine_manager::{
     InvalidPathReason, YT_DLP_BINARY_NAME,
 };
 pub use library_files::{
-    FileRevealer, LibraryFiles, LibraryFilesError, OpenerRevealer, RevealError,
+    FileOpener, FileRevealer, LibraryFiles, LibraryFilesError, OpenError, OpenerFileOpener,
+    OpenerRevealer, RevealError,
 };
 pub use library_service::{
     LibraryService, LibraryServiceError, MAX_LIBRARY_ID_BYTES, MAX_LIBRARY_QUERY_CHARS,

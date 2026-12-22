@@ -241,6 +241,7 @@ pub fn run() {
             library_commands::library_remove_record,
             library_commands::library_reveal,
             library_commands::library_delete,
+            library_commands::library_play,
             library_commands::library_media_url,
         ])
         .build(context)

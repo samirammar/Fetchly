@@ -22,8 +22,8 @@ use crate::domain::youtube_url::YouTubeUrlError;
 use crate::errors::classify::classify_process_error;
 use crate::services::{
     DownloadManagerError, DuplicateReason, EngineError, LibraryFilesError, LibraryServiceError,
-    OutputPlannerError, PlaylistDownloadError, PlaylistPlanError, RevealError, SettingsError,
-    YouTubeAuthError,
+    OpenError, OutputPlannerError, PlaylistDownloadError, PlaylistPlanError, RevealError,
+    SettingsError, YouTubeAuthError,
 };
 
 fn duplicate_download_api_error(reason: DuplicateReason) -> ApiError {
@@ -451,6 +451,18 @@ impl From<LibraryFilesError> for ApiError {
                     RevealError::Failed => ("failed", ErrorCode::Internal),
                 };
                 tracing::warn!(reason, "library file reveal failed");
+                ApiError::new(code)
+            }
+            LibraryFilesError::OpenFailed(open_error) => {
+                let (reason, code) = match open_error {
+                    OpenError::PermissionDenied => {
+                        ("permission_denied", ErrorCode::PermissionDenied)
+                    }
+                    OpenError::NotFound => ("not_found", ErrorCode::NotFound),
+                    OpenError::Unsupported => ("unsupported", ErrorCode::Internal),
+                    OpenError::Failed => ("failed", ErrorCode::Internal),
+                };
+                tracing::warn!(reason, "library file system-player open failed");
                 ApiError::new(code)
             }
             LibraryFilesError::FileIo => {
@@ -1516,6 +1528,20 @@ mod tests {
             (RevealError::Failed, ErrorCode::Internal),
         ] {
             let error: ApiError = LibraryFilesError::RevealFailed(reveal_error).into();
+            assert_eq!(error.code, expected_code);
+            assert_eq!(error.details, None);
+            let serialized = serde_json::to_string(&error).unwrap();
+            assert!(!serialized.contains("/secret"));
+            assert!(!serialized.contains("sqlite"));
+        }
+
+        for (open_error, expected_code) in [
+            (OpenError::PermissionDenied, ErrorCode::PermissionDenied),
+            (OpenError::NotFound, ErrorCode::NotFound),
+            (OpenError::Unsupported, ErrorCode::Internal),
+            (OpenError::Failed, ErrorCode::Internal),
+        ] {
+            let error: ApiError = LibraryFilesError::OpenFailed(open_error).into();
             assert_eq!(error.code, expected_code);
             assert_eq!(error.details, None);
             let serialized = serde_json::to_string(&error).unwrap();

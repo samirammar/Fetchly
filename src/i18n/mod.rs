@@ -1724,6 +1724,7 @@ localized_str!(play_aria(title: &str, missing: bool));
 localized_str!(open_folder_aria(title: &str, missing: bool));
 localized_str!(delete_aria(title: &str, missing: bool));
 localized_str!(opened_folder_notice(title: Option<&str>));
+localized_str!(opened_player_notice(title: Option<&str>));
 localized_str!(removed_notice(title: &str));
 localized_str!(deleted_notice(title: &str));
 localized_str!(local_player_video_aria(title: &str));

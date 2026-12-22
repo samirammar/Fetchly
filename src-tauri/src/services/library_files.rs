@@ -1,8 +1,16 @@
-//! Safe local library file operations (T-505): reveal in folder and delete.
+//! Safe local library file operations (T-505): reveal in folder, open in the
+//! system default player, and delete.
 //!
-//! [`LibraryFiles`] performs the two destructive/OS-facing library actions
-//! behind strict path containment and explicit user intent:
+//! [`LibraryFiles`] performs OS-facing library actions behind strict path
+//! containment and explicit user intent:
 //!
+//! - **Open in system player** (`open_with_default_player`): fetches the
+//!   library record by ID, verifies that its recorded path is lexically and
+//!   canonically contained inside the effective download root and resolves to
+//!   a regular non-symlink file, then delegates to a [`FileOpener`]. Production
+//!   uses the opener plugin's Rust API ([`OpenerFileOpener`] ->
+//!   `tauri_plugin_opener::open_path`) directly in the core, so the UI never
+//!   needs opener path capabilities and paths never leave the core.
 //! - **Reveal** (`reveal`): fetches the library record by ID, verifies that its
 //!   recorded path is lexically and canonically contained inside the effective
 //!   download root and resolves to a regular non-symlink file, then delegates
@@ -69,6 +77,71 @@ impl RevealError {
             Self::Unsupported => "unsupported",
             Self::Failed => "failed",
         }
+    }
+}
+
+/// Safe failure categories reported when opening a file in the system's
+/// default media player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum OpenError {
+    /// The OS denied access to launch the default player for the file.
+    #[error("permission denied")]
+    PermissionDenied,
+    /// The file disappeared before it could be opened.
+    #[error("file not found")]
+    NotFound,
+    /// Opening with the system default player is not supported here.
+    #[error("not supported on this platform")]
+    Unsupported,
+    /// Any other opener failure (never includes paths or system text).
+    #[error("open failed")]
+    Failed,
+}
+
+impl OpenError {
+    /// Stable, non-sensitive category for sanitized logs.
+    pub const fn category(self) -> &'static str {
+        match self {
+            Self::PermissionDenied => "permission_denied",
+            Self::NotFound => "not_found",
+            Self::Unsupported => "unsupported",
+            Self::Failed => "failed",
+        }
+    }
+}
+
+/// Abstraction over launching the OS default application for a local file.
+///
+/// Production uses [`OpenerFileOpener`]; tests inject a recorder/failure double
+/// so no test launches a real external player.
+pub trait FileOpener: Send + Sync {
+    /// Opens the validated canonical file path with the system default player.
+    fn open_with_default_player(&self, path: &Path) -> Result<(), OpenError>;
+}
+
+/// Production file opener backed by the opener plugin's Rust API.
+///
+/// Calling the plugin API directly from the core keeps the Tauri capability set
+/// at least privilege: the WebView has no `opener:allow-open-path` permission
+/// for arbitrary files.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OpenerFileOpener;
+
+impl FileOpener for OpenerFileOpener {
+    fn open_with_default_player(&self, path: &Path) -> Result<(), OpenError> {
+        match tauri_plugin_opener::open_path(path, None::<&str>) {
+            Ok(()) => Ok(()),
+            Err(error) => Err(classify_open_opener_error(&error)),
+        }
+    }
+}
+
+fn classify_open_opener_error(error: &tauri_plugin_opener::Error) -> OpenError {
+    match classify_opener_error(error) {
+        RevealError::PermissionDenied => OpenError::PermissionDenied,
+        RevealError::NotFound => OpenError::NotFound,
+        RevealError::Unsupported => OpenError::Unsupported,
+        RevealError::Failed => OpenError::Failed,
     }
 }
 
@@ -140,6 +213,9 @@ pub enum LibraryFilesError {
     /// The OS reveal action failed with a safe category.
     #[error("file reveal failed: {0}")]
     RevealFailed(RevealError),
+    /// The OS default-player launch failed with a safe category.
+    #[error("file open failed: {0}")]
+    OpenFailed(OpenError),
     /// An unexpected filesystem operation failed (no raw path included).
     #[error("library file operation failed")]
     FileIo,
@@ -157,6 +233,7 @@ impl LibraryFilesError {
             Self::PathOutsideRoot => "path_outside_root",
             Self::PermissionDenied => "permission_denied",
             Self::RevealFailed(_) => "reveal_failed",
+            Self::OpenFailed(_) => "open_failed",
             Self::FileIo => "file_io",
             Self::Database(_) => "database",
         }
@@ -170,6 +247,7 @@ pub struct LibraryFiles {
     repo: SqliteLibraryRepository,
     root: PathBuf,
     revealer: Arc<dyn FileRevealer>,
+    opener: Arc<dyn FileOpener>,
 }
 
 impl std::fmt::Debug for LibraryFiles {
@@ -188,7 +266,12 @@ impl LibraryFiles {
     /// `AppPaths::resolve_download_dir` before constructing the service; tests
     /// may pass any temporary root.
     pub fn new(pool: SqlitePool, root: impl Into<PathBuf>) -> Self {
-        Self::with_revealer(pool, root, Arc::new(OpenerRevealer))
+        Self::with_revealer_and_opener(
+            pool,
+            root,
+            Arc::new(OpenerRevealer),
+            Arc::new(OpenerFileOpener),
+        )
     }
 
     /// Creates a service with an injected revealer implementation.
@@ -197,10 +280,30 @@ impl LibraryFiles {
         root: impl Into<PathBuf>,
         revealer: Arc<dyn FileRevealer>,
     ) -> Self {
+        Self::with_revealer_and_opener(pool, root, revealer, Arc::new(OpenerFileOpener))
+    }
+
+    /// Creates a service with an injected system-player opener implementation.
+    pub fn with_opener(
+        pool: SqlitePool,
+        root: impl Into<PathBuf>,
+        opener: Arc<dyn FileOpener>,
+    ) -> Self {
+        Self::with_revealer_and_opener(pool, root, Arc::new(OpenerRevealer), opener)
+    }
+
+    /// Creates a service with injected revealer and opener implementations.
+    pub fn with_revealer_and_opener(
+        pool: SqlitePool,
+        root: impl Into<PathBuf>,
+        revealer: Arc<dyn FileRevealer>,
+        opener: Arc<dyn FileOpener>,
+    ) -> Self {
         Self {
             repo: SqliteLibraryRepository::new(pool),
             root: root.into(),
             revealer,
+            opener,
         }
     }
 
@@ -214,6 +317,7 @@ impl LibraryFiles {
             repo,
             root: root.into(),
             revealer,
+            opener: Arc::new(OpenerFileOpener),
         }
     }
 
@@ -262,6 +366,45 @@ impl LibraryFiles {
                     "library file reveal failed"
                 );
                 Err(LibraryFilesError::RevealFailed(reveal_error))
+            }
+        }
+    }
+
+    /// Opens a library item's verified file in the OS default media player.
+    ///
+    /// The record must exist and its recorded path must pass lexical +
+    /// canonical containment inside the configured root and resolve to an
+    /// existing regular non-symlink file. Missing files return
+    /// [`LibraryFilesError::NotFound`].
+    pub async fn open_with_default_player(&self, item_id: &str) -> Result<(), LibraryFilesError> {
+        validate_item_id(item_id)?;
+        let item = self
+            .repo
+            .get(item_id)
+            .await?
+            .ok_or(LibraryFilesError::NotFound)?;
+
+        let canonical_path = match verify_contained_file(&self.root, &item.file_path) {
+            Ok(path) => path,
+            Err(error) => return Err(log_and_map_path_error(error, "library_play")),
+        };
+
+        match self.opener.open_with_default_player(&canonical_path) {
+            Ok(()) => {
+                tracing::info!(
+                    operation = "library_play",
+                    outcome = "opened",
+                    "library file opened in system player"
+                );
+                Ok(())
+            }
+            Err(open_error) => {
+                tracing::warn!(
+                    operation = "library_play",
+                    reason = open_error.category(),
+                    "library file system-player open failed"
+                );
+                Err(LibraryFilesError::OpenFailed(open_error))
             }
         }
     }
@@ -633,6 +776,42 @@ mod tests {
         }
     }
 
+    #[derive(Default)]
+    struct RecordingOpener {
+        opened: Mutex<Vec<PathBuf>>,
+        error: Option<OpenError>,
+    }
+
+    impl RecordingOpener {
+        fn new() -> Arc<Self> {
+            Arc::new(Self::default())
+        }
+
+        fn failing(error: OpenError) -> Arc<Self> {
+            Arc::new(Self {
+                opened: Mutex::new(Vec::new()),
+                error: Some(error),
+            })
+        }
+
+        fn opened_paths(&self) -> Vec<PathBuf> {
+            self.opened.lock().expect("opened lock").clone()
+        }
+    }
+
+    impl FileOpener for RecordingOpener {
+        fn open_with_default_player(&self, path: &Path) -> Result<(), OpenError> {
+            if let Some(error) = self.error {
+                return Err(error);
+            }
+            self.opened
+                .lock()
+                .expect("opened lock")
+                .push(path.to_path_buf());
+            Ok(())
+        }
+    }
+
     fn sample_item(id: &str, file_path: &Path) -> LibraryItem {
         LibraryItem {
             id: id.to_owned(),
@@ -886,6 +1065,85 @@ mod tests {
             );
             let error = failing.reveal(&id).await.unwrap_err();
             assert_eq!(error.kind(), expected_kind);
+            assert_eq!(failure.category(), expected_code);
+            let serialized = error.to_string();
+            assert!(!serialized.contains(root.to_string_lossy().as_ref()));
+            assert!(!serialized.contains(&id));
+        }
+
+        pool.close().await;
+    }
+
+    #[tokio::test]
+    async fn service_opens_only_verified_contained_files_in_system_player() {
+        let pool = initialize_in_memory().await.expect("in-memory db");
+        let repo = SqliteLibraryRepository::new(pool.clone());
+        let temp = TempDir::new("play");
+        let root = temp.path().join("downloads");
+        fs::create_dir_all(&root).expect("create root");
+        let file = root.join("Example [dQw4w9WgXcQ].mp4");
+        fs::write(&file, b"media").expect("write file");
+        let canonical_file = fs::canonicalize(&file).expect("canonical file");
+
+        let id = Uuid::new_v4().to_string();
+        repo.insert(&sample_item(&id, &file))
+            .await
+            .expect("insert item");
+
+        let opener = RecordingOpener::new();
+        let service = LibraryFiles::with_opener(pool.clone(), root.clone(), opener.clone());
+        service
+            .open_with_default_player(&id)
+            .await
+            .expect("open valid file");
+        assert_eq!(opener.opened_paths(), vec![canonical_file]);
+
+        // Unknown record, missing file, and outside-root paths never reach the opener.
+        let missing_id = Uuid::new_v4().to_string();
+        assert!(matches!(
+            service.open_with_default_player(&missing_id).await,
+            Err(LibraryFilesError::NotFound)
+        ));
+        let missing_file_id = Uuid::new_v4().to_string();
+        repo.insert(&sample_item(&missing_file_id, &root.join("absent.mp4")))
+            .await
+            .expect("insert missing item");
+        assert!(matches!(
+            service.open_with_default_player(&missing_file_id).await,
+            Err(LibraryFilesError::NotFound)
+        ));
+        let outside_dir = temp.path().join("outside");
+        fs::create_dir_all(&outside_dir).expect("create outside");
+        let outside_file = outside_dir.join("secret.mp4");
+        fs::write(&outside_file, b"secret").expect("write outside");
+        let outside_id = Uuid::new_v4().to_string();
+        repo.insert(&sample_item(&outside_id, &outside_file))
+            .await
+            .expect("insert outside item");
+        assert!(matches!(
+            service.open_with_default_player(&outside_id).await,
+            Err(LibraryFilesError::PathOutsideRoot)
+        ));
+        assert_eq!(
+            opener.opened_paths().len(),
+            1,
+            "rejected items must not call the opener"
+        );
+
+        // Opener failures surface only as safe categories.
+        for (failure, expected_code) in [
+            (OpenError::PermissionDenied, "permission_denied"),
+            (OpenError::NotFound, "not_found"),
+            (OpenError::Unsupported, "unsupported"),
+            (OpenError::Failed, "failed"),
+        ] {
+            let failing = LibraryFiles::with_opener(
+                pool.clone(),
+                root.clone(),
+                RecordingOpener::failing(failure),
+            );
+            let error = failing.open_with_default_player(&id).await.unwrap_err();
+            assert_eq!(error.kind(), "open_failed");
             assert_eq!(failure.category(), expected_code);
             let serialized = error.to_string();
             assert!(!serialized.contains(root.to_string_lossy().as_ref()));
