@@ -1560,6 +1560,8 @@ async fn run_job_engine(
     ));
     // Try without cookies first so signed-in users keep normal public
     // downloads even without an authenticated-extraction JavaScript runtime.
+    // Retry once with the app session for private/membership/paywalled media
+    // or anonymous-client extraction/network failures that cookies can fix.
     let mut result = adapter
         .download_with_events(
             request.clone(),
@@ -1570,7 +1572,11 @@ async fn run_job_engine(
     let needs_auth = matches!(
         &result,
         Err(DownloadEngineError::EngineFailed {
-            code: ErrorCode::VideoPrivate | ErrorCode::YoutubeSignInRequired,
+            code: ErrorCode::VideoPrivate
+                | ErrorCode::YoutubeSignInRequired
+                | ErrorCode::VideoUnavailable
+                | ErrorCode::Network
+                | ErrorCode::EngineProcessFailed,
             ..
         })
     );

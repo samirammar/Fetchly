@@ -24,7 +24,11 @@
 //!   1. `live_status == "is_live"` / `"post_live"` or `is_live == true` -> `Live`.
 //!   2. `live_status == "is_upcoming"` or `is_upcoming == true` -> `Scheduled`.
 //!   3. `availability` in `private`, `premium`, `subscriber_only`, `needs_auth`,
-//!      or `unavailable` -> `Unavailable`.
+//!      or `unavailable` -> `Unavailable`. When the metadata was fetched with
+//!      the app's authorized session cookies, `subscriber_only` and `premium`
+//!      are accepted as `Available` because `yt-dlp` only returns formats for
+//!      content the signed-in account is entitled to access; `private`,
+//!      `needs_auth`, and `unavailable` stay restricted.
 //!   4. The input URL used a `/live/<id>` path (T-201 `is_live`) -> `Live`.
 //!   5. Otherwise -> `Available` (including `live_status == "was_live"` and
 //!      `"not_live"` when the URL is not a `/live/` URL).
@@ -72,6 +76,11 @@ use crate::services::youtube_session::{
 /// Default timeout for single-video metadata extraction (shorter than T-203
 /// playlist metadata).
 pub const DEFAULT_METADATA_TIMEOUT: Duration = Duration::from_secs(30);
+/// Additional timeout for authenticated metadata extraction, which may need
+/// to run the JavaScript challenge solver before YouTube returns formats.
+pub const AUTHENTICATED_METADATA_TIMEOUT: Duration = Duration::from_secs(90);
+/// Maximum captured metadata JSON size (16 MiB) for large video metadata.
+pub const MAX_METADATA_STDOUT_BYTES: usize = 16 * 1024 * 1024;
 
 /// Default executable name resolved from `PATH` until T-301 adds engine
 /// discovery and user-configured paths.
@@ -240,10 +249,17 @@ impl YoutubeMetadataAdapter {
             .canonical_video_url
             .ok_or(VideoMetadataError::NotAVideo)?;
         let args = metadata_args_with_session(&canonical_url, cookies_file)?;
+        let authenticated = cookies_file.is_some();
+        let timeout = if authenticated {
+            self.timeout.max(AUTHENTICATED_METADATA_TIMEOUT)
+        } else {
+            self.timeout
+        };
 
         let mut request = ProcessRequest::new(&self.binary)
             .args(args)
-            .timeout(self.timeout);
+            .timeout(timeout)
+            .max_stdout_bytes(MAX_METADATA_STDOUT_BYTES);
         if let Some(token) = cancel {
             request = request.cancel_token(token);
         }
@@ -260,7 +276,7 @@ impl YoutubeMetadataAdapter {
             });
         }
 
-        let info = parse_video_info(&output.stdout, parsed.is_live)?;
+        let info = parse_video_info_with_access(&output.stdout, parsed.is_live, authenticated)?;
         if info.id != expected_id {
             return Err(VideoMetadataError::VideoIdMismatch);
         }
@@ -277,6 +293,19 @@ pub fn parse_video_info(
     raw: &[u8],
     source_is_live_url: bool,
 ) -> Result<VideoInfo, VideoMetadataError> {
+    parse_video_info_with_access(raw, source_is_live_url, false)
+}
+
+/// Parses video metadata with an explicit authenticated-session flag.
+///
+/// Only when `authenticated` is true (the engine ran with the app's own
+/// session cookie jar) are `subscriber_only` and `premium` availability values
+/// accepted as `Available`; all other restricted values stay unavailable.
+pub fn parse_video_info_with_access(
+    raw: &[u8],
+    source_is_live_url: bool,
+    authenticated: bool,
+) -> Result<VideoInfo, VideoMetadataError> {
     let value: Value = serde_json::from_slice(raw).map_err(|_| VideoMetadataError::Parse)?;
     if !value.is_object() {
         return Err(VideoMetadataError::Parse);
@@ -287,7 +316,7 @@ pub fn parse_video_info(
         .ok_or(VideoMetadataError::Parse)?;
     let title = string_field(&value, "title").unwrap_or_default();
     let channel = string_field(&value, "channel").or_else(|| string_field(&value, "uploader"));
-    let status = derive_status(&value, source_is_live_url);
+    let status = derive_status(&value, source_is_live_url, authenticated);
     let duration_seconds = match status {
         VideoStatus::Live | VideoStatus::Scheduled => None,
         _ => value.get("duration").and_then(number_as_seconds),
@@ -338,7 +367,7 @@ fn number_as_seconds(value: &Value) -> Option<u32> {
     Some(rounded as u32)
 }
 
-fn derive_status(value: &Value, source_is_live_url: bool) -> VideoStatus {
+fn derive_status(value: &Value, source_is_live_url: bool, authenticated: bool) -> VideoStatus {
     let live_status = value
         .get("live_status")
         .and_then(Value::as_str)
@@ -357,9 +386,12 @@ fn derive_status(value: &Value, source_is_live_url: bool) -> VideoStatus {
         .get("availability")
         .and_then(Value::as_str)
         .map(str::to_ascii_lowercase);
+    let member_access =
+        authenticated && matches!(availability.as_deref(), Some("premium" | "subscriber_only"));
     if availability
         .as_deref()
         .is_some_and(is_restricted_availability)
+        && !member_access
     {
         return VideoStatus::Unavailable;
     }
@@ -1008,7 +1040,7 @@ mod tests {
         assert_eq!(request.timeout, Duration::from_secs(7));
         assert_eq!(
             request.max_stdout_bytes,
-            crate::adapters::process_runner::DEFAULT_MAX_STDOUT_BYTES
+            crate::adapters::youtube_metadata::MAX_METADATA_STDOUT_BYTES
         );
         assert_eq!(
             request.max_stderr_bytes,
@@ -1213,6 +1245,59 @@ mod tests {
         assert_eq!(args.get(args.len() - 2).map(String::as_str), Some("--"));
         assert_eq!(args.last().map(String::as_str), Some(url));
         assert!(!args.iter().any(|arg| arg.contains("secret-value")));
+    }
+
+    #[test]
+    fn authenticated_video_metadata_allows_authorized_membership_content() {
+        let member_json = json!({
+            "id": "jNQXAC9IVRw",
+            "title": "Members video",
+            "duration": 120,
+            "availability": "subscriber_only",
+            "formats": [
+                {"format_id": "137", "ext": "mp4", "height": 1080, "vcodec": "avc1", "acodec": "none"},
+                {"format_id": "140", "ext": "m4a", "vcodec": "none", "acodec": "mp4a"}
+            ]
+        })
+        .to_string();
+        let unauthenticated = parse_video_info(member_json.as_bytes(), false).unwrap();
+        assert_eq!(unauthenticated.status, VideoStatus::Unavailable);
+        let authenticated =
+            parse_video_info_with_access(member_json.as_bytes(), false, true).unwrap();
+        assert_eq!(authenticated.status, VideoStatus::Available);
+        assert_eq!(authenticated.available_heights, vec![1080]);
+        assert!(authenticated.audio_only_available);
+
+        for availability in ["subscriber_only", "premium"] {
+            let raw = json!({
+                "id": "jNQXAC9IVRw",
+                "availability": availability,
+                "formats": [
+                    {"format_id": "18", "ext": "mp4", "height": 360, "vcodec": "avc1", "acodec": "mp4a"}
+                ]
+            })
+            .to_string();
+            let info = parse_video_info_with_access(raw.as_bytes(), false, true).unwrap();
+            assert_eq!(info.status, VideoStatus::Available, "{availability}");
+            assert!(
+                !parse_video_info(raw.as_bytes(), false)
+                    .unwrap()
+                    .status
+                    .eq(&VideoStatus::Available)
+            );
+        }
+        for availability in ["private", "needs_auth", "unavailable"] {
+            let raw = json!({
+                "id": "jNQXAC9IVRw",
+                "availability": availability,
+                "formats": [
+                    {"format_id": "18", "ext": "mp4", "height": 360, "vcodec": "avc1", "acodec": "mp4a"}
+                ]
+            })
+            .to_string();
+            let info = parse_video_info_with_access(raw.as_bytes(), false, true).unwrap();
+            assert_eq!(info.status, VideoStatus::Unavailable, "{availability}");
+        }
     }
 
     #[test]

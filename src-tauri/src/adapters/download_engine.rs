@@ -73,6 +73,9 @@ use crate::services::youtube_session::{
 
 /// Default deadline for a download invocation (one hour; callers may override).
 pub const DEFAULT_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+/// Maximum captured download stdout (64 MiB) so long-running jobs with many
+/// progress lines do not hit the generic 4 MiB process-output limit.
+pub const MAX_DOWNLOAD_STDOUT_BYTES: usize = 64 * 1024 * 1024;
 
 /// Numeric progress template matching the T-004/T-107 progress fixtures.
 pub const PROGRESS_TEMPLATE: &str = "download:downloaded=%(progress.downloaded_bytes)s total=%(progress.total_bytes)s total_est=%(progress.total_bytes_estimate)s speed=%(progress.speed)s eta=%(progress.eta)s";
@@ -977,7 +980,8 @@ impl DownloadEngineAdapter {
 
         let mut process_request = ProcessRequest::new(&self.binary)
             .args(args)
-            .timeout(self.timeout);
+            .timeout(self.timeout)
+            .max_stdout_bytes(MAX_DOWNLOAD_STDOUT_BYTES);
         if let Some(token) = cancel {
             process_request = process_request.cancel_token(token);
         }

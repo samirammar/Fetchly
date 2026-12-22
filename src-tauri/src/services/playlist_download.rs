@@ -39,8 +39,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use fetchly_shared::{
-    AppSettings, DownloadJob, DownloadProgressEvent, DownloadStatus, ErrorCode, FormatPreset,
-    PlaylistInfo, PlaylistSummary, PlaylistSummaryEvent,
+    AppSettings, DownloadJob, DownloadProgressEvent, DownloadStatus, FormatPreset, PlaylistInfo,
+    PlaylistSummary, PlaylistSummaryEvent,
 };
 use sqlx::SqlitePool;
 use tokio::sync::Notify;
@@ -242,26 +242,20 @@ impl PlaylistDownloadService {
         let binary = resolve_engine_path(EngineKind::YtDlp, settings.yt_dlp_path.as_deref(), None)?;
         let adapter =
             PlaylistMetadataAdapter::new(Arc::new(TokioProcessRunner::new())).with_binary(binary);
-        let mut result = adapter
-            .fetch_playlist_info_with_session(canonical_url, None, None)
-            .await;
-        let needs_auth = matches!(
-            &result,
-            Err(PlaylistMetadataError::EngineFailed {
-                code: ErrorCode::PlaylistUnavailable | ErrorCode::YoutubeSignInRequired,
-                ..
-            })
-        );
-        if needs_auth
-            && let Some(session) = &self.youtube_session
-            && let Some(cookie_file) = session.prepare_cookie_file().await
-        {
-            result = adapter
-                .fetch_playlist_info_with_session(canonical_url, None, Some(cookie_file.path()))
-                .await;
-            drop(cookie_file);
-        }
-        result.map_err(PlaylistDownloadError::Metadata)
+        let cookie_file = match &self.youtube_session {
+            Some(session) => session.prepare_cookie_file().await,
+            None => None,
+        };
+        let result = adapter
+            .fetch_playlist_info_with_session(
+                canonical_url,
+                None,
+                cookie_file.as_ref().map(|file| file.path()),
+            )
+            .await
+            .map_err(PlaylistDownloadError::Metadata);
+        drop(cookie_file);
+        result
     }
 
     /// Starts a full or partial playlist download and returns the resulting

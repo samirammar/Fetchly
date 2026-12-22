@@ -7,9 +7,10 @@ Fetchly may support access to:
 - Public videos and playlists.
 - Private videos owned by the authenticated user or explicitly shared with their account.
 - Unlisted videos accessible to the authenticated user.
+- Channel-membership and YouTube Premium content available under the authenticated account's active paid entitlement.
 - Other account-specific content that the authenticated user is legitimately authorized to access.
 
-Access to members-only, subscriber-only, paid, rented, or premium content remains subject to YouTube's applicable restrictions and terms.
+Access to members-only, subscriber-only, paid, rented, or premium content is limited to content the authenticated account is legitimately entitled to access through an active membership/subscription; Fetchly never bypasses payment, subscription, rental, or other access restrictions.
 
 Fetchly respects YouTube's access controls and never attempts to bypass:
 
@@ -32,7 +33,7 @@ Fetchly may:
 - Allow users to authenticate with their Google/YouTube accounts.
 - Maintain authenticated sessions for the user's convenience.
 - Use authentication credentials or session data when required by supported features.
-- View and download private or unlisted content the authenticated user owns or is explicitly authorized to access (and where permitted by applicable YouTube terms and law), using the user's official authenticated session.
+- View and download private, unlisted, channel-membership, or YouTube Premium content the authenticated user owns or is explicitly authorized/entitled to access (and where permitted by applicable YouTube terms and law), using the user's official authenticated session.
 - For authorized private-content downloads, pass only the app's own official session to the locally spawned `yt-dlp` child process for that job through a temporary user-private (`0600`) cookie file or equivalent protected local mechanism, deleting it immediately after the job.
 - Allow users to disconnect their accounts and clear locally stored authentication data.
 

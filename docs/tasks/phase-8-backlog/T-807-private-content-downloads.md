@@ -192,3 +192,31 @@ logged or stored in SQLite.
   - **Docs/policy:** network disclosure updated for the official
     `yt-dlp/ejs` solver download on authenticated runs and supported JS
     runtime requirement in README/user-guide/engine-setup/usage-policy/AGENTS.
+- **Post-completion membership/paid content fix (2026-12-22, D-069 — user
+  requested downloading paid channel-membership/YouTube Premium videos and
+  membership playlists they can already watch):**
+  - **Root causes:** video metadata marked yt-dlp `availability:
+    subscriber_only`/`premium` as `Unavailable` even when fetched with
+    authorized cookies; playlist metadata marked such entries unavailable and
+    no-cookie-first metadata made membership playlists look unauthenticated;
+    30 s metadata timeout was too short for solver-backed authenticated
+    extraction (~17.6 s in app flow); 4 MiB stdout cap truncated large
+    playlists/video metadata and long download progress.
+  - **Fix:** authenticated parsing accepts `subscriber_only`/`premium` video
+    and playlist entries only when the app session cookies were used;
+    playlist metadata commands/service use session cookies first when
+    connected; retry conditions extended for video metadata/download
+    (`VideoPrivate`, `YoutubeSignInRequired`, `VideoUnavailable`, `Network`,
+    `EngineProcessFailed`); classifier recognizes membership wording;
+    authenticated metadata/playlist timeout 90 s; stdout caps metadata 16 MiB,
+    playlist 32 MiB, download 64 MiB; docs/policy explicitly allow authorized
+    membership/Premium downloads without bypassing payment/subscription.
+  - **Verification:** shared 42, core 516 (351 lib + 165 integration), UI 272,
+    fake-engine 39; fmt/clippy native+UI host+wasm, wasm check, trunk build,
+    CDP smoke 9/9; real manual check with temporary copy of app WebView session
+    jar (deleted): `5h4BB1VTsXg` metadata `Available` heights
+    [720,480,360,240,144] in 17.6 s, membership playlist
+    `UUMOjg-pV9kequ4FtO0mirgcnw` 247 `subscriber_only` entries, app
+    `DownloadManager` completed `LMW_kTtZhhU` 360p as 4,345,206 B MP4 with 2
+    provider calls (public attempt then cookie retry). Packaged GUI/live
+    sign-in QA remains manual.

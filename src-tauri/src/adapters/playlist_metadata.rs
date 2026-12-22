@@ -29,7 +29,9 @@
 //!   3. Title containing `[Unavailable video]` -> reason `unavailable`.
 //!   4. `availability` in `private`, `premium`, `subscriber_only`, or
 //!      `needs_auth` -> reason `private`; `availability == "unavailable"` ->
-//!      reason `unavailable`.
+//!      reason `unavailable`. When the playlist metadata was fetched with the
+//!      app's authorized session cookies, `subscriber_only` and `premium`
+//!      entries are available (the signed-in account is entitled to access).
 //!   5. No valid video ID -> reason `missing_id`.
 //!
 //!   Unavailable entries never fail the whole playlist: they stay in order with
@@ -66,6 +68,11 @@ use crate::services::youtube_session::{
 /// Default timeout for flat playlist metadata extraction. Playlists are larger
 /// and slower than single-video metadata (T-202 uses 30 s).
 pub const DEFAULT_PLAYLIST_METADATA_TIMEOUT: Duration = Duration::from_secs(45);
+/// Additional timeout for authenticated playlist metadata extraction.
+pub const AUTHENTICATED_PLAYLIST_METADATA_TIMEOUT: Duration = Duration::from_secs(90);
+/// Maximum captured playlist metadata JSON size (32 MiB), allowing large
+/// membership/channel playlists before the app caps entries at 1,000.
+pub const MAX_PLAYLIST_METADATA_STDOUT_BYTES: usize = 32 * 1024 * 1024;
 
 /// Exact fixed flags passed before `-- <canonical_playlist_url>`.
 pub const PLAYLIST_METADATA_FLAGS: [&str; 4] = [
@@ -238,10 +245,17 @@ impl PlaylistMetadataAdapter {
             .clone()
             .ok_or(PlaylistMetadataError::NotAPlaylist)?;
         let args = playlist_metadata_args_with_session(&canonical_url, cookies_file)?;
+        let authenticated = cookies_file.is_some();
+        let timeout = if authenticated {
+            self.timeout.max(AUTHENTICATED_PLAYLIST_METADATA_TIMEOUT)
+        } else {
+            self.timeout
+        };
 
         let mut request = ProcessRequest::new(&self.binary)
             .args(args)
-            .timeout(self.timeout);
+            .timeout(timeout)
+            .max_stdout_bytes(MAX_PLAYLIST_METADATA_STDOUT_BYTES);
         if let Some(token) = cancel {
             request = request.cancel_token(token);
         }
@@ -258,7 +272,7 @@ impl PlaylistMetadataAdapter {
             });
         }
 
-        let info = parse_playlist_info(&output.stdout)?;
+        let info = parse_playlist_info_with_access(&output.stdout, authenticated)?;
         if info.id != expected_id {
             return Err(PlaylistMetadataError::PlaylistIdMismatch);
         }
@@ -280,6 +294,19 @@ impl PlaylistMetadataAdapter {
 /// rules. Returns [`PlaylistMetadataError::EmptyPlaylist`] when the response has
 /// no entries.
 pub fn parse_playlist_info(raw: &[u8]) -> Result<PlaylistInfo, PlaylistMetadataError> {
+    parse_playlist_info_with_access(raw, false)
+}
+
+/// Parses playlist metadata with an explicit authenticated-session flag.
+///
+/// Only when `authenticated` is true (the engine ran with the app's own
+/// session cookie jar) are `subscriber_only` and `premium` entries accepted as
+/// available; `private`, `needs_auth`, and `unavailable` entries stay
+/// unavailable.
+pub fn parse_playlist_info_with_access(
+    raw: &[u8],
+    authenticated: bool,
+) -> Result<PlaylistInfo, PlaylistMetadataError> {
     let value: Value = serde_json::from_slice(raw).map_err(|_| PlaylistMetadataError::Parse)?;
     if !value.is_object() {
         return Err(PlaylistMetadataError::Parse);
@@ -312,7 +339,7 @@ pub fn parse_playlist_info(raw: &[u8]) -> Result<PlaylistInfo, PlaylistMetadataE
         .iter()
         .take(MAX_PLAYLIST_ENTRIES)
         .enumerate()
-        .map(|(offset, entry)| parse_entry(entry, offset))
+        .map(|(offset, entry)| parse_entry(entry, offset, authenticated))
         .collect();
 
     Ok(PlaylistInfo {
@@ -332,7 +359,7 @@ pub fn classify_playlist_stderr(stderr: &str) -> ErrorCode {
     classify_stderr(stderr, StderrContext::Playlist)
 }
 
-fn parse_entry(value: &Value, offset: usize) -> PlaylistEntry {
+fn parse_entry(value: &Value, offset: usize, authenticated: bool) -> PlaylistEntry {
     let position = u32::try_from(offset.saturating_add(1)).unwrap_or(u32::MAX);
     let index = value
         .get("playlist_index")
@@ -353,8 +380,12 @@ fn parse_entry(value: &Value, offset: usize) -> PlaylistEntry {
         .and_then(Value::as_str)
         .map(str::to_ascii_lowercase);
 
-    let unavailable_reason =
-        unavailable_reason(&title, availability.as_deref(), video_id.is_some());
+    let unavailable_reason = unavailable_reason(
+        &title,
+        availability.as_deref(),
+        video_id.is_some(),
+        authenticated,
+    );
     let available = video_id.is_some() && unavailable_reason.is_none();
 
     PlaylistEntry {
@@ -372,6 +403,7 @@ fn unavailable_reason(
     title: &str,
     availability: Option<&str>,
     has_valid_id: bool,
+    authenticated: bool,
 ) -> Option<String> {
     let lower_title = title.to_ascii_lowercase();
     if lower_title.contains("deleted video") {
@@ -385,6 +417,7 @@ fn unavailable_reason(
     }
 
     match availability {
+        Some("subscriber_only" | "premium") if authenticated => {}
         Some("private" | "premium" | "subscriber_only" | "needs_auth") => {
             return Some("private".to_owned());
         }
@@ -797,6 +830,10 @@ mod tests {
             ]
         );
         assert_eq!(request.timeout, Duration::from_secs(12));
+        assert_eq!(
+            request.max_stdout_bytes,
+            crate::adapters::playlist_metadata::MAX_PLAYLIST_METADATA_STDOUT_BYTES
+        );
         assert!(request.cancel.is_none());
 
         assert_eq!(
@@ -987,6 +1024,40 @@ mod tests {
         }
         assert_eq!(args.last().map(String::as_str), Some(url));
         assert!(!args.iter().any(|arg| arg.contains("secret-value")));
+    }
+
+    #[test]
+    fn authenticated_playlist_metadata_allows_authorized_membership_entries() {
+        for availability in ["subscriber_only", "premium"] {
+            let raw = json!({
+                "id": "PL1234567890",
+                "title": "Members-only videos",
+                "entries": [
+                    {"id": "jNQXAC9IVRw", "title": "Members video", "availability": availability}
+                ]
+            })
+            .to_string();
+            let unauthenticated = parse_playlist_info(raw.as_bytes()).unwrap();
+            assert!(!unauthenticated.entries[0].available, "{availability}");
+            assert_eq!(
+                unauthenticated.entries[0].unavailable_reason.as_deref(),
+                Some("private")
+            );
+            let authenticated = parse_playlist_info_with_access(raw.as_bytes(), true).unwrap();
+            assert!(authenticated.entries[0].available, "{availability}");
+            assert!(authenticated.entries[0].unavailable_reason.is_none());
+        }
+        let raw = json!({
+            "id": "PL1234567890",
+            "entries": [
+                {"id": "jNQXAC9IVRw", "availability": "private"},
+                {"id": "jNQXAC9IVRw", "availability": "unavailable"}
+            ]
+        })
+        .to_string();
+        let info = parse_playlist_info_with_access(raw.as_bytes(), true).unwrap();
+        assert!(!info.entries[0].available);
+        assert!(!info.entries[1].available);
     }
 
     #[test]

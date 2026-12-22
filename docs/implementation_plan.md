@@ -26,7 +26,7 @@
 - YouTube only (videos, Shorts as videos, playlists, search).
 - Viewing through the official embedded player.
 - Public content available without signing in.
-- Authenticated access through official Google/YouTube sign-in to private, unlisted, or account-authorized content the signed-in user owns or is explicitly authorized to access — both viewing and downloading (using only the app's own official session).
+- Authenticated access through official Google/YouTube sign-in to private, unlisted, channel-membership, or YouTube Premium content the signed-in user is explicitly authorized/entitled to access — both viewing and downloading (using only the app's own official session).
 - Downloading public content and authorized authenticated content through `yt-dlp` + muxing through `FFmpeg` (two external engines).
 - Arabic/English UI with RTL, light/dark/system themes.
 - Windows 10/11 and Linux (Ubuntu 22.04+ or equivalent).
@@ -34,7 +34,7 @@
 ### Out of scope for v1 (deferred or rejected)
 - **Always rejected:** bypassing DRM, protection, paywalls, or access controls; extracting/importing cookies/sessions from external browsers or other apps; stolen or unofficial accounts; downloading content the user is not authorized to access; telemetry or sending data anywhere.
 - **Deferred (Backlog):** other platforms (Facebook/Instagram/TikTok...) — removed from the core plan; automatic app updates (T-801); macOS (T-802); automatic engine installation/updates (T-803); MP3/metadata tags (T-804); subtitles (T-805).
-- **Permanently out of scope for v1:** live stream downloading, members-only/paid/age-restricted/geo-restricted content, full-channel downloads, custom filename templates, proxies, cloud sync.
+- **Permanently out of scope for v1:** live stream downloading, downloading members-only/paid/age-restricted/geo-restricted content without the signed-in account's legitimate entitlement, full-channel downloads, custom filename templates, proxies, cloud sync.
 
 ### MVP success definition
 A new user can — after installing `yt-dlp` and `FFmpeg` — paste a video or playlist URL or search, watch the video inside the app, download the video or playlist at a chosen quality, follow and control progress, then find the file in the library and play it locally — all with local data only and a polished Arabic UI.

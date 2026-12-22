@@ -3,11 +3,12 @@
 Fetchly is a lightweight desktop app for **YouTube only**. It lets you search
 YouTube or paste a link, watch videos through YouTube's official embedded
 player, optionally sign in with an authorized Google/YouTube account to view
-and download private or unlisted content, download public single videos or
-full/partial playlists with `yt-dlp` and `FFmpeg`, manage the download queue,
-and play your downloaded files from a local library. Authorized
-private/authenticated content works through the normal player, quality dialog,
-queue, and library flows.
+and download private, unlisted, channel-membership, or YouTube Premium content,
+download public single videos or full/partial playlists with `yt-dlp` and
+`FFmpeg`, manage the download queue, and play your downloaded files from a
+local library. Authorized private/authenticated/membership content works
+through the normal player, quality dialog, queue, and library flows when your
+account is entitled to access it.
 
 - **Bilingual UI:** the interface is available in **English** and **العربية**
   with full right-to-left (RTL) layout. These documentation files are in
@@ -20,8 +21,9 @@ queue, and library flows.
 - **Public and authorized content:** Fetchly never bypasses DRM, paywalls,
   login walls, age, or geo restrictions, and never uses streaming-URL
   extraction for viewing. Official Google/YouTube sign-in enables authorized
-  private/unlisted content to be viewed **and downloaded** through the normal
-  flow; external browser cookies are never imported. See
+  private/unlisted content — and channel-membership or YouTube Premium content
+  under an active entitlement — to be viewed **and downloaded** through the
+  normal flow; external browser cookies are never imported. See
   [Usage policy](usage-policy.md).
 - **External tools required:** Fetchly does not bundle `yt-dlp`, `FFmpeg`, or
   a JavaScript runtime. Install and configure them first — see
@@ -171,15 +173,19 @@ action, and **Retry**.
 - Live streams can be watched in the player (if YouTube allows embedding), but
   **cannot be downloaded** in v1. Scheduled premieres and unavailable videos are
   not downloadable; authorized private videos are downloadable after signing in.
-- **Private or authorized content:** open **Settings → YouTube account** and
+- **Private, membership, or authorized content:** open **Settings → YouTube account** and
   click **Sign in with YouTube**. Fetchly opens a separate window with only
   official HTTPS Google/YouTube pages. After you sign in with an account that
-  owns or was invited to view the video, the window closes, the embedded player
+  owns or was invited to view the video — or whose active channel membership
+  or YouTube Premium entitlement grants access — the window closes, the embedded player
   reloads with that session, and private/sign-in metadata is retried
   automatically. The Watch error card offers the same sign-in action for
-  `VideoPrivate` / sign-in-required errors. Once the private video's metadata
+  `VideoPrivate` / sign-in-required errors. Once the private or membership video's metadata
   loads it behaves like any other available video: the normal **Download**
-  button/quality dialog, queue, resume, cancel, retry, and Library flows work.
+  button/quality dialog, queue, resume, cancel, retry, and Library flows work
+  (including members-only playlists such as a channel's “Members-only videos”
+  playlist). Content outside your account's entitlement still fails safely
+  without bypassing the membership/payment restriction.
   For authorized private downloads the app tries public/no-cookie access first
   (so signed-in public downloads keep working without a JavaScript runtime) and
   only when authentication is required hands its own YouTube session to the
@@ -981,15 +987,16 @@ deferred, or pending manual verification:
   22.04+ remains **NOT RUN** manual release QA; see
   [docs/updater.md](updater.md). The updater does not update `yt-dlp`/`FFmpeg`.
 - **Scope exclusions:** no live-stream downloads, no downloading of content you
-  aren't authorized to access or members-only/age/geo-restricted content
-  without legitimate entitlement, no DRM/paywall/login-wall/external-cookie
+  aren't authorized to access (including members-only/premium content without
+  a legitimate entitlement), no DRM/paywall/login-wall/external-cookie
   bypass, no MP3 conversion, no subtitle downloads, no custom filename
   templates, no proxies, no cloud sync, no macOS build, and no silent updates
   without user approval. Optional official YouTube sign-in allows authorized
-  private/unlisted content to be viewed and downloaded through the normal flow
-  using a temporary local cookie jar handed to `yt-dlp`. Live sign-in and real
-  private-content download/playback in the packaged app remains manual QA
-  (Google may block embedded sign-in).
+  private/unlisted, channel-membership, and Premium content to be viewed and
+  downloaded through the normal flow using a temporary local cookie jar handed
+  to `yt-dlp`. Live sign-in and real private/membership-content
+  download/playback in the packaged app remains manual QA (Google may block
+  embedded sign-in).
 - **Packaged docs:** the five About documentation buttons resolve local files
   from trusted roots. Packaged installers must bundle these documents as app
   resources (tracked by the release packaging tasks); when a document is

@@ -14,7 +14,7 @@ use fetchly_shared::{
 };
 use tauri::State;
 
-use crate::adapters::playlist_metadata::{PlaylistMetadataAdapter, PlaylistMetadataError};
+use crate::adapters::playlist_metadata::PlaylistMetadataAdapter;
 use crate::adapters::process_runner::TokioProcessRunner;
 use crate::adapters::search::{DEFAULT_SEARCH_LIMIT, YoutubeSearchAdapter};
 use crate::adapters::youtube_metadata::{VideoMetadataError, YoutubeMetadataAdapter};
@@ -62,11 +62,12 @@ pub async fn fetch_youtube_video_info(
     fetch_youtube_video_info_with_session(url, adapter, None).await
 }
 
-/// Fetches video metadata without cookies first so signed-in users keep
-/// normal public behavior even when no JavaScript challenge runtime is
-/// installed. On an auth-only failure (`VideoPrivate` / sign-in required),
-/// retries once with the app's own temporary session cookie jar; the jar is
-/// dropped immediately after the call.
+/// Fetches video metadata using the public path first so signed-in users keep
+/// normal public behavior even without a JavaScript challenge runtime. On an
+/// engine/auth/restricted-availability failure, retries once with the app's own
+/// temporary session cookie jar when available; the jar is dropped immediately
+/// after the call. Membership-only/premium metadata is accepted as `Available`
+/// only in this authenticated path.
 pub async fn fetch_youtube_video_info_with_session(
     url: &str,
     adapter: &YoutubeMetadataAdapter,
@@ -76,7 +77,11 @@ pub async fn fetch_youtube_video_info_with_session(
     let needs_auth = matches!(
         &first,
         Err(VideoMetadataError::EngineFailed {
-            code: ErrorCode::VideoPrivate | ErrorCode::YoutubeSignInRequired,
+            code: ErrorCode::VideoPrivate
+                | ErrorCode::YoutubeSignInRequired
+                | ErrorCode::VideoUnavailable
+                | ErrorCode::Network
+                | ErrorCode::EngineProcessFailed,
             ..
         })
     );
@@ -123,35 +128,21 @@ pub async fn fetch_youtube_playlist_info(
     fetch_youtube_playlist_info_with_session(url, adapter, None).await
 }
 
-/// Fetches playlist metadata without cookies first and retries once with the
-/// app's own temporary session cookie jar only for auth/private playlist
-/// failures; the jar is removed immediately after the engine call.
+/// Fetches playlist metadata using the app's own temporary session cookie jar
+/// when the user is connected (so membership/private playlist entries are
+/// parsed with authenticated availability), otherwise uses the public path.
+/// The jar is removed immediately after the engine call.
 pub async fn fetch_youtube_playlist_info_with_session(
     url: &str,
     adapter: &PlaylistMetadataAdapter,
     session: Option<&YouTubeSessionService>,
 ) -> Result<PlaylistInfo, ApiError> {
-    let first = adapter
-        .fetch_playlist_info_with_session(url, None, None)
-        .await;
-    let needs_auth = matches!(
-        &first,
-        Err(PlaylistMetadataError::EngineFailed {
-            code: ErrorCode::PlaylistUnavailable | ErrorCode::YoutubeSignInRequired,
-            ..
-        })
-    );
-    if !needs_auth {
-        return first.map_err(ApiError::from);
-    }
-    let Some(session) = session else {
-        return first.map_err(ApiError::from);
-    };
-    let Some(cookie_file) = session.prepare_cookie_file().await else {
-        return first.map_err(ApiError::from);
+    let cookie_file = match session {
+        Some(session) => session.prepare_cookie_file().await,
+        None => None,
     };
     let result = adapter
-        .fetch_playlist_info_with_session(url, None, Some(cookie_file.path()))
+        .fetch_playlist_info_with_session(url, None, cookie_file.as_ref().map(|file| file.path()))
         .await;
     drop(cookie_file);
     result.map_err(ApiError::from)

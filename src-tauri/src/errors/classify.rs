@@ -175,6 +175,9 @@ const PRIVATE_VIDEO_KEYWORDS: &[&str] = &[
     "members-only",
     "members only",
     "join this channel to get access",
+    "channel's members",
+    "channel members",
+    "membership",
 ];
 
 const DELETED_VIDEO_KEYWORDS: &[&str] = &[

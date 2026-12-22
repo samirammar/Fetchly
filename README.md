@@ -2,13 +2,14 @@
 
 Fetchly is a lightweight, local-first desktop app for **YouTube only**. It
 plays videos through YouTube's official embedded player, supports optional
-official Google/YouTube sign-in to view **and download** authorized private or
-unlisted content, downloads public single videos or full/partial playlists with
-externally installed [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) and
+official Google/YouTube sign-in to view **and download** authorized private,
+unlisted, channel-membership, or YouTube Premium content, downloads public
+single videos or full/partial playlists with externally installed
+[`yt-dlp`](https://github.com/yt-dlp/yt-dlp) and
 [`FFmpeg`](https://ffmpeg.org/), manages a persistent download queue, and
 keeps a local library of completed downloads with in-app playback. Private and
 authenticated-only content works through the normal quality dialog and queue
-only when your signed-in account is authorized to access it.
+only when your signed-in account is entitled to access it.
 
 Built with **Tauri 2** (Rust core) + **Leptos 0.8** (CSR Rust/WASM) + **Trunk**
 + organized CSS + SQLite (`sqlx`). No Node.js, Vite, React, or Tailwind.
@@ -174,7 +175,8 @@ content without legitimate entitlement, DRM/paywall/login-wall/cookie bypass,
 MP3 conversion, subtitle downloads, custom filename templates, proxies, cloud
 sync, non-YouTube platforms, macOS, and silent/automatic updates without user
 approval. Optional official Google/YouTube sign-in allows authorized
-private/unlisted content to be viewed and downloaded through the normal flow;
+private/unlisted, channel-membership, and YouTube Premium content the account
+is entitled to access to be viewed and downloaded through the normal flow;
 external browser cookie extraction and `--cookies-from-browser` are never used.
 See [docs/usage-policy.md](docs/usage-policy.md).
 

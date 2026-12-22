@@ -446,10 +446,9 @@ async fn private_playlist_metadata_uses_temporary_cookie_jar_and_cleans_up() {
     assert!(!playlist.entries.is_empty());
     assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
     let runs = runner.observed();
-    assert_eq!(runs.len(), 3);
+    assert_eq!(runs.len(), 2);
     assert_no_cookie_or_solver_args(&runs[0]);
-    assert_no_cookie_or_solver_args(&runs[1]);
-    assert_safe_cookie_jar(&runs[2], 1);
+    assert_safe_cookie_jar(&runs[1], 1);
 }
 
 async fn wait_terminal(manager: &DownloadManager, job_id: &str) -> fetchly_shared::DownloadJob {
