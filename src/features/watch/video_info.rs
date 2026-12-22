@@ -755,7 +755,11 @@ mod tests {
         assert!(!download_enabled(&info, false));
         assert_eq!(download_disabled_reason(&info, true), None);
         assert!(download_enabled(&info, true));
-        assert!(DownloadDisabledReason::NotWired.message().contains("T-307"));
+        assert!(
+            DownloadDisabledReason::NotWired
+                .message()
+                .contains("isn't available")
+        );
 
         for (status, reason) in [
             (VideoStatus::Live, DownloadDisabledReason::Live),

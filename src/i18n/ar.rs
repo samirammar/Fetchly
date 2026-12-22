@@ -203,9 +203,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
             "هذا الفيديو خاص أو محذوف أو غير متاح لسبب آخر. لا يتجاوز Fetchly القيود."
         }
         WatchDownloadDisabledNoFormats => "لم يتم الإبلاغ عن أي صيغ قابلة للتنزيل لهذا الفيديو.",
-        WatchDownloadDisabledNotWired => {
-            "اختيار الجودة والتنزيلات موصولان في T-307، لذا التنزيل معطّل حاليًا."
-        }
+        WatchDownloadDisabledNotWired => "التنزيل غير متاح لهذا الفيديو حاليًا.",
         WatchNoQualitiesReported => "لم يتم الإبلاغ عن جودات فيديو",
         WatchAudioOnlyAvailable => "صوت فقط M4A متاح",
         WatchAudioOnlyUnavailable => "صوت فقط M4A غير متاح",
@@ -310,7 +308,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         DownloadNoteQueued => "في الانتظار داخل القائمة.",
         DownloadNotePaused => "متوقف مؤقتًا. استأنف للمتابعة.",
         DownloadNoteCanceled => "تم الإلغاء. أُزيلت الملفات الجزئية.",
-        DownloadNoteCompleted => "اكتمل وحُفظ في مكتبتك. تصفّح المكتبة متاح الآن (T-503).",
+        DownloadNoteCompleted => "اكتمل وحُفظ في مكتبتك.",
         DownloadRetryLimitReached => "تم بلوغ حد إعادة المحاولة. ابدأ تنزيلًا جديدًا من صفحة الفيديو.",
         DownloadStatsTransferred => "المنقول",
         DownloadStatsSpeed => "السرعة",
@@ -766,7 +764,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         AboutAppVersionLabel => "الإصدار",
         AboutAppIdentifierLabel => "معرّف التطبيق",
         AboutLicenseLabel => "الترخيص",
-        AboutLicenseValue => "رخصة MIT (قيمة مبدئية؛ تُستكمل مستندات الترخيص مع مستندات الإصدار)",
+        AboutLicenseValue => "رخصة MIT",
         AboutEnginesSectionTitle => "محركات التنزيل",
         AboutEnginesSectionDescription => {
             "أدوات خارجية يُعثر عليها من الإعدادات أو PATH. لا يضمّن Fetchly هذه الأدوات ولا يثبّتها تلقائيًا."

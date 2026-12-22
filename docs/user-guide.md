@@ -1,0 +1,837 @@
+# Fetchly User Guide
+
+Fetchly is a lightweight desktop app for **YouTube only**. It lets you search
+YouTube or paste a link, watch public videos through YouTube's official
+embedded player, download a single video or a full/partial playlist with
+`yt-dlp` and `FFmpeg`, manage the download queue, and play your downloaded
+files from a local library.
+
+- **Bilingual UI:** the interface is available in **English** and **العربية**
+  with full right-to-left (RTL) layout. These documentation files are in
+  English.
+- **Local-first:** no accounts, no telemetry, no cloud sync, no remote
+  logging. See [Privacy and local data](#13-privacy-and-local-data).
+- **Public content only:** Fetchly does not bypass DRM, paywalls, login, age,
+  or geo restrictions, and does not use cookies or streaming-URL extraction for
+  viewing. See [Usage policy](usage-policy.md).
+- **External tools required:** Fetchly does not bundle `yt-dlp`, `FFmpeg`, or
+  an optional JavaScript runtime. Install and configure them first — see
+  [Engine setup](engine-setup.md).
+
+---
+
+## 1. Getting started
+
+### Before you launch
+
+1. **Install the build prerequisites** (Rust stable with the
+   `wasm32-unknown-unknown` target, Trunk, Tauri CLI v2, and the platform
+   WebView/build dependencies). See the [README](../README.md) and
+   [dev-environment.md](dev-environment.md).
+2. **Install `yt-dlp` and `FFmpeg`** as described in
+   [docs/engine-setup.md](engine-setup.md). Fetchly never installs or updates
+   them for you. Without `yt-dlp`, search, metadata, and downloads cannot run.
+   Without `FFmpeg`, video downloads fail; **Audio only (M4A)** still works.
+3. **Launch the app from source:**
+
+   ```bash
+   cargo tauri dev
+   ```
+
+   Tauri starts `trunk serve` for the UI at `http://localhost:1420` and opens
+   the desktop window. Packaged Windows/Linux installers are produced by the
+   release packaging steps; this repository does not include prebuilt
+   installers yet (see [Known limitations](#15-known-limitations-and-verification-notes)).
+
+### First check: engine status
+
+Open **Settings → Engines** (or the **About** page) and confirm `yt-dlp` and
+`FFmpeg` show **Available** with a version. If they show **Not found** or
+**Not executable**, set their executable paths in Settings or fix `PATH` — see
+[Engine setup](engine-setup.md).
+
+---
+
+## 2. Finding your way around
+
+The top bar has the Fetchly brand/home link, quick **theme** buttons
+(System / Light / Dark), and a **language** switch (English / العربية).
+
+The left sidebar (right side in Arabic RTL layout) has seven pages:
+
+| Page | What it does |
+|---|---|
+| **Home** (`#/`) | Search YouTube or paste a YouTube link |
+| **Watch** (`#/watch`) | Play a video in the official embedded player and download it |
+| **Playlist** (`#/playlist`) | Browse a playlist's entries and download all or selected items |
+| **Downloads** (`#/downloads`) | Follow progress and control single/playlist download jobs |
+| **Library** (`#/library`) | Browse completed downloads and play/open/delete local files |
+| **Settings** (`#/settings`) | Configure folders, quality, concurrency, notifications, engines, language, theme |
+| **About** (`#/about`) | Versions, engine status, diagnostics, logs, shortcuts, local docs |
+
+Navigation is instant and reload-free. The app also accepts hash links such
+as `#/watch/<videoId>?list=<playlistId>` and `#/playlist/<playlistId>`; an
+unknown link falls back to Home. The Watch page also accepts the
+`#/watch?v=<videoId>` alias.
+
+---
+
+## 3. Home: search or open a link
+
+The Home page has one input box that decides between a **YouTube link** and a
+**search query** as you type:
+
+- **Paste a YouTube link** (detected by `://`, `www.`, or a known YouTube host)
+  and press **Go** / **Open**. Supported links:
+  - `https://www.youtube.com/watch?v=<id>` (optionally with `&list=<playlistId>`)
+  - `https://youtu.be/<id>`
+  - `https://www.youtube.com/shorts/<id>`
+  - `https://www.youtube.com/embed/<id>`
+  - `https://www.youtube.com/live/<id>` (opens Watch; live streams are not downloadable)
+  - `https://www.youtube.com/playlist?list=<playlistId>`
+  - Equivalent `http://`, `m.youtube.com`, and `music.youtube.com` hosts are
+    accepted.
+  - Extra tracking parameters/fragments are ignored. Invalid or non-YouTube
+    links are rejected with an inline message and are **never** treated as a
+    search.
+- **Type keywords** and press **Search** to search YouTube through `yt-dlp`.
+  Queries are trimmed, control characters are stripped, and queries up to 200
+  characters are accepted. The page shows a loading state with **Cancel
+  search**, up to 10 result cards (title, channel, duration, thumbnail when
+  available, and **Watch**), a no-results state, or an error with **Retry**.
+  Starting a new search supersedes an older pending one; stale responses are
+  ignored.
+
+Results open the **Watch** page when you press **Watch**. Video links open
+Watch (keeping any `list` context), and playlist links open the Playlist page.
+The Home page also has quick links to **Downloads** and **Library**.
+
+If `yt-dlp` is missing or the network fails, the page shows a clear message
+with a suggested action (for example, install/configure `yt-dlp` or check your
+connection).
+
+---
+
+## 4. Watching a video
+
+### Open a video
+
+Use the URL bar on the Watch page (“YouTube video or playlist link”) or arrive
+from Home/search/playlist. Video links load the Watch page; playlist-only
+links open the Playlist page. The page shows a loading skeleton while metadata
+is fetched, then the video info card:
+
+- thumbnail (only from `https://i.ytimg.com` for the validated video ID),
+- title, channel, duration, status badge (**Available**, **Live now**,
+  **Scheduled**, **Unavailable**),
+- reported video qualities (available heights) and whether **Audio only
+  (M4A)** is available,
+- a muxing note when some video qualities require merging separate streams
+  with FFmpeg.
+
+If metadata loading fails, an error card shows a safe message, suggested
+action, and **Retry**.
+
+### Playback
+
+- Online playback uses **only YouTube's official embedded player** inside the
+  app webview. Fetchly never extracts stream URLs for viewing.
+- The player provides custom accessible controls: **Play/Pause**,
+  **Mute/Unmute**, a seek slider, a volume slider, time display, and connection
+  status. They are disabled until the embed handshake is ready and whenever an
+  embed error is active.
+- Keyboard shortcuts work when the player is ready: `Space` (play/pause),
+  `ArrowLeft` / `ArrowRight` (seek ±5 seconds), and `M` (mute/unmute). See
+  [Keyboard shortcuts](#keyboard-shortcuts).
+- **Open on YouTube** opens the validated canonical watch page in your default
+  browser. Fetchly only opens canonical YouTube watch URLs.
+- Live streams can be watched in the player (if YouTube allows embedding), but
+  **cannot be downloaded** in v1. Scheduled premieres and unavailable/private
+  videos are not downloadable.
+
+If YouTube refuses playback (embedding disabled, removed video, invalid
+request, HTML5/webview error, timeout, or origin error 153), the player shows
+an error panel with an explanation and **Open on YouTube**; the Download button
+remains disabled for unavailable/live/scheduled content. Fetchly never
+attempts to bypass embedding restrictions. On production Linux builds the
+embedded player can report YouTube error 153 (page origin not accepted) — see
+[Known limitations](#15-known-limitations-and-verification-notes).
+
+### Playlist panel on Watch
+
+If the video link includes a playlist (`?list=...`), a playlist panel appears
+under the video details. It lists entries in original order with index, title,
+channel/duration when available, and a **Now playing** marker for the current
+entry. Unavailable entries (deleted, private, missing ID, etc.) are labelled
+and disabled. You can:
+
+- click an available entry to switch the video without reloading,
+- check individual entries or use **Select all** / **Clear all** (only
+  playable entries can be selected),
+- use **Download selected** or **Download all** (see
+  [Playlist downloads](#6-downloading-playlists)).
+
+Long playlists show the first 50 entries with **Show more (N remaining)**.
+The playlist loads up to the first 1,000 entries; if the source playlist is
+larger, a notice shows that only the first entries are displayed.
+
+On the standalone **Playlist** page (`#/playlist/<playlistId>`), the first
+playable entry opens automatically once the playlist loads.
+
+---
+
+## 5. Downloading a single video
+
+1. On the Watch page, wait for metadata to load and click **Download**. The
+   button is disabled with a visible reason for live, scheduled, unavailable,
+   or no-downloadable-format videos, while metadata is loading, or if no
+   quality option is available.
+2. In the **Download video** dialog, choose a **Quality**:
+
+   | Option | Meaning |
+   |---|---|
+   | **Best available** | Best available video quality |
+   | **Up to 1080p / 720p / 480p / 360p** | “Up to this height”: if that height isn't offered, the closest lower height is used |
+   | **Audio only (M4A)** | Audio-only M4A file; **does not need FFmpeg** |
+
+   - Unavailable options stay visible but disabled with a short reason (for
+     example, no stream at or below the height cap, no audio-only M4A stream,
+     or the video has no downloadable formats).
+   - The default selection uses your **Default quality** from Settings when
+     available; otherwise the first available option is chosen.
+   - Video options note when they need FFmpeg. If FFmpeg is missing or
+     misconfigured, video jobs fail in Downloads with a clear error and a
+     Settings link; **Audio only (M4A)** still works. (The dialog does not
+     block starting a video job when FFmpeg is missing — it reports the error
+     in Downloads.)
+   - Changing the quality clears any previous inline start error.
+3. Review the **Destination** preview:
+   - **Folder** shows only the configured folder's name (default: `Fetchly`;
+     i.e. your system Downloads folder's `Fetchly` subfolder). The full path
+     is never shown here.
+   - **File name** previews the sanitized expected name:
+     `<Title> [<VideoID>].mp4` for video or `.m4a` for audio-only.
+     Unsafe characters/control characters/right-to-left override characters
+     are removed, Windows-reserved names are escaped, and very long titles are
+     shortened with a short deterministic suffix.
+   - **Existing files are never overwritten.** If a file with that name
+     already exists, Fetchly adds a conflict number such as `(2)`.
+4. **Duplicate checks** (from your existing download list):
+   - If this video is already **downloading**, **queued**, or **paused**, the
+     dialog warns you and disables **Download** (with an **Open Downloads**
+     link). Resume, cancel, or finish that job before starting another copy.
+   - If the video is already **completed**, the dialog shows a warning but
+     leaves **Download** enabled; the core blocks it again if the completed
+     file still exists. If the file has been moved or deleted, you can
+     download it again.
+   - If the download list can't be checked, a non-blocking note says you can
+     still start the download; the core re-checks duplicates before starting.
+   - Failed and canceled jobs do not block a new download.
+5. Click **Download** in the dialog. While the request is pending, the button
+   shows a spinner, **Cancel** is disabled, and closing with Escape/backdrop is
+   ignored. Canceling before starting creates no job.
+6. On success, an inline **Download started** panel shows the job ID, status,
+   and a short message with **Open Downloads** and **Close**. On failure, an
+   inline alert shows the safe error message and suggested action (with
+   **Open Settings** for engine/FFmpeg errors or **Open Downloads** for
+   duplicates); raw errors, paths, and engine output are never shown.
+
+The job enters the global FIFO queue and runs according to your
+**Simultaneous downloads** limit (1–3). Completed files are verified to be
+inside the download folder and are then added to the **Library**.
+
+---
+
+## 6. Downloading playlists
+
+### Open and select entries
+
+Open a playlist from Home (paste a playlist link), the Watch URL bar, or a
+`list` context on Watch. On the Playlist page the first playable entry opens
+automatically on Watch; the playlist panel stays visible alongside it. Use
+checkboxes to choose entries or leave everything unchecked to use **Download
+all**.
+
+### Preview and start
+
+**Download selected** (requires at least one selected playable entry) or
+**Download all** opens the **Download playlist** dialog:
+
+1. Choose one **quality** for all planned entries (same six options as single
+   downloads, defaulting to your Settings default). Flat playlist metadata does
+   not include per-entry formats, so all six options are offered with no
+   fabricated heights; unavailable/skipped entries are handled by the preview.
+2. Review the live **Download preview** produced by the core planner:
+   - **Will download**, **Will skip**, and **Selected** counts;
+   - a breakdown of **Skipped reasons**:
+     - Unavailable (deleted/private/missing ID/unavailable),
+     - Live stream,
+     - Missing video ID,
+     - Duplicate in playlist,
+     - Already in library,
+     - Already downloading,
+     - Already downloaded (completed);
+   - up to 5 **Skipped entries** with index/title/reason and a count of any
+     remaining skipped entries;
+   - the relative **Playlist folder** name (`<Playlist title> [<playlist ID>]`);
+   - an all-skipped warning when nothing will be downloaded.
+   - Preview loading and error states are shown; errors offer **Retry
+     preview** (and Settings when relevant).
+3. **Download selected** sends the selected playable entries using their
+   original 1-based playlist numbers, preserving gaps. **Download all** sends
+   the whole playlist so unavailable entries are reported as skipped in the
+   preview instead of being silently ignored.
+4. Click **Download** in the dialog. Cancel/Escape/backdrop before starting
+   create no jobs. While starting, **Cancel** is disabled and closing is
+   ignored. Success shows **Playlist download started** with queued/running/
+   skipped counts, a message, and **Open Downloads** / **Close**.
+
+### What gets created
+
+- A playlist folder `<Playlist title> [<playlist_id>]` inside your download
+  folder.
+- One job per planned entry, named `NNN - <Title> [<id>].<ext>`, where `NNN`
+  is the entry's original 1-based playlist index (at least three digits;
+  gaps and numbering are kept), and `<ext>` is set by the engine at download
+  time. If a file with that name already exists, a conflict number like
+  `(2)` is added — existing files are never overwritten.
+- Skipped entries create no jobs.
+- Each entry runs as its own job through the global queue and concurrency
+  limit; one entry failing does not stop the others.
+
+### Playlist group card in Downloads
+
+Jobs from one playlist appear together in a single collapsible group card on
+the **Downloads** page:
+
+- **Collapsed by default**, showing the playlist title, ID, total/skipped
+  count, aggregate progress bar/percent, and counters for **Running**,
+  **Queued**, **Paused**, **Completed**, **Failed**, **Canceled**, and
+  **Skipped**.
+- **Show entries (N entries)** expands the list (ordered by original playlist
+  index) in chunks of 50 with **Show more (N remaining)**; collapsing resets
+  the chunk view.
+- **Bulk actions:** **Pause**, **Resume**, **Cancel** (opens a confirmation
+  dialog explaining how many active entries will be stopped), and **Retry
+  failed** (retries failed entries below the retry limit). Buttons appear only
+  when the matching jobs exist and are disabled while an action is pending.
+  A note appears if failed entries reached the retry limit.
+- **Entry rows** show title, index, preset, status, progress/transferred
+  bytes/speed/ETA, muxing/processing stage, retry count, and safe error copy.
+  Individual entries only offer **Retry** (for failed/canceled entries below
+  the retry limit).
+
+> **Note:** A playlist start where *every* selected entry is skipped creates
+> no jobs. Its group summary can appear in the current session via the live
+> update, but on a fresh app launch a zero-job all-skipped playlist has no
+> persistent group card in Downloads.
+
+---
+
+## 7. Managing downloads
+
+The **Downloads** page updates live as jobs progress, pause, finish, or fail;
+it does not reload the whole list for every progress update.
+
+### Tabs and ordering
+
+Filter tabs: **All**, **Active** (queued, downloading, paused), **Completed**,
+and **Failed** (failed and canceled), each with a live count. Tabs support
+keyboard navigation (`ArrowLeft`/`ArrowRight`/`ArrowUp`/`ArrowDown`, `Home`,
+`End`, focus movement). Jobs are ordered: running → queued → paused →
+finished (most recently finished first). Playlist jobs are grouped into their
+playlist card instead of appearing as individual cards.
+
+### Job cards
+
+Depending on state, a job card shows the title (fallback: video ID or
+“Untitled download”), channel/duration when known, quality preset, status
+badge, progress bar and percent (or an indeterminate bar while running if the
+total is unknown), transferred bytes, speed and ETA (running only, hidden when
+unknown), **Muxing** / **Processing** stage badge when the engine is merging
+or converting, retry count, safe error copy for failed jobs, and status notes.
+
+### Actions
+
+| Status | Available actions |
+|---|---|
+| **Queued** | **Pause**, **Cancel** |
+| **Downloading (Running)** | **Pause**, **Cancel** |
+| **Paused** | **Resume**, **Cancel** |
+| **Failed** / **Canceled** | **Retry** (while fewer than 3 retries have been used) |
+| **Completed** | None (file is in your Library) |
+
+- **Pause** stops the running engine but keeps the partial file and the
+  output plan so it can continue later.
+- **Resume** re-queues a paused job. Fetchly reuses the same destination and
+  filename and passes `--continue` so the engine can continue from the partial
+  file. If the partial is empty, missing, or corrupt, Fetchly/`yt-dlp` safely
+  restarts or fails cleanly so a retry can start from scratch; existing user
+  files are never overwritten. If a new file now occupies the planned name,
+  Fetchly plans a conflict-free name before resuming.
+- **Cancel** asks for confirmation (Escape/backdrop cancels the dialog without
+  canceling the job). Confirming stops the job and removes its `.part`,
+  fragment, and metadata temporary files; completed files and unrelated files
+  are untouched. Canceling a job that already finished/raced is handled safely.
+- **Retry** is manual only. Each failed/canceled job can be retried up to
+  **3 times**; after that, the Retry button is hidden/disabled and a note says
+  the limit is reached — start a new download from the Watch/Playlist page
+  instead. Retry cleans leftover job-owned temporary files and starts fresh.
+- All actions are disabled for the job while a request is pending; errors show
+  a dismissible, safe error banner (no paths or raw engine output).
+
+### Closing the app and restarting
+
+Fetchly **never starts or resumes downloads automatically on launch**.
+
+- On a normal app exit, active jobs are paused (`interrupted_by_shutdown`) and
+  their partial files are kept.
+- If the app closes unexpectedly or crashes while a job was downloading, the
+  next launch reconciles that job from **Running** to **Paused** (clearing
+  speed/ETA/error, preserving progress, bytes, started time, and retry count).
+  No events or engine processes start on launch. Open **Downloads** to see the
+  paused job, then click **Resume**.
+- Jobs that were **Queued** when the app closed remain listed as Queued after
+  restart and are **not** auto-started. To schedule one again, **Pause** it and
+  then **Resume** it (or cancel it and start a new download).
+- Paused jobs keep their partial files and tracked output plans. Resuming uses
+  the same output template/path and `--continue` so progress can continue.
+
+---
+
+## 8. Library and local playback
+
+Every verified completed download is added automatically to the **Library**.
+The page refreshes automatically when a download completes (or use
+**Refresh** to re-check files on disk).
+
+### Browse, search, and filter
+
+- Cards show title, channel (when known), duration, quality/format badges,
+  size, downloaded date (UTC), playlist badge/index when applicable, and a
+  **Missing** badge if the file is no longer on disk. Full file paths are never
+  displayed.
+- **Search** filters locally by title or channel (up to 200 characters,
+  case-insensitive for ASCII, Arabic/Unicode supported). **Playlist** filters
+  by playlist; **Clear filters** resets both. Filtering is instant and does
+  not reload the page.
+- Long libraries show the first 50 items with **Show more (N remaining)**;
+  changing a filter resets the view to the first 50.
+
+### Item actions
+
+- **Play** (available items only) opens the local player inline on the page.
+  **Play** is disabled for missing items.
+- **Open folder** reveals the verified downloaded file in your operating
+  system's file manager (available items only). Missing items disable it.
+- **Delete** opens a confirmation dialog:
+  - For an **available** item: **Delete permanently** deletes the file from
+    disk and removes the library record. This cannot be undone. The dialog
+    shows the item title and warns clearly.
+  - For a **missing** item: **Remove record** removes only the library record;
+    nothing on disk is touched.
+  - Cancel/Escape/backdrop does not delete anything. While pending, buttons
+    are disabled and closing is ignored. Errors show a safe dismissible
+    message.
+
+Changing the download folder in Settings does **not** move existing files;
+the library keeps pointing at existing files until you remove them.
+
+### Local player
+
+Playing a library item opens the inline **Local player**:
+
+- The file streams from the app's custom `fetchly-media://` protocol by
+  library record ID (Windows uses `http://fetchly-media.localhost/item/<id>`),
+  with HTTP Range support so seeking does not load the whole file into memory.
+  The player never accepts file paths from the UI and is offline-capable.
+- Controls: **Play/Pause**, seek timeline, time display, **Mute/Unmute**,
+  volume slider, and **Fullscreen** when the platform webview supports it.
+  Keyboard shortcuts `Space`, `ArrowLeft`, `ArrowRight`, and `M` work while
+  the player is ready and not inside a form control.
+- **Back to library** / **Close player** closes the player and returns to the
+  grid. Choosing **Play** on another item switches the player to that item.
+- Error states: **File missing** (explains the file is gone and offers a way
+  back; no destructive action here), **Item not found**, invalid ID, media
+  decode/read errors, and load errors. Errors never expose raw browser or
+  path details.
+- Playback support depends on the codecs supported by your platform's
+  webview. Fetchly prefers H.264/AAC MP4 for video and M4A for audio, and
+  supports MP4/M4V (`video/mp4`), M4A (`audio/mp4`), and WebM (`video/webm`)
+  through the media protocol; other formats aren't converted. WebM playback
+  depends on the webview's codecs.
+
+---
+
+## 9. Settings
+
+Settings has three cards plus **Save changes** / **Discard changes**.
+Changes validate inline before saving; **Save** stays disabled until something
+is changed and valid. Saving applies immediately without restarting the app
+(theme/language/RTL update at once; changes to concurrency apply to downloads
+started after saving). **Discard changes** reverts the draft to the last saved
+values. Setting errors are shown safely and the draft is kept for retry.
+Saving shows a confirmation notice (and refreshes engine status).
+
+### General → Appearance & Language
+
+- **Language:** English (left-to-right) or العربية (right-to-left). The
+  initial default is العربية (RTL); the interface language and text direction
+  update immediately after saving. The top bar also has quick language and
+  theme switches that save immediately.
+- **Theme:** **System** (follows the OS light/dark preference; default),
+  **Light**, or **Dark**.
+
+### Downloads
+
+- **Download folder:** optional absolute path, typed directly or chosen with
+  **Choose folder…**. **Reset to default** clears it to the default
+  `<user Downloads>/Fetchly` folder. Validation requires an absolute non-root
+  path without control characters or leading/trailing whitespace. The field
+  shows the last saved value underneath. Changing it does not move existing
+  files. The folder is created when needed on the first download.
+- **Default quality:** one of the six presets (`Best available` by default,
+  `Up to 1080p`, `Up to 720p`, `Up to 480p`, `Up to 360p`,
+  `Audio only (M4A)`). It preselects the option in single and playlist
+  download dialogs; you can still change it per download.
+- **Simultaneous downloads:** whole number **1–3** (default 2). Limits how
+  many download jobs run at the same time; takes effect for downloads started
+  after saving. Other queued jobs wait in FIFO order.
+- **Download notifications:** checkbox (default on). When enabled, Fetchly
+  shows an optional desktop notification when a download finishes or fails
+  (and aggregate playlist summaries). Turning it off suppresses **desktop**
+  notifications only; in-app toasts still appear. See
+  [Notifications and toasts](#11-notifications-and-toasts).
+
+### Engines
+
+- Optional **yt-dlp** and **FFmpeg** executable paths, with **Choose file…**
+  and **Clear**. Leave empty to auto-detect from `PATH`. A custom path must be
+  an absolute path to an executable file (not a folder or the filesystem
+  root), with no control characters or leading/trailing whitespace. A saved
+  custom path is used exclusively (no silent fallback to `PATH`).
+- **Engine status** cards show **Available** (with version), **Not found**, or
+  **Not executable**, warnings (invalid custom path, version check failed,
+  unrecognized version, old yt-dlp version), and setup guidance.
+- **Refresh engines** forces a new version probe. Status checks the **saved**
+  paths: click **Save changes** before refreshing after editing a path.
+- Fetchly never installs, updates, or runs setup commands for engines. See
+  [Engine setup](engine-setup.md) for installation and troubleshooting.
+
+---
+
+## 10. About & Diagnostics
+
+The **About** page (`#/about`) contains:
+
+- **Application:** app name, version, application ID, short description, and
+  license (the project is MIT-licensed; see [LICENSE](../LICENSE) — note the
+  cosmetic copy caveat in [Known limitations](#15-known-limitations-and-verification-notes)).
+- **Download engines:** the cached `yt-dlp`/`FFmpeg` status cards, versions,
+  warnings, and setup guidance. Refresh is done from Settings.
+- **System:** operating system, OS version (when reported, e.g. Linux kernel
+  release), architecture, and WebView version (or **Not reported**).
+- **Diagnostics:**
+  - A selectable, read-only **Diagnostics report** in plain text, at most 4,096
+    characters. It includes app/engine/OS/WebView details only. Paths,
+    usernames, URLs, secret-like tokens, titles, searches, cookies, log
+    contents, and raw engine output are scrubbed or never included. Home paths
+    become `~`, usernames `<user>`, paths `<path>`, URLs `<url>`, and
+    secret-like values `<redacted>`.
+  - **Copy diagnostics** copies the sanitized report to the clipboard. If the
+    clipboard API is unavailable or rejected, a message tells you to select the
+    visible report text and copy it manually.
+  - **Open logs folder** opens the local logs directory in your file manager
+    (creating it if needed). Opening the folder never uploads anything.
+  - Nothing is uploaded or sent automatically. If copying or opening fails,
+    safe error messages and Retry/dismiss controls appear.
+- **Keyboard shortcuts:** a localized list of the playback shortcuts from the
+  active shortcut metadata (Space, arrow keys, M; applies to Watch and
+  Library players).
+- **Documentation:** buttons that open local documents in your system's
+  default viewer (nothing is fetched from the internet):
+  - **User guide** — `docs/user-guide.md` (this page)
+  - **Usage policy** — `docs/usage-policy.md`
+  - **Third-party licenses** — `THIRD_PARTY_LICENSES.md`
+  - **Engine setup** — `docs/engine-setup.md`
+  - **Keyboard shortcuts** — `docs/keyboard-shortcuts.md`
+
+  If a document is not present in the build (for example, packaged builds
+  must include these files as app resources — release packaging handles this),
+  Fetchly shows a safe “not available in this build yet” notice instead of an
+  error. No arbitrary paths or URLs can be opened from this page.
+
+---
+
+## 11. Notifications and toasts
+
+Fetchly shows download status via two channels:
+
+### In-app toasts
+
+A small toast stack (up to 4 visible at once) appears for download events:
+
+- **Download started** — toast only (single video). Auto-dismisses after about
+  6 seconds; includes an **Open Downloads** action.
+- **Download completed** — toast (auto-dismisses); includes an **Open Library**
+  action.
+- **Download failed** — sticky error toast (stays until dismissed); includes
+  an **Open Downloads** action. The message uses the safe error text, never raw
+  engine output or paths.
+- **Playlist:** a started toast, then **one aggregated summary** when the
+  playlist group finishes — completed, finished with issues (partial), or
+  failed. Individual playlist entries do not generate a toast flood, and
+  progress updates never generate notifications.
+
+Every toast has a dismiss button. Scroll/hover behavior and stacking are
+available at all times; toasts are accessible status/alert regions.
+
+### Desktop (OS) notifications
+
+- Controlled by **Settings → Download notifications** and your OS permission.
+  When enabled, Fetchly asks for notification permission if needed (permission
+  denial or display failures are non-fatal).
+- Sent for single-video **completed** and **failed** jobs and for one
+  aggregate playlist summary (completed/partial/failed). Single-video
+  “started” and queued/paused/canceled events do not trigger desktop
+  notifications.
+- Turning the toggle off suppresses desktop notifications only; in-app toasts
+  remain.
+- Clicking/tapping a desktop notification navigates to **Library** (for a
+  successful single completion) or **Downloads** where the operating system
+  supports notification actions. This is best-effort: Windows reports clicks
+  while the notification is on screen, and some Linux desktop environments may
+  not report clicks at all; otherwise the click safely does nothing.
+- Fetchly has no system tray and does not run in the background. When you
+  close the app, active jobs are paused and no further notifications occur
+  until you reopen it.
+
+---
+
+## 12. Language, RTL, themes, and accessibility
+
+- **English / العربية:** switch in the top bar or in Settings → General;
+  changes apply immediately (or after Save in Settings) without restarting.
+  The initial default is العربية (RTL). Arabic sets the document to
+  `dir="rtl"` and mirrors layout with logical CSS
+  properties (`margin-inline`, `inset-inline`, etc.); icons/text follow the
+  reading direction. Dates, byte sizes, speeds, ETA, and counts use
+  locale-aware formatting (Arabic unit names/months; Western digits).
+- **Themes:** System follows the operating system's light/dark preference in
+  real time; Light and Dark are fixed. Both themes use WCAG AA text contrast,
+  stronger control borders, and visible `:focus-visible` rings for keyboard
+  navigation.
+- **Reduced motion:** Fetchly respects the system “reduce motion” preference;
+  animations, spinners, progress shimmer, and smooth scrolling are minimized
+  or disabled.
+- **Dialogs** trap `Tab`/`Shift+Tab` focus, close with `Escape` without
+  triggering the primary action, restore focus to the control that opened
+  them, and ignore close attempts while a start action is pending.
+- **Tabs** on Downloads support arrow/Home/End keyboard navigation. Form
+  controls have associated labels, hints, and `aria-invalid` error messages.
+  Screen-reader status/alert regions announce loading, errors, and toasts.
+
+### Keyboard shortcuts
+
+See [docs/keyboard-shortcuts.md](keyboard-shortcuts.md) for the full
+reference. Summary:
+
+| Action | Keys | Works on |
+|---|---|---|
+| Play / Pause | `Space` | Watch player, Library player |
+| Seek backward 5 seconds | `ArrowLeft` | Watch player, Library player |
+| Seek forward 5 seconds | `ArrowRight` | Watch player, Library player |
+| Mute / Unmute | `M` | Watch player, Library player |
+
+Shortcuts are ignored while typing in inputs/textareas/selects/contenteditable
+elements or when focus is on a button/link, when `Ctrl`/`Alt`/`Meta` is held
+(including AltGr), and during IME composition. In the embedded YouTube iframe,
+YouTube handles its own keyboard controls. The About page also lists the
+shortcuts.
+
+---
+
+## 13. Privacy and local data
+
+Fetchly is designed to keep your data on your computer:
+
+- **No accounts, no telemetry, no analytics, no crash reporting, no cloud
+  sync, no remote logging, no automatic update checks.** Nothing is sent to
+  the Fetchly project. The sidebar note summarizes this: “Local-only YouTube
+  player and downloader. No telemetry, no accounts.”
+- **Local database:** settings, playlist metadata, download jobs, tracked
+  temporary artifacts/output plans, and the library index are stored in
+  `fetchly.db` under the Tauri app data directory (for example
+  `~/.local/share/com.samirammar.fetchly/fetchly.db` on Linux; on Windows under
+  your app data directory for the same identifier). It contains no cookies,
+  tokens, or secrets.
+- **Downloaded files:** saved in your chosen download folder (default
+  `<user Downloads>/Fetchly`). Partial files (`.part`, fragments, metadata
+  sidecars) are job-owned and cleaned on cancel/failure/retry/completion;
+  pause and app shutdown keep them for resume.
+- **Local logs:** rolling, size-bounded logs are written under the app logs
+  directory (`fetchly.log` plus up to two rotated files: 3 files × 1 MiB
+  default). Logs contain timestamps, levels, stable IDs, and sanitized error
+  keys — never raw engine stderr, cookies, tokens, or full titles/search
+  queries. `RUST_LOG` can raise/lower detail locally (clamped to `debug` max).
+  See [docs/logging.md](logging.md) for exact locations, fields, fallback
+  behavior, and how to collect logs.
+- **Diagnostics report:** generated locally from app/engine/OS/WebView info
+  with paths/usernames/URLs/secrets scrubbed; only copied to your clipboard
+  when you click **Copy diagnostics**. Fetchly never uploads it.
+- **Network:** only YouTube (official embedded player and `i.ytimg.com`
+  thumbnails displayed in the Watch UI), `yt-dlp` requests to YouTube when you
+  search/open/download, and the browser opened by **Open on YouTube**. The
+  local media protocol serves library files only inside the app.
+- **File safety:** Fetchly validates output paths stay inside the download
+  root and never overwrites existing files; cancel/failure cleanup only
+  removes files owned by that download job. Deleting a library file requires
+  explicit confirmation and is permanent.
+
+---
+
+## 14. Troubleshooting
+
+Fetchly translates engine and OS errors into stable, user-facing messages and
+suggested actions. Raw `stderr`, paths, and command lines are never shown.
+Common cases:
+
+### Engines and FFmpeg
+
+| Message / symptom | What to do |
+|---|---|
+| **yt-dlp isn't installed or configured** | Install `yt-dlp` or set its executable path in Settings, save, and click **Refresh engines**. See [engine-setup.md](engine-setup.md). |
+| **FFmpeg isn't installed or configured** | Video presets need FFmpeg to merge streams. Install/configure FFmpeg, or choose **Audio only (M4A)**, which doesn't need it. |
+| **The download engine couldn't be run** | The configured file exists but isn't executable/failed to start, or the custom path is invalid. Check the path/permissions and the engine card warning. |
+| **The download engine stopped unexpectedly / couldn't be started / output couldn't be read** | Retry once; update `yt-dlp` from official sources; check the logs/About diagnostics if it persists. |
+| Engine status stuck on an old version | Click **Save changes** then **Refresh engines** in Settings. |
+| `yt-dlp` manually warns about a missing JavaScript runtime | Install Deno and ensure it is on `PATH`; restart Fetchly. See [engine-setup.md](engine-setup.md#optional-javascript-runtime-for-yt-dlp-deno). |
+
+### Network, content, and timeouts
+
+| Message / symptom | What to do |
+|---|---|
+| **Couldn't reach YouTube** | Check your internet connection/proxy/firewall and retry. |
+| **The download took too long** / **YouTube search took too long** | Retry. Metadata/search probes time out after about 30–45 seconds and a single download job after 60 minutes; update `yt-dlp` if it hangs on a specific video. |
+| **This video is private / was deleted / isn't available in your region / isn't available** | Fetchly can't download or bypass restricted content. Try another public video. |
+| **YouTube requires sign-in or a bot check for this video** | Fetchly does not support signing in, cookies, or bypassing bot/age checks. Try public content or YouTube directly. |
+| **Live streams can't be downloaded in v1** | You can watch live content in the player; downloading live streams/scheduled premieres is not supported. Wait until a normal video is available. |
+| **This playlist has no entries / isn't available** | The playlist is empty, private, or unavailable. Check the link and try a public playlist. |
+| **That link isn't a supported YouTube URL** | Use a YouTube video/playlist link (`youtube.com`/`youtu.be`) on Home or Watch, not a non-YouTube link or malformed text. |
+
+### Downloads and files
+
+| Message / symptom | What to do |
+|---|---|
+| **This video is already downloading or saved** | Check **Downloads** / **Library**. Active (running/queued/paused) duplicates must finish, be canceled, or be resumed; completed duplicates are allowed again only if the existing file is gone. Existing files are never overwritten — filenames get `(2)` on conflict. |
+| **There isn't enough disk space** | Free up space on the drive containing your download folder and retry. |
+| **Access to the file or folder was denied** | Check permissions on the download folder; choose a writable folder in Settings (not a system-protected directory) and retry. On Linux check directory ownership; on Windows avoid folders requiring administrator rights. |
+| **The destination path isn't allowed** | The download folder setting is invalid or points at an unsafe location. Choose an absolute, non-root folder in Settings. |
+| **A file with that name already exists** | Fetchly normally adds `(2)` automatically; if it still reports this, choose another destination or remove the conflicting read-only file manually and retry. |
+| **That action isn't allowed for this job** | The job changed state (for example it finished) before the action was applied. The list updates automatically; click the action valid for the new state. |
+| **The download list/settings couldn't be updated** or **Something went wrong** | Retry the action. If it repeats, open **About → Copy diagnostics** and logs. |
+| **The settings aren't valid** | Fix the inline field errors: concurrency must be a whole number 1–3; paths must be absolute, non-root, without control characters or leading/trailing whitespace. |
+| Download completed but not in Library | Press **Refresh** in Library to re-verify files; completed downloads are indexed automatically on completion. |
+
+### Library and playback
+
+| Message / symptom | What to do |
+|---|---|
+| Item shows **Missing** | The file was moved/deleted outside Fetchly. **Open folder** and **Play** are disabled; use **Remove record** to clean the library entry. |
+| **Can't play this file** / **This file format isn't supported** | The file may be damaged or use a codec the platform webview can't decode. Try MP4 (H.264/AAC) quality presets; on Linux, ensure GStreamer codec plugins are installed. |
+| **File missing** in local player | The file disappeared after opening the player; return to the library and remove the record or restore the file. |
+| **Delete** seems to do nothing / fails | Check permissions on the file and folder; missing files can only be removed from the library record, not deleted again. |
+| **Open folder** fails | The OS file manager/opener refused; check permissions or open the download folder manually. |
+
+### Player and UI
+
+| Message / symptom | What to do |
+|---|---|
+| Video cannot be played because embedding is disabled (error 101/150) | Fetchly does not bypass embedding restrictions. Use **Open on YouTube** in your browser, or download the public video where allowed. |
+| **YouTube rejected the embed because the app origin is not an acceptable HTTP(S) web origin (error 153)** | Known production-Linux limitation: dev playback works (`http://localhost:1420`), but packaged Linux builds using `tauri://localhost` need the loopback-HTTP origin strategy that is still an open decision. **Open on YouTube** works; no origin spoofing is attempted. See known limitations. |
+| Player did not respond / connection timeout / bridge unavailable | Check your connection, reload the page/relaunch the app, and try another video. |
+| Arabic text or layout looks wrong | Switch language in the top bar to refresh the UI direction; report any remaining RTL issue with screenshots. |
+| Diagnostics or document button fails | Check file permissions/openers; if a documentation file is missing in a packaged build, the build must bundle the docs as resources. |
+
+### Getting help
+
+If you report a problem, include:
+
+1. The exact error message and any stable error code shown in the UI (for
+   example a code like `engine_not_installed` or `network_error`) — these map
+   to local log entries.
+2. The **About → Copy diagnostics** report (already scrubbed of paths,
+   usernames, URLs, tokens, and titles).
+3. Relevant local log lines from `fetchly.log` after checking them for
+   personal information — see [docs/logging.md](logging.md). Nothing is
+   uploaded automatically.
+
+---
+
+## 15. Known limitations and verification notes
+
+Fetchly is under active release preparation. The following limitations are
+intentional, deferred, or pending manual verification:
+
+- **External engines are not bundled.** `yt-dlp` and `FFmpeg` (and optional
+  Deno) must be installed separately; Fetchly never installs or updates them
+  automatically. In-app engine installation/update is a future backlog idea.
+- **Production Linux embedded player origin (Open Decision #6).** Dev
+  playback via `http://localhost:1420` works, but the production Linux
+  `tauri://localhost` origin returns YouTube error 153. A loopback-HTTP origin
+  strategy is required before claiming packaged Linux embed playback works;
+  Fetchly currently surfaces error 153 clearly and offers **Open on YouTube**
+  instead of bypassing it. Windows production WebView2 playback also awaits
+  manual verification.
+- **Manual platform/GUI QA is pending.** Automated verification runs offline
+  with fixtures, the fake engine, and headless browser checks. Real desktop
+  Tauri/WebView checks on Windows and Linux — real YouTube playback, native
+  file pickers, clipboard copy, OS file-manager reveal/delete, OS notification
+  delivery and clicks, packaged resource docs, and local video/audio decoding,
+  seeking, fullscreen, and codec support — are part of manual release QA and
+  are not yet claimed verified.
+- **Engine setup on Windows was not executed during authoring.** The Windows
+  and Ubuntu instructions in [docs/engine-setup.md](engine-setup.md) were
+  documented and reviewed in a headless Linux environment; verify them on each
+  platform during release QA.
+- **yt-dlp JavaScript runtime requirement is documented, not separately
+  detected.** Fetchly does not parse or display `yt-dlp`'s JS-runtime warning
+  in its own UI; install Deno on `PATH` if you encounter missing formats or
+  extraction failures (see [docs/engine-setup.md](engine-setup.md)).
+- **Persisted queued jobs do not auto-start after a restart.** Interrupted
+  running jobs become Paused and can be resumed directly; queued jobs from a
+  previous session stay Queued until you Pause and Resume them (or cancel and
+  start again). No job ever auto-starts on launch.
+- **Download scale and long lists.** Search returns up to 10 results per
+  query. Playlists are capped at the first 1,000 loaded entries. Library and
+  playlist panels render 50 items at a time with **Show more**; playlist group
+  entries render 50 at a time when expanded. Downloads renders all single-job
+  cards at once (progress updates are coalesced and isolated for
+  responsiveness; see [docs/performance.md](performance.md)).
+- **All-skipped playlist starts have no persistent group card.** They create
+  no jobs; the summary appears only during the live session.
+- **Platform media codecs.** Local playback relies on the platform webview's
+  decoders; MP4 (H.264/AAC) is preferred, and WebM/other formats may not play
+  on every system. Fetchly does not transcode.
+- **Desktop notification limits.** Notifications and click actions depend on
+  OS support; Fetchly has no background/tray mode, so notifications only occur
+  while the app is running. Some Linux desktop environments may not report
+  notification clicks.
+- **Scope exclusions:** no live-stream downloads, no private/members-only or
+  age/geo-restricted content, no DRM/paywall/login/cookie bypass, no MP3
+  conversion, no subtitle downloads, no custom filename templates, no proxies,
+  no accounts/cloud sync, no macOS build, and no automatic app updates in v1.
+- **Packaged docs:** the five About documentation buttons resolve local files
+  from trusted roots. Packaged installers must bundle these documents as app
+  resources (tracked by the release packaging tasks); when a document is
+  absent, About shows a safe “not available in this build yet” notice.
+- **Cosmetic pre-release copy:** a couple of UI strings still carry older
+  pre-1.0 wording — the About license line and the note shown on completed
+  single-download cards. They do not affect behavior; the authoritative
+  license is [LICENSE](../LICENSE). Engine status on About is cached; use
+  Settings → **Refresh engines** to re-probe.
+
+For architecture and project status, see [docs/PROGRESS.md](PROGRESS.md) and
+[docs/implementation_plan.md](implementation_plan.md). For usage rules, see
+[docs/usage-policy.md](usage-policy.md). For licenses, see
+[LICENSE](../LICENSE) and [THIRD_PARTY_LICENSES.md](../THIRD_PARTY_LICENSES.md).

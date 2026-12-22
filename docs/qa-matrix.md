@@ -1,0 +1,237 @@
+# Fetchly QA Matrix (T-702)
+
+**Last updated:** 2026-12-22  
+**Scope:** v1.0 critical user flows across Windows 10/11 and Linux (Ubuntu 22.04+):
+Watch/embed playback, search, single and playlist downloads, partial failure/retry,
+pause/resume/cancel, library + local playback, delete, settings, embed-disabled video,
+missing engines, plus supporting product flows (restart reconciliation, duplicates/naming,
+RTL/Arabic, accessibility/shortcuts, notifications, About/diagnostics, logging, error
+taxonomy, performance, security/CSP).
+
+> **Status key**
+>
+> - **AUTO PASS** — verified by committed offline automated tests (Rust core/UI unit and
+>   integration tests, fixtures/fake engine). No network access.
+> - **REAL-ENGINE PASS** — actually executed in this T-702 run on Linux at service level
+>   with real `yt-dlp` + `FFmpeg` (see [§4](#4-real-engine-manual-check-service-level)).
+>   This is **not** a GUI/WebView check.
+> - **GUI NOT RUN** — real Tauri/WebView/manual desktop GUI check was not executed in this
+>   headless environment; deferred to **T-703** (Windows packaging/manual), **T-704**
+>   (Linux packaging), **T-706** (final release verification) or manual QA.
+> - **WIN NOT RUN** — no Windows environment was available for T-702; all Windows manual
+>   checks are deferred to T-703/T-706.
+> - **NOT RUN** — explicitly not performed; see notes/blockers for why.
+
+**T-702 verification environment:** Fedora Linux 44 (headless automation environment),
+Rust/Cargo 1.98.1, Node v24.13.0, Google Chrome 158.0.8127.88, `WebKitWebDriver` present,
+`tauri-driver` **not installed**, no Windows host. Real-engine check used `yt-dlp 2026.12.12`
+and `FFmpeg 8.1.3` from `PATH`. No real Tauri/WebView window check was performed.
+
+---
+
+## 1. Critical Flow Matrix
+
+| # | Scenario | Steps / expected result | Automated evidence (offline) | Windows status | Linux status | Notes / defects |
+|---|---|---|---|---|---|---|
+| C1 | **Play a video (Watch / official embed)** | Open `#/watch/jNQXAC9IVRw` (or paste a YouTube watch URL). Metadata loads (title/channel/duration/status); the official `https://www.youtube.com/embed/...` iframe is embedded via the postMessage bridge; play/pause/seek/mute update the UI; no stream URLs are extracted; "Open on YouTube" uses the validated opener scope; invalid/unavailable/live/scheduled states are explained. | `src-tauri/tests/youtube_metadata.rs` (7); `src-tauri/src/app/commands/youtube.rs` tests; UI `src/features/player/bridge.rs` (`decode_incoming_message_rejects_untrusted_origins_and_sources`, `session_load_transitions_reset_state_and_validate_ids`, `session_applies_playback_state_and_info_events`, `session_surfaces_embed_errors_and_gates_controls_until_reload`); `src/features/watch/video_info.rs` state-machine tests; `src-tauri/tests/csp_config.rs::production_csp_is_strict_and_allows_the_official_embed`; CDP mock smoke `/tmp/opencode/t205-smoke.mjs` (prior task record 38/38, local only). | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS** (metadata/player bridge/state/CSP); **REAL-ENGINE PASS** (metadata); **GUI NOT RUN** (T-703/T-706) | Real metadata check (`jNQXAC9IVRw`, Available, heights `[240, 144]`, audio-only available) passed — see §4. Live YouTube playback in packaged Tauri Linux/WebView **not run**: production Linux `tauri://localhost` origin is rejected by YouTube with error 153 (D-012, **Open Decision #6**); dev-origin playback was verified in T-003. Error 153 has a dedicated understandable error state (no spoofing). |
+| C2 | **Search** | Home page: enter a non-URL query (e.g. `me at the zoo`) → loading skeleton → results grid (`youtube_search`, limit default 10) with title/channel/duration and strict `i.ytimg.com` thumbnails; empty query inline validation; Cancel/Retry/stale-response ignore; invalid IDs dropped; pasted URLs route to Watch/Playlist, invalid URL shows inline error and never falls back to search. | `src-tauri/tests/search.rs` (8: fake engine results/limit/validation/failure/timeout/cancel); `crates/shared` media/search DTO tests; UI `src/features/home/state.rs` tests (`start_trims_rejects_empty_and_supersedes_previous_requests`, `stale_results_never_overwrite_a_newer_search`, `cancel_invalidates_the_in_flight_request_and_ignores_late_results`, `invalid_video_ids_are_dropped_before_rendering_results`, `error_then_retry_uses_a_new_generation_and_ignores_old_responses`, `search_error_copy_is_search_specific`); `src/app/router.rs` tests; CDP mock `/tmp/opencode/t208-smoke.mjs` (prior task record 63/63, local only). | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; **REAL-ENGINE PASS** (search); **GUI NOT RUN** | Real search `me at the zoo` with limit 3 returned 3 results, first `jNQXAC9IVRw` — see §4. Search UI against live network in a real WebView remains manual T-703/T-706. |
+| C3 | **Single download** | Watch page → Download dialog (six presets with availability/reasons, safe destination basename + filename preview, duplicate warning) → Start sends only `{ videoIdOrUrl, preset }` → job `Queued → Running (progress/muxing) → Completed`; final file exists inside configured root with exact bytes and no `.part`; completed job persists and is listed; duplicate active/completed-with-file blocked; safe error codes + Settings/Downloads links on failures. | `src-tauri/tests/single_download_flow.rs` (6); `src-tauri/tests/e2e_flows.rs::single_download_library_media_streaming_and_delete_flow`; `src-tauri/tests/download_ipc.rs` (4); `src-tauri/tests/download_manager.rs` (15); `src-tauri/tests/download_engine.rs` (7); `src-tauri/tests/output_planner.rs` (4); UI `src/features/watch/download_dialog.rs` tests (`injected_starter_receives_video_id_and_preset_only`, `duplicate_warning_prioritizes_active_jobs_and_ignores_failed_or_canceled`, `start_error_copy_maps_engine_missing_duplicate_and_generic_errors_safely`, `expected_file_name_*`, `destination_folder_name_never_exposes_full_paths`); `src/features/downloads/{store,format}.rs` tests; adapted CDP smokes `/tmp/opencode/t607-t308-smoke.mjs` 13/13 and `/tmp/opencode/t607-t306-smoke.mjs` 46/46 (current run). | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; **REAL-ENGINE PASS** (service-level 360p single download); **GUI NOT RUN** | Real-engine service check: `jNQXAC9IVRw` 360p Completed in 3.03 s, `Me at the zoo [jNQXAC9IVRw].mp4` 744,378 B, no `.part`, indexed in library, duplicate/UI not clicked — see §4. Real dialog/UI clicks in Tauri/WebView remain manual. |
+| C4 | **Full playlist download** | Open `#/playlist/PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz` (or playlist/watch+list URL); panel shows entries/current highlight; "Download all" opens preview with quality selection; `playlist_plan` dry-run shows planned/skipped counts + all skip reasons (unavailable/deleted/active/library/completed/duplicate) without writes; Start calls `download_start_playlist` with only playlist ID/URL + preset; jobs are grouped, numbered `NNN - Title [id]` inside `<Playlist title> [<playlist_id>]`; group summary counters/progress update; completed entries index into library; all-skipped groups persist metadata/emit summary without jobs. | `src-tauri/tests/playlist_download.rs` (12: `five_item_playlist_with_one_failure_completes_others_and_skips_unavailable`, `transaction_integrity_rolls_back_partial_batches_and_metadata`, `all_skipped_selection_persists_group_metadata_and_emits_summary_without_jobs`, `summary_events_throttle_progress_and_end_with_real_counts`, `app_state_command_helpers_run_playlist_flow_with_fake_engine_metadata`); `src-tauri/tests/playlist_planner.rs` (1); UI `src/features/watch/playlist_start_dialog.rs` (9), `src/features/downloads/playlist_group.rs` (5), `src/features/playlist/selection.rs` tests; CDP `/tmp/opencode/t403-smoke.mjs` 33/33 (current run); prior `/tmp/opencode/t207-smoke.mjs` 64/64 (local only). | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; **REAL-ENGINE PASS** (real playlist metadata 367 entries); real full-playlist download **NOT RUN**; **GUI NOT RUN** | Real metadata fetch for `PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz` returned "Public Domain Short Films", 367 entries — see §4. Full real playlist download was skipped intentionally (size/time); partial-selection real check passed (C5). |
+| C5 | **Partial playlist download** | Select a subset of entries (original 1-based indexes preserved even with gaps) or "Download selected"; preview reflects selection; Start creates jobs only for selected available entries with original numbering; active/library/completed duplicates, unavailable entries and duplicates inside the selection are skipped with reasons; `playlist_plan` is read-only; files land inside the playlist folder; library query preserves playlist ID/index; conflict-safe numbering/alternation preserves existing files. | `src-tauri/tests/playlist_download.rs::partial_selection_keeps_gaps_and_skips_active_completed_library_duplicate_unavailable`, `playlist_job_conflict_planning_uses_numbered_template_and_preserves_existing_files`; `src-tauri/tests/playlist_planner.rs::playlist_plan_preview_skips_duplicates_existing_items_and_never_modifies_state`; `src-tauri/tests/library_service.rs::playlist_completion_preserves_metadata_and_supports_search_filter_and_order`; UI `playlist/selection.rs::download_requests_preserve_order_and_exclude_unavailable_entries`, `playlist_start_dialog.rs::preview_selection_validation_handles_empty_zero_invalid_playlist_and_all`, `start_targets_map_panel_modes_to_original_indexes_or_whole_playlist`; CDP `/tmp/opencode/t403-smoke.mjs` 33/33. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; **REAL-ENGINE PASS** (partial selection index 259); **GUI NOT RUN** | Real check: selected playlist index 259 (`blMZYwvzACY`, 1906 short film, 30 s) at 360p → Completed in 7.95 s, `259 - L'Anarchie chez Guignol (1906) [blMZYwvzACY].mp4` 1,292,309 B, summary `total=1 completed=1 failed=0 skipped=0 progress=1.0`, library row retained playlist ID/index 259 — see §4. |
+| C6 | **Partial failure + retry** | One playlist item or single job fails (private/network/etc.) → safe `ErrorCode` persisted/emitted with no raw stderr/paths, failing item leaves no final file or `.part`, other playlist items still complete, summary shows partial counts/progress; "Retry failed" retries only failed items while `retryCount < 3`, recovering without re-running completed items, and updates summary/final files; retry beyond bound is rejected/tolerated safely; single failed job retry recovers. | `src-tauri/tests/playlist_download.rs::five_item_playlist_with_one_failure_completes_others_and_skips_unavailable`, `group_retry_failed_retries_only_failed_items_within_the_retry_bound`; `src-tauri/tests/e2e_flows.rs::playlist_partial_failure_retry_failed_recovers_to_complete_summary`; `src-tauri/tests/single_download_flow.rs::failure_is_persisted_safely_cleans_partials_and_retry_recovers`, `retries_are_bounded_and_persist_safe_failure_state`; `src-tauri/tests/error_taxonomy.rs` (4); UI `src/features/downloads/format.rs` error-copy tests, `playlist_group.rs` retry availability tests. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; real-engine failure injection **NOT RUN**; **GUI NOT RUN** | Offline fake-engine coverage includes partial failure + recovery, partial `.part` cleanup, safe error codes and bounded retry. No real failing video/network fault was injected in the live check (non-destructive constraint). |
+| C7 | **Cancel / resume (and pause / startup reconciliation)** | Pause running job → process tree terminated, `.part` kept, job Paused with safe reason; Resume → same destination/template with `--continue`, completes and removes `.part`. Cancel running/queued/paused → process tree killed, job-owned `.part`/fragments/sidecars removed, unrelated files/other jobs preserved, no later progress events, Canceled with safe reason; retry/recancel semantics. Restart/graceful shutdown → running jobs reconciled to Paused with no events/auto-start; queued/paused preserved; explicit resume works; corrupt/zero-byte partial handled safely. | `src-tauri/tests/single_download_flow.rs::cancel_kills_process_tree_removes_job_partials_and_can_retry`; `src-tauri/tests/download_manager.rs` (15, incl. `pause_keeps_partial_files_and_resume_continues_to_completion`, `cancel_running_job_kills_process_removes_job_partials_and_is_idempotent`, `cancel_from_queued_and_paused_states_removes_partial_files`, `retry_is_bounded_and_recovers_failed_and_canceled_jobs`, `shutdown_pauses_active_jobs_and_terminates_processes_without_auto_starting_queued`); `src-tauri/tests/resume_reconciliation.rs` (5 incl. hard-crash SIGKILL + `--continue`); `src-tauri/tests/e2e_flows.rs::pause_resume_and_cancel_flows_through_download_command_helpers`; `src-tauri/tests/playlist_download.rs::group_pause_and_resume_control_running_and_queued_items`, `group_cancel_cancels_running_queued_and_paused_items_without_orphans`; UI downloads store/action tests; adapted CDP T-306 46/46 and T-308 13/13. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; real-engine pause/resume/cancel **NOT RUN** in T-702; **GUI NOT RUN** | Bootless fake-engine PID checks verify process-tree termination on Linux. Real `yt-dlp`/FFmpeg cancellation was verified in the T-003/T-004 PoC and fault-path harnesses; real packaged app cancel/resume UI remains T-703/T-706 manual. |
+| C8 | **Library + local playback (`fetchly-media` Range)** | After completion, Library lists/search/filters indexed item with safe metadata (no paths); Play renders `<video>` using `fetchly-media://localhost/item/<id>` (Windows: `http://fetchly-media.localhost/item/<id>`); GET/HEAD and single `Range` requests return 200/206 (416 for invalid ranges) with correct MIME/length; seeking works; missing/error states explained; player keyboard shortcuts work; CSP allows only local media sources; tampered/outside/symlink paths rejected without leaks. | `src-tauri/tests/library_service.rs` (6); `src-tauri/tests/media_protocol.rs` (13: `get_and_head_serve_exact_bytes_with_safe_headers`, `range_requests_return_partial_content_with_exact_headers`, `invalid_or_unsatisfiable_ranges_return_416`, `content_type_is_derived_from_extension`, `tampered_or_outside_paths_are_forbidden_without_leaking_paths`, `unknown_missing_and_removed_items_return_404`, `non_get_head_methods_return_405_with_allow_header`, `large_file_range_reads_only_requested_bytes`, ...); `src-tauri/tests/e2e_flows.rs::single_download_library_media_streaming_and_delete_flow`; UI `src/features/library/filter.rs` tests, `src/features/library/player.rs` tests (`resolve_player_item_handles_ready_missing_not_found_and_invalid_id`, `playback_state_reducer_tracks_metadata_time_events_and_seek`, `rejected_play_promise_clears_playing_and_recovers_on_play_event`, `playback_state_and_error_variants_do_not_leak_paths_or_raw_details`); CDP `/tmp/opencode/t504-smoke.mjs` 23/23 (current run). | **WIN NOT RUN** (Windows protocol mapping unit-tested only; T-703/T-706) | **AUTO PASS** (service + media protocol + UI logic); **REAL-ENGINE PASS** (media GET/HEAD path service-level); **GUI NOT RUN** | Real check: library row 744,378 B; media GET 200 exact 744,378 bytes; `Range: bytes=0-15` → 206 `bytes 0-15/744378` len 16; delete made media URL 404 — see §4. Actual `<video>` playback/seeking/fullscreen/MP4/M4A/WebM in Tauri WebView (custom scheme mapping included) remains T-703/T-706 manual. |
+| C9 | **Delete (library record / file)** | Library Delete opens a confirmation modal distinguishing "delete file + record" vs cancel, permanent-deletion warning, missing-file copy; confirm calls `library_delete(itemId, deleteFile=true)`; verified file+record removed; record-only deletion keeps file; missing file removes record; outside-root/tampered/symlink/directory targets rejected without deletion; permission/database failures keep record consistent; local media URL returns 404 afterwards; no paths leaked in errors/logs. | `src-tauri/tests/library_files.rs` (10: `delete_with_file_removes_only_verified_file_and_record`, `delete_without_file_removes_only_record_and_keeps_file`, `delete_missing_file_or_missing_root_removes_record_and_succeeds`, `delete_rejects_outside_tampered_and_symlink_paths_keeping_targets_and_records`, `delete_permission_denied_keeps_file_and_record`, `delete_database_failure_after_file_removal_marks_record_missing`, ...); `src-tauri/tests/e2e_flows.rs::single_download_library_media_streaming_and_delete_flow`; UI `src/features/library/filter.rs::delete_dialog_copy_distinguishes_available_and_missing_items`, `pending_actions_track_reveal_and_delete_per_item`; library service verify/removal tests. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; **REAL-ENGINE PASS** (delete service-level); **GUI NOT RUN** | Real check deleted verified file + record via `library_delete` helper and confirmed library empty — see §4. Confirmation modal UI/click and OS-level permission behavior remain manual. |
+| C10 | **Settings changes (quality, concurrency, language, theme, paths, notifications)** | Open Settings: General (language EN/AR, theme system/light/dark), Downloads (folder picker/reset, default quality 6 presets, concurrency 1–3, notifications toggle), Engines (custom yt-dlp/FFmpeg paths, engine status cards, refresh). Invalid values rejected atomically with safe field errors; Save sends only changed fields, applies theme/language/RTL/concurrency immediately, persists across restart; download root drives new jobs; engine status reflects custom paths; notifications off suppresses OS notifications while toasts remain; picker uses minimal dialog capability. | `src-tauri/tests/settings_service.rs` (4); `src-tauri/tests/e2e_flows.rs::settings_update_persists_and_drives_engines_notifications_and_paths`; `src-tauri/tests/e2e_flows.rs::missing_engines_fail_safely_and_audio_only_works_without_ffmpeg` (engine status Available/Missing); `src-tauri/tests/engine_manager.rs` (7); `src-tauri/tests/notification_service.rs` (1) + notification unit tests; `src-tauri/tests/playlist_download.rs::playlist_jobs_honor_the_global_concurrency_limit_from_settings`; `src-tauri/tests/download_manager.rs::active_downloads_never_exceed_the_configured_concurrency_limit`, `uses_effective_download_root_when_dest_dir_is_omitted_and_creates_it_lazily`; UI `src/features/settings/form.rs` tests, `page.rs` 2 tests; `src/ipc` settings tests; adapted CDP `/tmp/opencode/t607-t602-smoke.mjs` 50/50 (Settings EN/AR + persistence); legacy T-601 CDP script 32/32 recorded in T-601 (its old English-notice assertion is superseded by live Arabic switch in T-602). | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; **REAL-ENGINE PASS** (engine status + download root); **GUI NOT RUN** | Real check: engine cards data (yt-dlp 2026.12.12 Available, FFmpeg 8.1.3 Available) and configured download root used — see §4. Real Tauri folder/file pickers (`dialog:allow-open`), OS notifications toggle, instant theme/language repaint and settings page clicks remain T-703/T-706 manual. |
+| C11 | **Embed-disabled video** | Open Watch for a video whose owner disabled embedding (YouTube player error 101/150): player shows an understandable embed-error state with "Open on YouTube" action; no playback bypass; switching to a playable video clears the error; Download availability still follows metadata rules (live/scheduled/unavailable/zero-format disabled with explanation). | UI `src/features/player/bridge.rs` (`maps_player_error_codes_to_kinds_keys_and_actions`, `session_surfaces_embed_errors_and_gates_controls_until_reload`, `session_handles_timeout_and_ignores_events_without_active_video`, `decode_incoming_message_rejects_untrusted_origins_and_sources`); `src/features/watch/video_info.rs::download_button_explains_every_disabled_state`; `src-tauri/tests/csp_config.rs::opener_url_scope_matches_only_canonical_youtube_watch_urls`; CDP mock `/tmp/opencode/t205-smoke.mjs` (prior task record 38/38 including error 150 + actions), `/tmp/opencode/t307-smoke.mjs` (prior record 55/55). | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS** (bridge/state/CSP/mock); real embed-disabled video GUI **NOT RUN**; **GUI NOT RUN** | No real YouTube embed-disabled video was exercised in a real WebView here. Error 150/101 maps to `EmbeddingDisabled`; error 153 maps to a distinct origin-configuration error (Open Decision #6), not conflated. |
+| C12 | **Missing engine** | Fresh machine without yt-dlp/FFmpeg: Settings engine cards show Missing with guidance/Settings link; starting a download still creates a safely failed job (`EngineNotInstalled`, or `FfmpegNotInstalled` for video presets when FFmpeg is missing) with no final/partial file, no raw paths/stderr, and retry/settings guidance; audio-only M4A works without FFmpeg when yt-dlp is available; engine refresh probes versions safely. | `src-tauri/tests/e2e_flows.rs::missing_engines_fail_safely_and_audio_only_works_without_ffmpeg`; `src-tauri/tests/download_manager.rs::missing_yt_dlp_fails_job_with_safe_code_without_spawning_engine`; `src-tauri/tests/engine_manager.rs` (7); `src-tauri/tests/error_taxonomy.rs` (4); UI `src/features/watch/download_dialog.rs::start_error_copy_maps_engine_missing_duplicate_and_generic_errors_safely`; `src/features/settings/form.rs::engine_cards_cover_states_versions_warnings_and_never_echo_unknown_keys`. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS** (missing paths/offline); **REAL-ENGINE** missing-install manual **NOT RUN**; **GUI NOT RUN** | Offline test simulates missing `yt-dlp`/`FFmpeg` via absolute nonexistent custom paths. Real packaged Windows/Linux missing-engine installation check is an explicit T-703/T-704/T-706 manual step. |
+
+---
+
+## 2. Supplementary Product Flow Matrix
+
+| # | Scenario | Steps / expected result | Automated evidence (offline) | Windows status | Linux status | Notes / defects |
+|---|---|---|---|---|---|---|
+| S1 | **Startup/restart reconciliation & no auto-start** | Persisted `running` job becomes `paused` at startup with no events and no engine spawn; queued/paused/completed/failed/canceled preserved; app never auto-starts downloads; graceful exit interrupts active jobs to paused keeping `.part`/plan; explicit resume continues; queue/concurrency persisted across `AppState` restart. | `src-tauri/tests/resume_reconciliation.rs` (5: `startup_reconciliation_pauses_running_jobs_without_events_or_auto_start`, `shutdown_then_reinit_keeps_partial_paused_and_explicit_resume_completes_same_plan`, `corrupt_partial_resume_and_failed_resume_restart_safely_without_touching_unrelated_files`, `cancel_cleanup_removes_tracked_fragments_and_preserves_other_jobs_and_playlist_peers`, `hard_crash_running_job_reconciles_paused_and_explicit_resume_uses_continue`); `src-tauri/tests/single_download_flow.rs::completed_flow_persists_across_restart_without_auto_start`; `src-tauri/tests/download_manager.rs` shutdown/restart tests; `src-tauri/tests/e2e_flows.rs::settings_update_persists_and_drives_engines_notifications_and_paths` restart check. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; **GUI NOT RUN** | Tauri `RunEvent::Exit` shutdown wiring is compiled but real window-close/exit flow is manual. |
+| S2 | **Duplicate prevention, conflict-safe naming & path safety** | Active duplicate rejected (`video: already has an active download`); completed duplicate with existing file rejected (`video: already in library`); missing completed file allows re-download; user existing files preserved via `(2)` alternation; Windows/Linux sanitization (forbidden chars, reserved names, bidi/controls, Unicode/emoji, length hash); paths confined inside download root; `.part` ignored for conflicts; planner never overwrites user files. | `src-tauri/tests/single_download_flow.rs::duplicate_prevention_blocks_active_and_completed_but_allows_missing_file_redownload`; `src-tauri/tests/output_planner.rs` (4: `duplicate_check_reads_repositories_and_existing_files`, `planner_and_fake_engine_avoid_conflicts_and_write_inside_planned_folders`, `download_manager_blocks_duplicates_and_allows_redownload_when_file_is_missing`, `download_manager_avoids_overwriting_existing_user_file`); `src-tauri/tests/playlist_download.rs::playlist_job_conflict_planning_uses_numbered_template_and_preserves_existing_files`; `src-tauri/src/services/output_planner.rs` unit tests; UI `watch/download_dialog.rs` expected-name/destination tests. | **WIN NOT RUN** (Windows-specific reserved name rules unit-tested only; real FS/Tauri manual T-703/T-706) | **AUTO PASS**; **GUI NOT RUN** | Windows path sanitization is unit-tested but actual NTFS/long-path behavior remains Windows manual QA. |
+| S3 | **URL routing, watch URL bar & playlist navigation** | Hash routes `#/`, `#/watch/<id>?list=`, `#/playlist/<id>`, `#/downloads`, `#/library`, `#/settings`, `#/about` parse/tolerate aliases; pasted URLs validate via `parse_youtube_url` and navigate reload-free; invalid URLs show inline errors; playlist selection/current highlight/prev-next link to Watch and preserve list context. | `src/app/router.rs` tests; `src/features/watch/video_info.rs` URL formatting tests; `src/features/home/state.rs` tests; `src/features/playlist/selection.rs` tests (`selection_is_keyed_by_playlist_id_and_prunes_stale_entries`, `first_playable_entry_skips_unavailable_and_invalid_ids`, `entry_navigation_requires_playable_entry_and_valid_playlist_id`); `src/features/playlist/panel.rs` tests; `src-tauri/tests/playlist_metadata.rs` (7); CDP prior T-206/T-207/T-208 records (local only). | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; **REAL-ENGINE PASS** (video + playlist metadata); **GUI NOT RUN** | Real playlist metadata fetch and video metadata fetch passed — see §4. |
+| S4 | **Arabic/English i18n, RTL & themes** | UI defaults Arabic RTL and switches EN/AR live; all 545 dictionary keys exist in both languages; error codes/actions localized; locale-aware bytes/speed/ETA/date formatting; logical CSS properties mirror layout; light/dark/system themes applied immediately and persisted; no inline styles. | `src/i18n/mod.rs` (7 tests incl. exhaustive key coverage, error catalog, locale formatting); `src/features/library/filter.rs` locale tests; `src/features/downloads/format.rs::formatting_helpers_are_locale_aware_for_arabic`; `src/features/settings/page.rs` tests; adapted CDP `/tmp/opencode/t607-t602-smoke.mjs` 50/50; `/tmp/opencode/t603-smoke.mjs` 65/65 (RTL/contrast/focus); `/tmp/opencode/t607-t306-smoke.mjs` 46/46. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; **GUI NOT RUN** | Visual Arabic typography/RTL rendering and theme contrast on real WebKitGTK/WebView2 remain manual T-703/T-706. |
+| S5 | **Keyboard shortcuts & accessibility** | Watch and Library players: Space play/pause, ArrowLeft/Right ±5 s, M mute, ignored in editable/control/modifier/IME contexts and when not ready; dialogs trap focus, close on Escape, restore focus, backdrop click closes when allowed; ARIA labels/roles/tabs/progressbar; `prefers-reduced-motion` respected; visible focus rings. | UI `src/features/player/shortcuts.rs` (5 tests: `maps_all_shortcut_keys_and_ignores_unrelated_keys`, `ignores_editable_targets_modifiers_and_ime_composition`, `readiness_gates_each_action_for_active_ready_players_only`, `seek_helpers_clamp_to_known_duration_and_handle_invalid_values`, `shortcut_metadata_has_stable_ids_actions_and_scopes`); `src/features/library/player.rs` tests; modal/dialog tests; `/tmp/opencode/t603-smoke.mjs` 65/65. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; **GUI NOT RUN** | Real WebView keyboard/IME/screen-reader behavior remains T-703/T-706 manual. See `docs/keyboard-shortcuts.md`. |
+| S6 | **Notifications & completion status** | Single-video started (toast only), completed/failed produce toast + system notification (when enabled), no per-progress notifications, dedupe/stateful terminal suppression; playlist items suppressed and one aggregated summary per cycle (partial/failure/success); `notificationsEnabled=false` suppresses OS only while toasts remain; titles/IDs/error codes sanitized; permission denial non-fatal; taps navigate safely. | `src-tauri/src/services/notification_service.rs` unit tests + `src-tauri/tests/notification_service.rs` (1 integration); UI `src/components/toast.rs` tests (6); `src/ipc` notification payload tests; CDP `/tmp/opencode/t604-smoke.mjs` 17/17 (current run). | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; **GUI NOT RUN** | Real OS notification permission prompt, display, click-to-open navigation and denied-permission OS behavior remain T-703/T-706 manual (no real OS notification dispatch executed here). |
+| S7 | **About & diagnostics** | About page shows app/version/description/engine cards (paths dropped)/system info/safe diagnostics report; Copy diagnostics uses Clipboard API with manual fallback; Open logs folder and five allowlisted local documents only; paths/usernames/secrets/URLs/control chars scrubbed; bounded report ≤4096 chars. | `src-tauri/src/app/commands/diagnostics.rs` unit tests (sanitize/bound/allowlist/report/open helpers, `collect_diagnostics_uses_injected_platform_and_omits_engine_paths`); `crates/shared/src/diagnostics.rs` tests; UI `src/features/about/logic.rs` tests; `src/ipc` diagnostics tests; CDP `/tmp/opencode/t605-smoke.mjs` 19/19 (current run). | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; **GUI NOT RUN** | Real clipboard write, OS file-manager logs open and document opener interactions remain T-703/T-706 manual. |
+| S8 | **Rotating local logging & sanitized logs** | Logs stored under app logs dir as `fetchly.log`/`.1`/`.2`, bounded 3 × 1 MiB, synchronous rotation, oversized records truncated; startup logging initialized before `AppState`, fallback to stderr when unwritable without path leak; default info filter + bounded `RUST_LOG`; structured sanitized fields only, no raw stderr/paths/secrets. | `src-tauri/tests/logging.rs` (4: file subscriber structured/safe, rotation bounds, unwritable fallback, idempotent init); `src-tauri/src/app/logging.rs` unit tests; `src-tauri/tests/error_taxonomy.rs::sanitized_log_summaries_contain_no_raw_stderr`; documentation in `docs/logging.md`. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; real logs-dir manual **NOT RUN** | Real app log directory/rotation during long packaged sessions and Open logs folder remain manual T-703/T-706. |
+| S9 | **Error taxonomy & user-facing safe messages** | Unified context-aware classifier maps all 20 sanitized stderr fixtures, exit code 130 → Canceled, IO/process errors safely; `ApiError` JSON unchanged; `ErrorCode` metadata/retryable/action keys stable; EN/AR catalog covers all 29 codes + 12 actions; restricted/private/sign-in copy states unsupported/no bypass; UI never shows raw stderr/paths/details. | `src-tauri/src/errors/classify.rs` unit tests (9); `src-tauri/tests/error_taxonomy.rs` (4: all fixtures per context, sanitized fixtures, API metadata completeness, safe log summaries); `crates/shared/src/error.rs` tests; UI `src/i18n/mod.rs` error tests; `src/features/downloads/format.rs` error copy tests; dialog error-copy tests. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; **GUI NOT RUN** | Real failure UI/notification copy in Tauri WebView + RTL Arabic error rendering remains T-703/T-706 manual. |
+| S10 | **Performance & responsiveness** | Progress coalescing (50 ms) and immediate state/summary ordering; per-job entry signals avoid full-list re-renders; 50-item incremental rendering for Library/playlist panel/group entries; lightweight filtering; documented CDP before/after benchmarks. | T-607 UI store/model tests (progress coalescing/ordering, chunk window math, signal lazy sync); `src/features/downloads/store.rs`, `playlist_group.rs`, `library/filter.rs` tests; docs/performance.md benchmarks; adapted CDP smokes `t607-t306` 46/46, `t607-t308` 13/13, `t607-t602` 50/50. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; real low-end device perf **NOT RUN** | Benchmarks are headless Chrome/CDP against mocked IPC on this Linux host; real WebView2/WebKitGTK performance remains manual. |
+| S11 | **Security, CSP, capabilities & path containment** | Production CSP allows only official YouTube frame (`frame-src https://www.youtube.com`), `i.ytimg.com` images, local `fetchly-media` media, self scripts/WASM; no wildcard/unsafe-eval; least-privilege capabilities (`core:default`, dialog open only, five notification permissions, scoped YouTube opener only); no UI paths/raw engine options; local media only library records; planner/preview no side effects. | `src-tauri/tests/csp_config.rs` (4: production CSP, dev CSP, least-privilege capability test, opener URL scope glob); `src-tauri/tests/media_protocol.rs` (13); `src-tauri/tests/library_files.rs` (10); `src-tauri/tests/playlist_planner.rs::playlist_plan_preview_skips_duplicates_existing_items_and_never_modifies_state`; `src-tauri/tests/download_ipc.rs::invalid_start_inputs_and_job_ids_are_rejected_before_side_effects`; `src/ipc/mod.rs::decode_error_json_never_leaks_transport_or_unknown_error_text`. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS** | Validated statically/unit/integration; real Tauri capability enforcement in packaged builds is part of T-703/T-704 smoke. |
+| S12 | **Packaging install / launch / uninstall** | Build and install Windows/Linux package on a clean environment; launch app; verify version/metadata, missing/present engine handling, playback, short download, library, settings, uninstall/cleanup; record signing/SmartScreen notes. | Not automated in T-702; T-701 CI covers fmt/clippy/offline tests/WASM/Trunk build only. | **WIN NOT RUN** — T-703 | **NOT RUN** — T-704 | Release packaging gate G7; T-703/T-704 will update this matrix with build hashes/install results and real GUI/manual checks. |
+
+---
+
+## 3. E2E Automation Attempt & Headless Smoke Notes
+
+- **WebDriver/tauri-driver attempt:** `WebKitWebDriver` is present on the host, but
+  `tauri-driver` is **not installed** (`which tauri-driver` failed;
+  `cargo tauri-driver --version` → `error: no such command: tauri-driver`; no cached
+  `tauri-driver` crate). Installing/building and driving a real Tauri WebView was judged
+  too heavy/fragile for this headless environment and is not required by T-702's notes
+  when setup is too heavy. **Conclusion:** no committed `e2e/` or `tests/e2e/` harness was
+  added; real Tauri/WebView driver QA remains deferred to T-703/T-706/manual QA.
+- **New offline end-to-end service/command tests (committed):**
+  `src-tauri/tests/e2e_flows.rs` (5 tests) adds cross-task coverage:
+  1. `single_download_library_media_streaming_and_delete_flow` — URL → single download →
+     library indexing/search → `fetchly-media` GET/HEAD/Range 206 → delete file+record →
+     media 404. 
+  2. `playlist_partial_failure_retry_failed_recovers_to_complete_summary` — playlist URL →
+     full playlist with one unavailable entry + one failing item → partial summary →
+     `retry_failed_playlist` only failed item recovers → 3 final files/indexed library rows
+     → summary progress 1.0.
+  3. `pause_resume_and_cancel_flows_through_download_command_helpers` — pause keeps
+     `.part`/kills PID, resume completes; cancel kills PID/removes job-owned partials/
+     preserves unrelated files; retry completes.
+  4. `settings_update_persists_and_drives_engines_notifications_and_paths` — validation
+     rejection + settings persistence across `AppState` restart + notification toggle +
+     download root change driving output location.
+  5. `missing_engines_fail_safely_and_audio_only_works_without_ffmpeg` — missing
+     yt-dlp/FFmpeg status + safe job failure (no paths/files) + `FfmpegNotInstalled`
+     for video + audio-only success without FFmpeg.
+- **Headless Chrome CDP mock smokes (not committed, local `/tmp/opencode`):** fresh runs
+  on 2026-12-22 against the built `dist/` with mocked `window.__TAURI__`/YouTube iframe:
+  - PASS: `t607-t306-smoke.mjs` 46/46, `t607-t308-smoke.mjs` 13/13,
+    `t607-t602-smoke.mjs` 50/50 (T-607-adapted current flows),
+    `t403-smoke.mjs` 33/33, `t504-smoke.mjs` 23/23, `t603-smoke.mjs` 65/65,
+    `t604-smoke.mjs` 17/17, `t605-smoke.mjs` 19/19.
+  - Legacy `t601-smoke.mjs` (written before T-602) fails at its old English-only
+    success-notice assertion after the test switches the language to Arabic — an outdated
+    script expectation, not a product defect (the run stops at that assertion). Older
+    `t205..t208` scripts could not be
+    re-run in this pass because their persistent Chrome profiles were singleton-locked;
+    their UI components are covered by committed UI unit tests and prior task records.
+  - These CDP smokes mock Tauri IPC/YouTube iframe; they are **not** a substitute for
+    real Tauri/WebView playback/OS integration.
+- **Process hygiene:** no lingering `fetchly-fake-engine`, `yt-dlp`, `ffmpeg` or
+  test-launched Chrome processes after the runs. Temp directories were cleaned up.
+
+---
+
+## 4. Real-Engine Manual Check (Service-Level)
+
+**Date:** 2026-12-22  
+**Environment:** Linux Fedora 44, network reachable to YouTube, `yt-dlp 2026.12.12`,
+`FFmpeg 8.1.3` discovered from `PATH`.  
+**Method:** temporary ignored integration harness (deleted after the run; **no
+internet-dependent test committed**) using the real `AppState` command/service helpers
+(`read_engine_status`, `youtube_video_info`, `youtube_search`, `download_start_single`,
+`download_start_playlist`, `list_library`, `handle_media_request`,
+`delete_library_item`) with a temporary download root under `/tmp/opencode`
+(cleaned up afterwards). Log kept locally at `/tmp/opencode/t702-real-engine.log`.
+
+**Exact results:**
+
+| Step | Result |
+|---|---|
+| Engine status | `yt-dlp` Available `2026.12.12`; `FFmpeg` Available `8.1.3`. |
+| Video metadata (`jNQXAC9IVRw`) | `id=jNQXAC9IVRw`, title `"Me at the zoo"`, channel `jawed`, status `Available`, heights `[240, 144]`, `audio_only_available=true`. |
+| Search (`me at the zoo`, limit 3) | 3 results; first `jNQXAC9IVRw` "Me at the zoo"; also `GhdweJXazLk`, `A1qrLO8KQiI`. |
+| Single download (`jNQXAC9IVRw`, `360p`) | Completed in **3.03 s**; final file `Me at the zoo [jNQXAC9IVRw].mp4` **744,378 B** (240p effective-height fallback), inside download root, no `.part`. |
+| Library indexing | 1 row: title fallback `jNQXAC9IVRw`, preset `360p`, format `mp4`, file size **744,378 B**, status `Available`. |
+| Local media protocol | GET `fetchly-media://localhost/item/<id>` → **200 OK**, body length **744,378 B** (exact file bytes); `Range: bytes=0-15` → **206 Partial Content**, `Content-Range: bytes 0-15/744378`, 16 bytes matching file prefix. |
+| Delete (file + record) | `library_delete(itemId, true)` removed file and record; library list empty. |
+| Playlist metadata (`PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz`) | id matches, title `"Public Domain Short Films"`, **367 entries** (fetched with real `yt-dlp --flat-playlist`). |
+| Partial playlist download (selected original index 259, `360p`) | Start summary `total=1 queued=1 skipped=0`; job Completed in **7.95 s**, video `blMZYwvzACY`, playlist index `259`, preset `360p`; file `Public Domain Short Films [PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz]/259 - L'Anarchie chez Guignol (1906) [blMZYwvzACY].mp4`, **1,292,309 B**, inside root, no `.part`; summary `total=1 completed=1 failed=0 skipped=0 progress=1.0`; library row retained `playlist_id` + `playlist_index=259`. |
+| Cleanup | Temporary output root removed; no lingering `yt-dlp`/`FFmpeg`/fake-engine processes. |
+
+**Not covered by this real check:** real full-playlist download of all entries, forced
+real-engine failures/network faults, real pause/resume/cancel against `yt-dlp`/FFmpeg
+(covered offline with fake engine; cancellation PoC in T-003/T-004), actual embedded
+YouTube playback and any GUI/WebView interaction.
+
+---
+
+## 5. Known Limitations, Blockers & Deferred QA
+
+1. **Production Linux embedded-player origin (Open Decision #6 — release risk):**
+   YouTube rejects the packaged Linux `tauri://localhost` origin with player error 153.
+   Fetchly ships an understandable error state and does not spoof origins. Real embedded
+   playback in the packaged Linux/Windows build must be resolved/verified before v1.0
+   release sign-off (T-703/T-706 decision). T-702 could not manually verify live embed
+   playback in a real WebView.
+2. **Windows QA not executed:** Windows 10/11 build/install, WebView2 playback, Job Object
+   process-tree cancellation, Windows path sanitization on NTFS, Windows media protocol
+   mapping and OS integrations (notifications, picker, opener, reveal) are all **deferred
+   to T-703/T-706/manual QA**. Windows status in this matrix is `WIN NOT RUN`.
+3. **Linux packaged GUI/OS QA not executed:** T-704 packaging/install, real WebKitGTK
+   embedded player/YouTube, local `<video>` playback/seeking/fullscreen/M4A/WebM, real OS
+   notifications + permission/tap, clipboard diagnostics, folder picker dialog, reveal in
+   file manager, external browser opener, window-close shutdown and visual RTL/theme checks
+   remain deferred to T-704/T-706/manual QA. Linux automated status covers service/UI
+   logic and mocked CDP only, plus the real-engine service-level check above.
+4. **Offline automated tests unchanged:** all committed tests remain offline using
+   fixtures/fake engine/temporary SQLite; no internet-dependent test was added. Real
+   network was used only for the manually run and deleted harness.
+5. **Defects found:** none blocking in T-702 scope; no production source changes were
+   required. One test-side race in the new `e2e_flows` test (terminal DB row observable
+   before the corresponding state event) was fixed in the test by waiting for the state
+   event, matching the existing `single_download_flow` pattern.
+6. **Verification caveat (concurrent work):** during T-702 verification, `cargo fmt
+   --check` reported a formatting diff only in `src/i18n/en.rs` — a concurrent edit outside
+   T-702 ownership. T-702's new test file passes `rustfmt --check`; `cargo clippy
+   --workspace --all-targets --offline -- -D warnings` passed; all test suites passed.
+   Re-run `cargo fmt --check` after concurrent work settles.
+
+---
+
+## 6. Verification Summary (2026-12-22)
+
+Run from repo root on Linux (offline flags, fixture/fake engine only):
+
+| Command | Result |
+|---|---|
+| `cargo test -p fetchly-shared --offline` | **PASS** — 37 passed |
+| `cargo test -p fetchly-fake-engine --offline` | **PASS** — 38 passed (19 unit + 4 fixtures + 15 scenarios) |
+| `cargo test -p fetchly-ui --offline` | **PASS** — 258 passed |
+| `cargo test -p fetchly --offline` | **PASS** — 445 passed = 299 lib/unit + 146 integration (24 binaries; includes new `e2e_flows` 5/5) |
+| `cargo test -p fetchly --test e2e_flows --offline` | **PASS** — 5/5 (repeated 5× for stability) |
+| `cargo clippy --workspace --all-targets --offline -- -D warnings` | **PASS** (36 s rebuild/check) |
+| `rustfmt --edition 2024 --check src-tauri/tests/e2e_flows.rs` | **PASS** |
+| `cargo fmt --check` | **FAIL (not T-702)** — diff only in concurrently edited `src/i18n/en.rs:209`; see §5.6 |
+| Real-engine service check (§4) | **PASS** — metadata/search/single 360p/library+media/delete/playlist partial 360p |
+
+**Overall:** all critical scenarios have recorded automated evidence and honest manual
+deferral statuses; on Linux headless the service-level flows pass including real
+`yt-dlp`/`FFmpeg`; Windows and real GUI/WebView checks remain manual T-703/T-704/T-706
+gates. Gate **G7** should remain open until that manual/packaging evidence is recorded.
+
+---
+
+## 7. Manual QA Procedure (for T-703 / T-704 / T-706)
+
+Use a clean build/package of the exact release commit and record OS version, package
+filename/hash, and date:
+
+1. Start from a clean profile; verify **missing engines** cards, then install/configure
+   `yt-dlp` and `FFmpeg` in Settings and refresh engine cards (C10, C12).
+2. Search for a short public video (`me at the zoo`), open `jNQXAC9IVRw` and verify
+   official embed playback/controls + Open on YouTube; also open a video with embedding
+   disabled (error 101/150) and verify the error fallback (C1, C2, C11). Check both Linux
+   and Windows; resolve Open Decision #6 if Linux production origin shows error 153.
+3. Download `jNQXAC9IVRw` at 360p through the Watch dialog; verify progress, final file,
+   no `.part`, download history and Settings folder behavior (C3, C10).
+4. Open `PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz`; preview Download all and Download selected
+   (try a short entry such as original index 259); verify grouped cards/entries, summary
+   counts/progress and library playlist filter (C4, C5). Use only short public items.
+5. Force/observe a safe failure and retry (or use an unavailable playlist entry), then
+   test pause/resume and cancel on a longer short item; verify process exits, `.part`
+   cleanup and retry behavior (C6, C7).
+6. In Library, play the downloaded file via local player (play/pause/seek/fullscreen,
+   Space/Arrows/M shortcuts), verify missing-file badge, record-only delete vs file+record
+   delete with confirmation (C8, C9, S5).
+7. Test Settings changes: language EN↔AR live + RTL layout, theme system/light/dark,
+   default quality, concurrency 1–3 with multiple downloads, notifications on/off, folder
+   picker, custom engine paths + invalid path messages; restart app and verify persistence
+   and no auto-start of downloads (C10, S1, S4).
+8. Check About & Diagnostics (copy report, open logs folder, local docs), OS notification
+   display/tap with permission grant and denial, logging rotation, and RTL/accessibility
+   focus/keyboard checks (S6–S9).
+9. Record results in this matrix's Windows/Linux status columns with exact build/date; do
+   not mark a manual row passed based only on automated tests. Clean up downloaded test
+   files and verify no leftover engine/chrome processes.

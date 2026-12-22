@@ -209,9 +209,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
             "This video is private, deleted, or otherwise unavailable. Fetchly doesn't bypass restrictions."
         }
         WatchDownloadDisabledNoFormats => "No downloadable formats were reported for this video.",
-        WatchDownloadDisabledNotWired => {
-            "Quality selection and downloads are connected in T-307, so downloading is disabled for now."
-        }
+        WatchDownloadDisabledNotWired => "Downloading isn't available for this video right now.",
         WatchNoQualitiesReported => "No video qualities reported",
         WatchAudioOnlyAvailable => "Audio-only M4A available",
         WatchAudioOnlyUnavailable => "Audio-only M4A unavailable",
@@ -328,9 +326,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         DownloadNoteQueued => "Waiting in queue.",
         DownloadNotePaused => "Paused. Resume to continue.",
         DownloadNoteCanceled => "Canceled. Partial files were removed.",
-        DownloadNoteCompleted => {
-            "Completed and saved to your library. Library browsing arrives in T-503."
-        }
+        DownloadNoteCompleted => "Completed and saved to your library.",
         DownloadRetryLimitReached => {
             "Retry limit reached. Start a new download from the video page."
         }
@@ -818,9 +814,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         AboutAppVersionLabel => "Version",
         AboutAppIdentifierLabel => "Application ID",
         AboutLicenseLabel => "License",
-        AboutLicenseValue => {
-            "MIT License (placeholder; final license documents are added with release docs)"
-        }
+        AboutLicenseValue => "MIT License",
         AboutEnginesSectionTitle => "Download engines",
         AboutEnginesSectionDescription => {
             "External tools discovered from Settings or PATH. Fetchly never bundles or installs them automatically."
