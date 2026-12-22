@@ -38,7 +38,7 @@
     "publisher": "Fetchly contributors",
     "category": "Video",
     "shortDescription": "Lightweight YouTube video player, downloader, and local library",
-    "longDescription": "Fetchly is a lightweight, local-first desktop app for public YouTube content. It plays videos through YouTube's official embedded player, downloads single videos or full/partial playlists with externally installed yt-dlp and FFmpeg, manages a persistent download queue with safe pause/resume/cancel, and keeps a local library of completed downloads with in-app playback.\n\nFetchly does not bundle yt-dlp or FFmpeg, never bypasses DRM, paywalls, logins, or age/geographic restrictions, and stores all data locally with no telemetry, accounts, or cloud sync.",
+    "longDescription": "Fetchly is a lightweight, local-first desktop app for YouTube. It plays videos through YouTube's official embedded player, supports optional official Google/YouTube sign-in to view authorized private or unlisted content (view-only; never downloaded), downloads public single videos or full/partial playlists with externally installed yt-dlp and FFmpeg, manages a persistent download queue with safe pause/resume/cancel, and keeps a local library of completed downloads with in-app playback.\n\nFetchly does not bundle yt-dlp or FFmpeg, never bypasses DRM, paywalls, login walls, or age/geographic restrictions, stores all data locally with no telemetry or cloud sync, and keeps any optional sign-in session only in its restricted local WebView data store without reading or logging cookies or tokens.",
     "copyright": "Copyright (c) 2026 Fetchly contributors",
     "license": "MIT",
     "licenseFile": "../LICENSE",

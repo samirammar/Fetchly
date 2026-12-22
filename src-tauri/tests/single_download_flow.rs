@@ -756,6 +756,7 @@ async fn url_to_final_file_emits_live_events_and_persists_completion() {
             AppEvent::DownloadProgress(_) => assert_eq!(event.name(), EVENT_DOWNLOAD_PROGRESS),
             AppEvent::DownloadState(_) => assert_eq!(event.name(), EVENT_DOWNLOAD_STATE),
             AppEvent::PlaylistSummary(_) => {}
+            AppEvent::YouTubeAuth(_) => {}
         }
     }
     let state_json = serde_json::to_value(&state_events).unwrap();

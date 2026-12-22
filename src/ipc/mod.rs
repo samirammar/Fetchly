@@ -25,10 +25,13 @@ use fetchly_shared::{
 
 pub mod downloads;
 pub mod library;
+pub mod youtube_auth;
 #[allow(unused_imports)]
 pub use downloads::*;
 #[allow(unused_imports)]
 pub use library::*;
+#[allow(unused_imports)]
+pub use youtube_auth::*;
 
 /// Tauri command name for `app_info`.
 pub const COMMAND_APP_INFO: &str = "app_info";

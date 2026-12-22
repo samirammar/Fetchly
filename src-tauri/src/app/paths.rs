@@ -109,6 +109,14 @@ impl AppPaths {
         &self.logs_dir
     }
 
+    /// Local WebView browsing-data directory (shared by the main webview and
+    /// the official YouTube sign-in window so the authorized session persists
+    /// across windows/restarts). Callers create it lazily; constructing paths
+    /// never touches the filesystem.
+    pub fn webview_data_dir(&self) -> PathBuf {
+        self.app_data_dir.join("webview")
+    }
+
     /// Default download root (`<user Downloads>/Fetchly`) used when
     /// `settings.download_dir` is `None`.
     pub fn default_download_dir(&self) -> &Path {

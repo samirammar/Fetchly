@@ -8,6 +8,7 @@ pub mod downloads;
 pub mod library;
 pub mod playlists;
 pub mod settings;
+pub mod youtube_auth;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -20,6 +21,7 @@ pub use downloads::{
 pub use library::{LibraryRepository, SqliteLibraryRepository};
 pub use playlists::{PlaylistRecord, PlaylistsRepository, SqlitePlaylistsRepository};
 pub use settings::{SettingsRepository, SqliteSettingsRepository};
+pub use youtube_auth::{YouTubeAuthRecord, get_youtube_auth, set_youtube_auth};
 
 use crate::database::DatabaseError;
 

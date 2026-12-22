@@ -15,6 +15,7 @@
 #![forbid(unsafe_code)]
 
 pub mod app;
+pub mod auth;
 pub mod diagnostics;
 pub mod download;
 pub mod error;
@@ -25,6 +26,7 @@ pub mod settings;
 pub mod update;
 
 pub use app::AppInfo;
+pub use auth::{MAX_AUTH_TIMESTAMP_LEN, YouTubeAuthStatus};
 pub use diagnostics::{DiagnosticsEngine, DiagnosticsInfo};
 pub use download::{
     DownloadJob, DownloadStage, DownloadStatus, PlannedItem, PlaylistPlan, PlaylistSkipReason,
@@ -33,7 +35,7 @@ pub use download::{
 pub use error::{ApiError, ErrorCode, ErrorMetadata};
 pub use events::{
     DownloadProgressEvent, DownloadStateEvent, EVENT_DOWNLOAD_PROGRESS, EVENT_DOWNLOAD_STATE,
-    EVENT_PLAYLIST_SUMMARY, PlaylistSummaryEvent,
+    EVENT_PLAYLIST_SUMMARY, EVENT_YOUTUBE_AUTH_STATE, PlaylistSummaryEvent, YouTubeAuthStateEvent,
 };
 pub use library::{LibraryItem, LibraryItemStatus};
 pub use media::{

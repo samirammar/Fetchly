@@ -146,7 +146,7 @@ async fn fresh_database_runs_migrations_and_enables_wal_and_foreign_keys() {
             "missing table {expected} in {tables:?}"
         );
     }
-    assert_eq!(migration_versions(&pool).await, vec![1, 2, 3]);
+    assert_eq!(migration_versions(&pool).await, vec![1, 2, 3, 4]);
 
     // Every pooled connection must have WAL + foreign keys enabled, not just
     // the first connection.
@@ -198,7 +198,7 @@ async fn database_initialization_is_idempotent_and_survives_restart() {
     let expected_file = dir.path().join("fetchly.db");
     assert_eq!(database_path(dir.path()), expected_file);
     assert!(expected_file.exists());
-    assert_eq!(migration_versions(&pool).await, vec![1, 2, 3]);
+    assert_eq!(migration_versions(&pool).await, vec![1, 2, 3, 4]);
 
     let settings = SqliteSettingsRepository::new(pool.clone());
     let playlists = SqlitePlaylistsRepository::new(pool.clone());
@@ -222,7 +222,7 @@ async fn database_initialization_is_idempotent_and_survives_restart() {
 
     // Simulate starting up again on the exact same database file.
     let reopened = initialize_app_database(dir.path()).await.unwrap();
-    assert_eq!(migration_versions(&reopened).await, vec![1, 2, 3]);
+    assert_eq!(migration_versions(&reopened).await, vec![1, 2, 3, 4]);
     run_migrations(&reopened).await.unwrap();
     assert_eq!(
         SqliteSettingsRepository::new(reopened.clone())
@@ -251,8 +251,8 @@ async fn database_initialization_is_idempotent_and_survives_restart() {
     // Opening twice concurrently (two pool handles) is also safe.
     let first = initialize(&expected_file).await.unwrap();
     let second = initialize(&expected_file).await.unwrap();
-    assert_eq!(migration_versions(&first).await, vec![1, 2, 3]);
-    assert_eq!(migration_versions(&second).await, vec![1, 2, 3]);
+    assert_eq!(migration_versions(&first).await, vec![1, 2, 3, 4]);
+    assert_eq!(migration_versions(&second).await, vec![1, 2, 3, 4]);
     second.close().await;
     first.close().await;
 }

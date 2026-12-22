@@ -8,7 +8,7 @@
 
 use fetchly_shared::{
     DownloadProgressEvent, DownloadStateEvent, EVENT_DOWNLOAD_PROGRESS, EVENT_DOWNLOAD_STATE,
-    EVENT_PLAYLIST_SUMMARY, PlaylistSummaryEvent,
+    EVENT_PLAYLIST_SUMMARY, EVENT_YOUTUBE_AUTH_STATE, PlaylistSummaryEvent, YouTubeAuthStateEvent,
 };
 use tauri::{AppHandle, Emitter, Runtime};
 
@@ -32,6 +32,8 @@ pub enum AppEvent {
     DownloadState(Box<DownloadStateEvent>),
     /// Playlist download group aggregate summary (`playlist://summary`).
     PlaylistSummary(PlaylistSummaryEvent),
+    /// YouTube authentication status changes (`youtube://auth`).
+    YouTubeAuth(YouTubeAuthStateEvent),
 }
 
 impl AppEvent {
@@ -41,6 +43,7 @@ impl AppEvent {
             Self::DownloadProgress(_) => EVENT_DOWNLOAD_PROGRESS,
             Self::DownloadState(_) => EVENT_DOWNLOAD_STATE,
             Self::PlaylistSummary(_) => EVENT_PLAYLIST_SUMMARY,
+            Self::YouTubeAuth(_) => EVENT_YOUTUBE_AUTH_STATE,
         }
     }
 }
@@ -67,6 +70,11 @@ pub trait EventEmitter: Send + Sync {
     fn emit_playlist_summary(&self, payload: &PlaylistSummaryEvent) -> Result<(), EventError> {
         self.emit(&AppEvent::PlaylistSummary(payload.clone()))
     }
+
+    /// Emits an updated YouTube authentication status.
+    fn emit_youtube_auth_state(&self, payload: &YouTubeAuthStateEvent) -> Result<(), EventError> {
+        self.emit(&AppEvent::YouTubeAuth(payload.clone()))
+    }
 }
 
 /// Production emitter backed by Tauri's `Emitter` implementation.
@@ -92,6 +100,9 @@ impl<R: Runtime> EventEmitter for TauriEventEmitter<R> {
             }
             AppEvent::PlaylistSummary(payload) => {
                 self.handle.emit(EVENT_PLAYLIST_SUMMARY, payload.clone())
+            }
+            AppEvent::YouTubeAuth(payload) => {
+                self.handle.emit(EVENT_YOUTUBE_AUTH_STATE, payload.clone())
             }
         };
         result.map_err(|_| {
@@ -147,7 +158,9 @@ pub(crate) mod test_support {
 
 #[cfg(test)]
 mod tests {
-    use fetchly_shared::{DownloadJob, DownloadStatus, FormatPreset, PlaylistSummary};
+    use fetchly_shared::{
+        DownloadJob, DownloadStatus, FormatPreset, PlaylistSummary, YouTubeAuthStatus,
+    };
 
     use super::test_support::RecordingEmitter;
     use super::*;
@@ -214,17 +227,29 @@ mod tests {
         }
     }
 
+    fn auth_event() -> YouTubeAuthStateEvent {
+        YouTubeAuthStateEvent {
+            status: YouTubeAuthStatus {
+                connected: true,
+                connected_at: Some("2026-12-22T14:00:00.000Z".into()),
+            },
+        }
+    }
+
     #[test]
     fn app_event_names_match_the_fixed_shared_contract() {
         let progress = AppEvent::DownloadProgress(progress_event());
         let state = AppEvent::DownloadState(Box::new(state_event()));
         let summary = AppEvent::PlaylistSummary(summary_event());
+        let auth = AppEvent::YouTubeAuth(auth_event());
         assert_eq!(progress.name(), EVENT_DOWNLOAD_PROGRESS);
         assert_eq!(state.name(), EVENT_DOWNLOAD_STATE);
         assert_eq!(summary.name(), EVENT_PLAYLIST_SUMMARY);
+        assert_eq!(auth.name(), EVENT_YOUTUBE_AUTH_STATE);
         assert_eq!(progress.name(), "download://progress");
         assert_eq!(state.name(), "download://state");
         assert_eq!(summary.name(), "playlist://summary");
+        assert_eq!(auth.name(), "youtube://auth");
     }
 
     #[test]
@@ -233,10 +258,12 @@ mod tests {
         let progress = progress_event();
         let state = state_event();
         let summary = summary_event();
+        let auth = auth_event();
 
         emitter.emit_download_progress(&progress).unwrap();
         emitter.emit_download_state(&state).unwrap();
         emitter.emit_playlist_summary(&summary).unwrap();
+        emitter.emit_youtube_auth_state(&auth).unwrap();
 
         let recorded = emitter.take();
         assert_eq!(
@@ -245,6 +272,7 @@ mod tests {
                 AppEvent::DownloadProgress(progress),
                 AppEvent::DownloadState(Box::new(state)),
                 AppEvent::PlaylistSummary(summary),
+                AppEvent::YouTubeAuth(auth),
             ]
         );
         assert!(emitter.take().is_empty());
@@ -256,6 +284,7 @@ mod tests {
         assert!(emitter.emit_download_progress(&progress_event()).is_ok());
         assert!(emitter.emit_download_state(&state_event()).is_ok());
         assert!(emitter.emit_playlist_summary(&summary_event()).is_ok());
+        assert!(emitter.emit_youtube_auth_state(&auth_event()).is_ok());
         assert_eq!(
             EventError::Emit {
                 event: EVENT_DOWNLOAD_STATE

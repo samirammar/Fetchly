@@ -41,6 +41,7 @@ use crate::i18n::{
 };
 use crate::ipc;
 use crate::state::settings::language_signal;
+use crate::state::youtube_auth::use_youtube_auth_store;
 
 use super::download_dialog::DownloadDialog;
 use super::video_info::{
@@ -86,10 +87,26 @@ pub fn WatchPage() -> impl IntoView {
 
     let machine = RwSignal::new(WatchStateMachine::new());
     let player_state = PlayerStateStore::new();
+    let youtube_auth = use_youtube_auth_store();
+    let player_reload = RwSignal::new(0_u32);
     let mounted = Arc::new(AtomicBool::new(true));
     on_cleanup({
         let mounted = Arc::clone(&mounted);
         move || mounted.store(false, Ordering::Relaxed)
+    });
+
+    // T-806: reload the official embed after an authorized YouTube sign-in
+    // completes so the existing iframe picks up the WebView session. Private
+    // content stays view-only; metadata/downloads still fail closed without
+    // any authenticated engine access.
+    let auth_was_connected = StoredValue::new_local(youtube_auth.connected().get_untracked());
+    Effect::new(move |_| {
+        let connected = youtube_auth.connected().get();
+        let was_connected = auth_was_connected.get_value();
+        if connected && !was_connected {
+            player_reload.update(|token| *token = token.saturating_add(1));
+        }
+        auth_was_connected.set_value(connected);
     });
 
     // Route video target -> metadata fetch state (race-safe generation IDs).
@@ -307,6 +324,10 @@ pub fn WatchPage() -> impl IntoView {
                 let message_key = error.message_key.clone();
                 let details = error.details.clone();
                 let retry_mounted = Arc::clone(&render_info_mounted);
+                let show_private_auth = matches!(
+                    code,
+                    ErrorCode::VideoPrivate | ErrorCode::YoutubeSignInRequired
+                );
                 view! {
                     <div
                         class="watch-error"
@@ -348,6 +369,83 @@ pub fn WatchPage() -> impl IntoView {
                                 {t(current_language, MessageKey::CommonRetry)}
                             </Button>
                         </div>
+                        {show_private_auth.then(|| {
+                            view! {
+                                <div class="watch-private-auth" data-private-auth="true">
+                                    <p class="watch-private-view-only">
+                                        {t(current_language, MessageKey::WatchPrivateViewOnlyNote)}
+                                    </p>
+                                    {move || {
+                                        let current_language = language.get();
+                                        if youtube_auth.connected().get() {
+                                            view! {
+                                                <p
+                                                    class="watch-private-auth-status"
+                                                    role="status"
+                                                >
+                                                    {t(current_language, MessageKey::WatchPrivateSignInConnected)}
+                                                </p>
+                                            }
+                                                .into_any()
+                                        } else {
+                                            let pending = youtube_auth.pending().get();
+                                            let connect_action = UnsyncCallback::<()>::new(
+                                                move |()| youtube_auth.connect(),
+                                            );
+                                            view! {
+                                                <p class="watch-private-hint">
+                                                    {t(current_language, MessageKey::WatchPrivateSignInHint)}
+                                                </p>
+                                                <div class="watch-private-actions">
+                                                    <Button
+                                                        variant=ButtonVariant::Primary
+                                                        class="watch-private-sign-in"
+                                                        disabled=pending
+                                                        loading=pending
+                                                        on_click=connect_action
+                                                    >
+                                                        {t(current_language, MessageKey::WatchPrivateSignInAction)}
+                                                    </Button>
+                                                </div>
+                                                {pending.then(|| {
+                                                    view! {
+                                                        <p
+                                                            class="watch-private-pending"
+                                                            role="status"
+                                                        >
+                                                            {t(current_language, MessageKey::WatchPrivateSignInPending)}
+                                                        </p>
+                                                    }
+                                                })}
+                                                {youtube_auth.notice().get().map(|key| {
+                                                    view! {
+                                                        <p class="watch-private-notice" role="status">
+                                                            {t(current_language, key)}
+                                                        </p>
+                                                    }
+                                                })}
+                                                {youtube_auth.error().get().map(|error| {
+                                                    view! {
+                                                        <ErrorBanner
+                                                            title=Signal::derive(move || {
+                                                                t(
+                                                                    language.get(),
+                                                                    MessageKey::WatchPrivateAccountErrorTitle,
+                                                                )
+                                                                    .to_string()
+                                                            })
+                                                            code=error.code
+                                                            on_dismiss=move || youtube_auth.dismiss_error()
+                                                        />
+                                                    }
+                                                })}
+                                            }
+                                                .into_any()
+                                        }
+                                    }}
+                                </div>
+                            }
+                        })}
                     </div>
                 }
                 .into_any()
@@ -473,6 +571,7 @@ pub fn WatchPage() -> impl IntoView {
                             state=player_state
                             on_open_youtube=open_youtube
                             on_download=open_download_dialog
+                            reload_token=Signal::derive(move || player_reload.get())
                         />
                     </section>
 
@@ -526,8 +625,7 @@ pub fn WatchPage() -> impl IntoView {
                                             }
                                         }
                                         WatchLoadState::NoVideo
-                                        | WatchLoadState::Loading { .. }
-                                        | WatchLoadState::Error { .. } => (
+                                        | WatchLoadState::Loading { .. } => (
                                             true,
                                             Some(
                                                 t(current_language, MessageKey::WatchDownloadUnavailableUntilLoaded)
@@ -535,6 +633,22 @@ pub fn WatchPage() -> impl IntoView {
                                             ),
                                             None,
                                         ),
+                                        WatchLoadState::Error { error, .. } => {
+                                            let key = if matches!(
+                                                error.code,
+                                                ErrorCode::VideoPrivate
+                                                    | ErrorCode::YoutubeSignInRequired
+                                            ) {
+                                                MessageKey::WatchPrivateViewOnlyNote
+                                            } else {
+                                                MessageKey::WatchDownloadUnavailableUntilLoaded
+                                            };
+                                            (
+                                                true,
+                                                Some(t(current_language, key).to_string()),
+                                                None,
+                                            )
+                                        }
                                     };
                                     let aria_label = explanation
                                         .clone()
@@ -571,14 +685,25 @@ pub fn WatchPage() -> impl IntoView {
                                             })
                                     }
                                     WatchLoadState::NoVideo
-                                    | WatchLoadState::Loading { .. }
-                                    | WatchLoadState::Error { .. } => Some(
+                                    | WatchLoadState::Loading { .. } => Some(
                                         t(
                                             current_language,
                                             MessageKey::WatchDownloadUnavailableUntilLoaded,
                                         )
                                         .to_string(),
                                     ),
+                                    WatchLoadState::Error { error, .. } => {
+                                        let key = if matches!(
+                                            error.code,
+                                            ErrorCode::VideoPrivate
+                                                | ErrorCode::YoutubeSignInRequired
+                                        ) {
+                                            MessageKey::WatchPrivateViewOnlyNote
+                                        } else {
+                                            MessageKey::WatchDownloadUnavailableUntilLoaded
+                                        };
+                                        Some(t(current_language, key).to_string())
+                                    }
                                 };
                                 explanation.map(|explanation| {
                                     view! {

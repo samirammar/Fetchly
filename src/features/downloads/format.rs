@@ -554,7 +554,7 @@ mod tests {
         assert!(download_error_guidance(ErrorCode::DiskFull).contains("disk space"));
         assert_eq!(
             download_error_title(ErrorCode::VideoPrivate),
-            "This video is private."
+            "This video is private. Sign in with an authorized YouTube account to view it."
         );
         assert!(
             download_error_guidance(ErrorCode::VideoPrivate).contains("bypassing restrictions")

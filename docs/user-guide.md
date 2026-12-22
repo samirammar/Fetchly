@@ -1,19 +1,24 @@
 # Fetchly User Guide
 
 Fetchly is a lightweight desktop app for **YouTube only**. It lets you search
-YouTube or paste a link, watch public videos through YouTube's official
-embedded player, download a single video or a full/partial playlist with
-`yt-dlp` and `FFmpeg`, manage the download queue, and play your downloaded
-files from a local library.
+YouTube or paste a link, watch videos through YouTube's official embedded
+player, optionally sign in with an authorized Google/YouTube account to view
+private or unlisted content, download public single videos or full/partial
+playlists with `yt-dlp` and `FFmpeg`, manage the download queue, and play your
+downloaded files from a local library. Private/authenticated content is
+view-only and cannot be downloaded.
 
 - **Bilingual UI:** the interface is available in **English** and **العربية**
   with full right-to-left (RTL) layout. These documentation files are in
   English.
-- **Local-first:** no accounts, no telemetry, no cloud sync, no remote
-  logging. See [Privacy and local data](#13-privacy-and-local-data).
-- **Public content only:** Fetchly does not bypass DRM, paywalls, login, age,
-  or geo restrictions, and does not use cookies or streaming-URL extraction for
-  viewing. See [Usage policy](usage-policy.md).
+- **Local-first:** no telemetry, no cloud sync, no remote logging. The optional
+  YouTube account session stays only in the app's protected local WebView data
+  store. See [Privacy and local data](#13-privacy-and-local-data).
+- **Public and authorized content:** Fetchly never bypasses DRM, paywalls,
+  login walls, age, or geo restrictions, and never uses streaming-URL
+  extraction for viewing. Official Google/YouTube sign-in is only for viewing
+  private/unlisted content you're authorized to access; downloads stay
+  public-only. See [Usage policy](usage-policy.md).
 - **External tools required:** Fetchly does not bundle `yt-dlp`, `FFmpeg`, or
   an optional JavaScript runtime. Install and configure them first — see
   [Engine setup](engine-setup.md).
@@ -78,7 +83,7 @@ The left sidebar (right side in Arabic RTL layout) has seven pages:
 | **Playlist** (`#/playlist`) | Browse a playlist's entries and download all or selected items |
 | **Downloads** (`#/downloads`) | Follow progress and control single/playlist download jobs |
 | **Library** (`#/library`) | Browse completed downloads and play/open/delete local files |
-| **Settings** (`#/settings`) | Configure folders, quality, concurrency, notifications, engines, language, theme |
+| **Settings** (`#/settings`) | Configure YouTube account sign-in, folders, quality, concurrency, notifications, engines, language, theme |
 | **About** (`#/about`) | Versions, engine status, updates, diagnostics, logs, shortcuts, local docs |
 
 Navigation is instant and reload-free. The app also accepts hash links such
@@ -160,6 +165,20 @@ action, and **Retry**.
 - Live streams can be watched in the player (if YouTube allows embedding), but
   **cannot be downloaded** in v1. Scheduled premieres and unavailable/private
   videos are not downloadable.
+- **Private or authorized content:** open **Settings → YouTube account** and
+  click **Sign in with YouTube**. Fetchly opens a separate window with only
+  official HTTPS Google/YouTube pages. After you sign in with an account that
+  owns or was invited to view the video, the window closes and the embedded
+  player reloads with that session. The Watch error card offers the same
+  sign-in action for `VideoPrivate` / sign-in-required errors. You can watch
+  private content you're authorized to see, but the Download action remains
+  disabled and private content is never passed to `yt-dlp`/`FFmpeg`.
+  **Disconnect account** clears the app's local WebView browsing data. Fetchly
+  never sees your password, never reads or extracts cookies/tokens, and only
+  allows the sign-in window to navigate official Google/YouTube HTTPS pages.
+  If Google rejects embedded sign-in on your platform, open the video with
+  **Open on YouTube** instead; live sign-in/private playback has not been
+  automatically verified in this offline environment.
 
 If YouTube refuses playback (embedding disabled, removed video, invalid
 request, HTML5/webview error, timeout, or origin error 153), the player shows
@@ -483,7 +502,8 @@ Playing a library item opens the inline **Local player**:
 
 ## 9. Settings
 
-Settings has three cards plus **Save changes** / **Discard changes**.
+Settings has four cards (General, YouTube account, Downloads, Engines) plus
+**Save changes** / **Discard changes**.
 Changes validate inline before saving; **Save** stays disabled until something
 is changed and valid. Saving applies immediately without restarting the app
 (theme/language/RTL update at once; changes to concurrency apply to downloads
@@ -499,6 +519,23 @@ Saving shows a confirmation notice (and refreshes engine status).
   theme switches that save immediately.
 - **Theme:** **System** (follows the OS light/dark preference; default),
   **Light**, or **Dark**.
+
+### YouTube account
+
+- Shows **Connected** or **Not connected**, with **Sign in with YouTube** and
+  **Disconnect account**. Sign-in runs in a separate official Google/YouTube
+  window; completion is detected only when that window returns to YouTube after
+  the Google account flow, and the embed reloads automatically.
+- The account card notes that private/authenticated content is view-only;
+  downloads stay public-only. **Disconnect account** marks the account
+  disconnected and clears the app WebView's local browsing data (session
+  cookies/cache). If clearing fails, a safe error is shown and you can try
+  again.
+- Fetchly never collects Google passwords, never reads page content or cookies,
+  and never logs or transmits credentials. The non-secret connected flag is
+  stored in the local SQLite database; the session itself stays in the WebView's
+  restricted local data directory. If Google blocks embedded sign-in on your
+  platform, use **Open on YouTube**.
 
 ### Downloads
 
@@ -689,17 +726,18 @@ shortcuts.
 
 Fetchly is designed to keep your data on your computer:
 
-- **No accounts, no telemetry, no analytics, no crash reporting, no cloud
-  sync, no remote logging, and no silent updates.** The sidebar note summarizes
-  this: “Local-only YouTube player and downloader. No telemetry, no accounts.”
-  Update checks contact GitHub Releases only (see Network below); nothing is
-  installed without your explicit approval.
+- **No telemetry, no analytics, no crash reporting, no cloud sync, no remote
+  logging, and no silent updates.** Optional YouTube sign-in is local and
+  view-only; the sidebar note summarizes the local-only privacy model and says
+  downloads stay public-only. Update checks contact GitHub Releases only (see
+  Network below); nothing is installed without your explicit approval.
 - **Local database:** settings, playlist metadata, download jobs, tracked
-  temporary artifacts/output plans, and the library index are stored in
-  `fetchly.db` under the Tauri app data directory (for example
+  temporary artifacts/output plans, the library index, and the non-secret
+  YouTube connection flag/timestamp are stored in `fetchly.db` under the Tauri
+  app data directory (for example
   `~/.local/share/com.samirammar.fetchly/fetchly.db` on Linux; on Windows under
   your app data directory for the same identifier). It contains no cookies,
-  tokens, or secrets.
+  tokens, passwords, or secrets.
 - **Downloaded files:** saved in your chosen download folder (default
   `<user Downloads>/Fetchly`). Partial files (`.part`, fragments, metadata
   sidecars) are job-owned and cleaned on cancel/failure/retry/completion;
@@ -715,12 +753,14 @@ Fetchly is designed to keep your data on your computer:
   with paths/usernames/URLs/secrets scrubbed; only copied to your clipboard
   when you click **Copy diagnostics**. Fetchly never uploads it.
 - **Network:** YouTube (official embedded player and `i.ytimg.com` thumbnails
-  displayed in the Watch UI), `yt-dlp` requests to YouTube when you
-  search/open/download, the browser opened by **Open on YouTube**, and the
-  built-in updater's HTTPS requests to GitHub Releases (`latest.json` on
-  startup/manual check, and a signed package download only after you confirm).
-  No telemetry or personal data is sent. The local media protocol serves
-  library files only inside the app.
+  displayed in the Watch UI), official Google/YouTube authentication pages in
+  the sign-in window when you choose to connect, `yt-dlp` requests to YouTube
+  for public content when you search/open/download, the browser opened by
+  **Open on YouTube**, and the built-in updater's HTTPS requests to GitHub
+  Releases (`latest.json` on startup/manual check, and a signed package download
+  only after you confirm). The sign-in window allows only HTTPS
+  Google/YouTube hosts. No telemetry or personal data is sent to project
+  servers; the local media protocol serves library files only inside the app.
 - **File safety:** Fetchly validates output paths stay inside the download
   root and never overwrites existing files; cancel/failure cleanup only
   removes files owned by that download job. Deleting a library file requires
@@ -752,8 +792,8 @@ Common cases:
 |---|---|
 | **Couldn't reach YouTube** | Check your internet connection/proxy/firewall and retry. |
 | **The download took too long** / **YouTube search took too long** | Retry. Metadata/search probes time out after about 30–45 seconds and a single download job after 60 minutes; update `yt-dlp` if it hangs on a specific video. |
-| **This video is private / was deleted / isn't available in your region / isn't available** | Fetchly can't download or bypass restricted content. Try another public video. |
-| **YouTube requires sign-in or a bot check for this video** | Fetchly does not support signing in, cookies, or bypassing bot/age checks. Try public content or YouTube directly. |
+| **This video is private / was deleted / isn't available in your region / isn't available** | Fetchly can't download or bypass restricted content. For private content you're authorized to view, use **Sign in to view private video** on the Watch error card or **Settings → YouTube account**; private content stays view-only. Try another public video for downloads. |
+| **YouTube requires sign-in or a bot check for this video** | Sign in with the authorized account that owns or was invited to view private content, or try public content / **Open on YouTube**. Fetchly never bypasses bot, age, or login checks. |
 | **Live streams can't be downloaded in v1** | You can watch live content in the player; downloading live streams/scheduled premieres is not supported. Wait until a normal video is available. |
 | **This playlist has no entries / isn't available** | The playlist is empty, private, or unavailable. Check the link and try a public playlist. |
 | **That link isn't a supported YouTube URL** | Use a YouTube video/playlist link (`youtube.com`/`youtu.be`) on Home or Watch, not a non-YouTube link or malformed text. |
@@ -908,11 +948,14 @@ deferred, or pending manual verification:
   real installed-app update from `1.0.0` to `1.0.1` on Windows 10/11 and Ubuntu
   22.04+ remains **NOT RUN** manual release QA; see
   [docs/updater.md](updater.md). The updater does not update `yt-dlp`/`FFmpeg`.
-- **Scope exclusions:** no live-stream downloads, no private/members-only or
-  age/geo-restricted content, no DRM/paywall/login/cookie bypass, no MP3
-  conversion, no subtitle downloads, no custom filename templates, no proxies,
-  no accounts/cloud sync, no macOS build, and no silent updates without user
-  approval.
+- **Scope exclusions:** no live-stream downloads, no downloading of
+  private/members-only/authenticated-only or age/geo-restricted content, no
+  DRM/paywall/login-wall/cookie bypass, no MP3 conversion, no subtitle
+  downloads, no custom filename templates, no proxies, no cloud sync, no macOS
+  build, and no silent updates without user approval. Optional official
+  YouTube sign-in is allowed only for authorized private/unlisted viewing;
+  private downloads are always rejected. Live sign-in/private playback in the
+  packaged app remains manual QA (Google may block embedded sign-in).
 - **Packaged docs:** the five About documentation buttons resolve local files
   from trusted roots. Packaged installers must bundle these documents as app
   resources (tracked by the release packaging tasks); when a document is

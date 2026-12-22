@@ -2,3 +2,4 @@
 
 pub mod settings;
 pub mod update;
+pub mod youtube_auth;

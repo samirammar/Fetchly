@@ -1,11 +1,13 @@
 # Fetchly
 
-Fetchly is a lightweight, local-first desktop app for **public YouTube
-content** (YouTube only). It plays videos through YouTube's official embedded
-player, downloads single videos or full/partial playlists with externally
-installed [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) and
+Fetchly is a lightweight, local-first desktop app for **YouTube only**. It
+plays videos through YouTube's official embedded player, supports optional
+official Google/YouTube sign-in to **view** authorized private or unlisted
+content, downloads public single videos or full/partial playlists with
+externally installed [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) and
 [`FFmpeg`](https://ffmpeg.org/), manages a persistent download queue, and
-keeps a local library of completed downloads with in-app playback.
+keeps a local library of completed downloads with in-app playback. Private and
+authenticated-only content is view-only and is never downloadable.
 
 Built with **Tauri 2** (Rust core) + **Leptos 0.8** (CSR Rust/WASM) + **Trunk**
 + organized CSS + SQLite (`sqlx`). No Node.js, Vite, React, or Tailwind.
@@ -132,7 +134,9 @@ Download all `1.0.0` assets from
   folder**, confirmed **Delete** (file permanently or record-only when
   missing), and an inline local `<video>` player streaming via the custom
   `fetchly-media://` protocol with HTTP Range support and keyboard controls.
-- **Settings:** download folder picker/reset, default quality, concurrency,
+- **Settings:** optional **YouTube account** card (official Google/YouTube
+  sign-in window for authorized private viewing, disconnect clears local
+  browsing data), download folder picker/reset, default quality, concurrency,
   notifications toggle, external yt-dlp/FFmpeg path overrides with engine
   status and refresh, language (English/العربية), and theme (System/Light/Dark).
   Changes apply live after saving.
@@ -151,15 +155,20 @@ Download all `1.0.0` assets from
   aggregated playlist summary (no per-item or progress spam), plus optional OS
   desktop notifications when enabled and permitted.
 - **Privacy:** local-only SQLite storage, rotating sanitized local logs, no
-  accounts, no telemetry, no cloud sync, no remote logging. Update checks
-  contact only GitHub Releases over HTTPS and nothing is installed without your
-  approval.
+  telemetry, no cloud sync, no remote logging. The optional YouTube sign-in
+  session stays only in the app's restricted local WebView data store; Fetchly
+  never reads, logs, or extracts cookies/tokens, never stores Google passwords,
+  and never sends auth data to project servers. Update checks contact only
+  GitHub Releases over HTTPS and nothing is installed without your approval.
 
-**Out of scope / rejected in v1:** live-stream downloads, private/members-only
-or age/geo-restricted content, DRM/paywall/login/cookie bypass, MP3 conversion,
-subtitle downloads, custom filename templates, proxies, accounts/cloud sync,
-non-YouTube platforms, macOS, and silent/automatic updates without user
-approval. See [docs/usage-policy.md](docs/usage-policy.md).
+**Out of scope / rejected in v1:** live-stream downloads, downloading
+private/members-only/authenticated-only or age/geo-restricted content,
+DRM/paywall/login-wall/cookie bypass, MP3 conversion, subtitle downloads,
+custom filename templates, proxies, cloud sync, non-YouTube platforms, macOS,
+and silent/automatic updates without user approval. Optional official
+Google/YouTube sign-in is allowed only for viewing private/unlisted content the
+signed-in user is authorized to access. See
+[docs/usage-policy.md](docs/usage-policy.md).
 
 ## Prerequisites
 
@@ -651,8 +660,12 @@ filesystem/download data or secrets, and IPC remains ACL-gated.
   `1.0.1` on Windows/Ubuntu 22.04 remains **NOT RUN** manual release QA.
   External `yt-dlp`/`FFmpeg` are not updated by the app. See
   [docs/updater.md](docs/updater.md).
-- **No live downloads, MP3, subtitles, proxies, accounts, or macOS in v1.** No
-  bypass of DRM, paywalls, logins, cookies, or age/geo/sign-in restrictions.
+- **No live downloads, MP3, subtitles, proxies, or macOS in v1.** Optional
+  official Google/YouTube sign-in is view-only for authorized private/unlisted
+  content; private downloads and any DRM, paywall, login-wall, cookie, or
+  age/geo/sign-in bypass are rejected. Live Google sign-in and private-video
+  playback inside the packaged app remain **NOT RUN** manual QA (Google may
+  reject embedded sign-in in some WebViews; Open on YouTube remains available).
 - **Persistence nuances:** queued jobs from a previous session do not
   auto-start after relaunch (pause and resume them); an all-skipped playlist
   start has no persistent group card after restart; playlist downloads are
@@ -686,8 +699,9 @@ For full details and the current execution status, see
   and manual update-test checklist
 - [docs/engine-setup.md](docs/engine-setup.md) — installing and configuring
   `yt-dlp` and `FFmpeg` (plus optional Deno) on Windows and Ubuntu/Linux
-- [docs/usage-policy.md](docs/usage-policy.md) — public-content-only policy,
-  copyright/YouTube Terms, no-bypass rules, privacy, and no affiliation
+- [docs/usage-policy.md](docs/usage-policy.md) — public and authorized-content
+  policy, optional view-only private-content sign-in, copyright/YouTube Terms,
+  no-bypass rules, privacy, and no affiliation
 - [docs/logging.md](docs/logging.md) — local logging policy, rotation,
   sanitization, and diagnostics
 - [docs/keyboard-shortcuts.md](docs/keyboard-shortcuts.md) — playback and

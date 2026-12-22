@@ -578,6 +578,7 @@ async fn start_list_and_events_flow_through_command_helpers_with_fake_engine() {
             AppEvent::DownloadProgress(_) => assert_eq!(event.name(), EVENT_DOWNLOAD_PROGRESS),
             AppEvent::DownloadState(_) => assert_eq!(event.name(), EVENT_DOWNLOAD_STATE),
             AppEvent::PlaylistSummary(_) => {}
+            AppEvent::YouTubeAuth(_) => {}
         }
     }
     let serialized_events = serde_json::to_string(&(

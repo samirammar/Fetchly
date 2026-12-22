@@ -35,6 +35,8 @@
 //! - `on_download: UnsyncCallback<String>` — called with the active validated
 //!   video ID when the user activates "Download" in the error panel (wired to
 //!   the quality dialog in T-307).
+//! - `reload_token: Option<Signal<u32>>` — optional monotonic token; a change
+//!   reloads the active embed in the same iframe (T-806 auth completion).
 //! - `class: Option<String>` — optional extra CSS class.
 //!
 //! ## Signals (`PlayerStateStore`)
@@ -237,6 +239,11 @@ pub fn YouTubePlayer(
     /// Called with the validated video ID for the "Download" action.
     #[prop(optional, into)]
     on_download: Option<UnsyncCallback<String>>,
+    /// Optional monotonic token; changing it reloads the active embed in the
+    /// same iframe (for example after the user connects YouTube to view
+    /// authorized private content).
+    #[prop(optional, into)]
+    reload_token: Option<Signal<u32>>,
     /// Optional extra CSS class for the root element.
     #[prop(optional, into)]
     class: Option<String>,
@@ -312,6 +319,24 @@ pub fn YouTubePlayer(
         let request_video = Rc::clone(&request_video);
         Effect::new(move |_| {
             let current = video_id.get();
+            request_video(current);
+        });
+    }
+
+    // Optional explicit reload (same validated video, fresh embed). Used after
+    // official YouTube sign-in completes so the iframe picks up the session.
+    {
+        let reload_signal = reload_token.unwrap_or_else(|| Signal::derive(|| 0_u32));
+        let last_reload = StoredValue::new_local(reload_signal.get_untracked());
+        let request_video = Rc::clone(&request_video);
+        Effect::new(move |_| {
+            let token = reload_signal.get();
+            if token == last_reload.get_value() {
+                return;
+            }
+            last_reload.set_value(token);
+            let current = video_id.get_untracked();
+            requested_video.set(None);
             request_video(current);
         });
     }

@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::auth::YouTubeAuthStatus;
 use crate::download::{DownloadJob, DownloadStage, PlaylistSummary};
 
 /// Fired frequently while a job is downloading/muxing (throttled by T-303).
@@ -13,6 +14,8 @@ pub const EVENT_DOWNLOAD_PROGRESS: &str = "download://progress";
 pub const EVENT_DOWNLOAD_STATE: &str = "download://state";
 /// Fired when a playlist download group's aggregate summary changes.
 pub const EVENT_PLAYLIST_SUMMARY: &str = "playlist://summary";
+/// Fired when the optional local YouTube authentication status changes.
+pub const EVENT_YOUTUBE_AUTH_STATE: &str = "youtube://auth";
 
 /// Payload for [`EVENT_DOWNLOAD_PROGRESS`].
 ///
@@ -70,6 +73,14 @@ pub struct PlaylistSummaryEvent {
     pub summary: PlaylistSummary,
 }
 
+/// Payload for [`EVENT_YOUTUBE_AUTH_STATE`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct YouTubeAuthStateEvent {
+    /// Updated non-secret connection status.
+    pub status: YouTubeAuthStatus,
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -110,6 +121,25 @@ mod tests {
         assert_eq!(EVENT_DOWNLOAD_PROGRESS, "download://progress");
         assert_eq!(EVENT_DOWNLOAD_STATE, "download://state");
         assert_eq!(EVENT_PLAYLIST_SUMMARY, "playlist://summary");
+        assert_eq!(EVENT_YOUTUBE_AUTH_STATE, "youtube://auth");
+    }
+
+    #[test]
+    fn youtube_auth_event_roundtrips() {
+        let event = YouTubeAuthStateEvent {
+            status: YouTubeAuthStatus {
+                connected: true,
+                connected_at: Some("2026-12-22T14:00:00.000Z".into()),
+            },
+        };
+        let value = serde_json::to_value(&event).unwrap();
+        assert_eq!(value["status"]["connected"], true);
+        assert_eq!(value["status"]["connectedAt"], "2026-12-22T14:00:00.000Z");
+        assert_eq!(
+            serde_json::from_value::<YouTubeAuthStateEvent>(value).unwrap(),
+            event
+        );
+        assert!(serde_json::from_value::<YouTubeAuthStateEvent>(json!({})).is_err());
     }
 
     #[test]

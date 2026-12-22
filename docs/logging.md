@@ -102,7 +102,8 @@ Rules for new log statements:
   full user paths. (A few startup/diagnostic APIs expose paths to the UI by
   design; they are not logged.)
 - Never log cookies, tokens, API keys, session data, or stored setting values
-  (Fetchly does not use accounts or cookies; keep it that way).
+  (the optional YouTube sign-in session stays in the app WebView's local data
+  store and is never read, extracted, or logged).
 - Never log raw `yt-dlp`/`FFmpeg` stderr in default/info logs. Raw stderr is
   never stored or returned; failures are classified into stable `ErrorCode`
   values and logged via the sanitized T-405 summary. If raw engine detail is

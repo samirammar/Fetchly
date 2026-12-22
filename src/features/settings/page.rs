@@ -51,6 +51,7 @@ use crate::components::{
 use crate::i18n::{MessageKey, error_action, error_message, t};
 use crate::ipc;
 use crate::state::settings::{SettingsStore, language_signal};
+use crate::state::youtube_auth::use_youtube_auth_store;
 
 use super::form::{
     ENGINE_SETUP_GUIDANCE, ENGINE_STATUS_SAVED_PATHS_NOTE, EngineCardView, EnginePanelState,
@@ -257,6 +258,7 @@ fn EngineStatusCard(card: EngineCardView, language: Language) -> impl IntoView {
 pub fn SettingsPage() -> impl IntoView {
     let settings_store = use_context::<SettingsStore>();
     let language = language_signal();
+    let youtube_auth = use_youtube_auth_store();
     let load_state = RwSignal::new(SettingsLoadState::Loading);
     let baseline = RwSignal::new(Option::<AppSettings>::None);
     let form = RwSignal::new(SettingsForm::default());
@@ -827,6 +829,145 @@ pub fn SettingsPage() -> impl IntoView {
                                         </p>
                                     </div>
                                 </fieldset>
+                            </section>
+
+                            <section
+                                class="card settings-section settings-auth-section"
+                                aria-labelledby="settings-youtube-account-heading"
+                            >
+                                <header class="settings-section-head">
+                                    <h2
+                                        class="settings-section-title"
+                                        id="settings-youtube-account-heading"
+                                    >
+                                        {t(current_language, MessageKey::SettingsYouTubeAccountTitle)}
+                                    </h2>
+                                    <p class="settings-section-description">
+                                        {t(current_language, MessageKey::SettingsYouTubeAccountDescription)}
+                                    </p>
+                                </header>
+                                <div class="settings-auth-body" data-youtube-auth="true">
+                                    {move || {
+                                        let current_language = language.get();
+                                        if youtube_auth.loading().get() {
+                                            return view! {
+                                                <p
+                                                    class="settings-auth-loading"
+                                                    role="status"
+                                                    aria-live="polite"
+                                                >
+                                                    {t(current_language, MessageKey::SettingsYouTubeAccountLoading)}
+                                                </p>
+                                            }
+                                                .into_any();
+                                        }
+                                        let connected = youtube_auth.connected().get();
+                                        let pending = youtube_auth.pending().get();
+                                        let notice = youtube_auth.notice().get();
+                                        let error = youtube_auth.error().get();
+                                        let has_error = error.is_some();
+                                        let status_key = if connected {
+                                            MessageKey::SettingsYouTubeAccountConnected
+                                        } else {
+                                            MessageKey::SettingsYouTubeAccountDisconnected
+                                        };
+                                        let note_key = if connected {
+                                            MessageKey::SettingsYouTubeAccountConnectedNote
+                                        } else {
+                                            MessageKey::SettingsYouTubeAccountDisconnectedNote
+                                        };
+                                        let connect = UnsyncCallback::<()>::new(move |()| {
+                                            youtube_auth.connect();
+                                        });
+                                        let disconnect = UnsyncCallback::<()>::new(move |()| {
+                                            youtube_auth.disconnect();
+                                        });
+                                        let retry = UnsyncCallback::<()>::new(move |()| {
+                                            youtube_auth.refresh();
+                                        });
+                                        let dismiss_error = UnsyncCallback::<()>::new(move |()| {
+                                            youtube_auth.dismiss_error();
+                                        });
+                                        view! {
+                                            <div class="settings-auth-status-row">
+                                                <span
+                                                    class="settings-auth-badge"
+                                                    data-connected=connected.to_string()
+                                                >
+                                                    {t(current_language, status_key)}
+                                                </span>
+                                                <p class="settings-auth-note">
+                                                    {t(current_language, note_key)}
+                                                </p>
+                                            </div>
+                                            {error.map(|error| {
+                                                view! {
+                                                    <ErrorBanner
+                                                        title=Signal::derive(move || {
+                                                            t(
+                                                                language.get(),
+                                                                MessageKey::SettingsYouTubeAccountActionErrorTitle,
+                                                            )
+                                                                .to_string()
+                                                        })
+                                                        code=error.code
+                                                        on_dismiss=dismiss_error
+                                                    />
+                                                }
+                                            })}
+                                            {pending
+                                                .then(|| {
+                                                    view! {
+                                                        <span class="sr-only" role="status">
+                                                            {t(current_language, MessageKey::SettingsYouTubeAccountOpened)}
+                                                        </span>
+                                                    }
+                                                })}
+                                            {notice.map(|key| {
+                                                view! {
+                                                    <p class="settings-auth-notice" role="status">
+                                                        {t(current_language, key)}
+                                                    </p>
+                                                }
+                                            })}
+                                            <div class="settings-auth-actions">
+                                                <Button
+                                                    variant=ButtonVariant::Primary
+                                                    class="settings-auth-connect"
+                                                    disabled=connected || pending
+                                                    loading=pending
+                                                    on_click=connect
+                                                >
+                                                    {t(current_language, MessageKey::SettingsYouTubeAccountSignIn)}
+                                                </Button>
+                                                <Button
+                                                    variant=ButtonVariant::Secondary
+                                                    class="settings-auth-disconnect"
+                                                    disabled=!connected || pending
+                                                    on_click=disconnect
+                                                >
+                                                    {t(current_language, MessageKey::SettingsYouTubeAccountDisconnect)}
+                                                </Button>
+                                                {has_error
+                                                    .then(|| {
+                                                        view! {
+                                                            <Button
+                                                                variant=ButtonVariant::Ghost
+                                                                class="settings-auth-retry"
+                                                                on_click=retry
+                                                            >
+                                                                {t(current_language, MessageKey::CommonRetry)}
+                                                            </Button>
+                                                        }
+                                                    })}
+                                            </div>
+                                            <p class="settings-auth-privacy">
+                                                {t(current_language, MessageKey::SettingsYouTubeAccountPrivacyNote)}
+                                            </p>
+                                        }
+                                            .into_any()
+                                    }}
+                                </div>
                             </section>
 
                             <section

@@ -23,6 +23,7 @@ use crate::errors::classify::classify_process_error;
 use crate::services::{
     DownloadManagerError, DuplicateReason, EngineError, LibraryFilesError, LibraryServiceError,
     OutputPlannerError, PlaylistDownloadError, PlaylistPlanError, RevealError, SettingsError,
+    YouTubeAuthError,
 };
 
 fn duplicate_download_api_error(reason: DuplicateReason) -> ApiError {
@@ -574,6 +575,18 @@ impl From<EngineError> for ApiError {
                 );
                 ApiError::new(ErrorCode::EngineParseError)
             }
+        }
+    }
+}
+
+impl From<YouTubeAuthError> for ApiError {
+    fn from(error: YouTubeAuthError) -> Self {
+        tracing::warn!(
+            category = error.category(),
+            "YouTube authentication state failed"
+        );
+        match error {
+            YouTubeAuthError::Database(error) => error.into(),
         }
     }
 }

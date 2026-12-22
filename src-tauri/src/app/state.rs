@@ -13,7 +13,7 @@ use crate::repositories::SqliteSettingsRepository;
 use crate::services::{
     DEFAULT_SUMMARY_INTERVAL, DownloadManager, EngineManager, JobEventObserver, LibraryService,
     NotificationService, PlaylistDownloadService, PlaylistSummaryTracker, SettingsError,
-    SettingsService,
+    SettingsService, YouTubeAuthService,
 };
 
 /// Display name reported by the `app_info` command.
@@ -56,6 +56,7 @@ pub struct AppState {
     downloads: DownloadManager,
     playlist_tracker: Arc<PlaylistSummaryTracker>,
     notifications: NotificationService,
+    youtube_auth: YouTubeAuthService,
     events: Arc<dyn EventEmitter>,
     paths: AppPaths,
     app_info: AppInfo,
@@ -114,6 +115,7 @@ impl AppState {
         )
         .with_job_observer(observer);
         downloads.reconcile_startup_state().await?;
+        let youtube_auth = YouTubeAuthService::new(pool.clone(), Arc::clone(&events));
         Ok(Self {
             pool,
             settings,
@@ -121,6 +123,7 @@ impl AppState {
             downloads,
             playlist_tracker,
             notifications: NotificationService::new(),
+            youtube_auth,
             events,
             paths,
             app_info,
@@ -170,6 +173,7 @@ impl AppState {
         )
         .with_job_observer(observer);
         downloads.reconcile_startup_state().await?;
+        let youtube_auth = YouTubeAuthService::new(pool.clone(), Arc::clone(&events));
         Ok(Self {
             pool,
             settings,
@@ -177,6 +181,7 @@ impl AppState {
             downloads,
             playlist_tracker,
             notifications: NotificationService::new(),
+            youtube_auth,
             events,
             paths,
             app_info,
@@ -230,6 +235,11 @@ impl AppState {
     /// Download notification decision service (T-604).
     pub fn notifications(&self) -> &NotificationService {
         &self.notifications
+    }
+
+    /// Local YouTube authentication status service (T-806).
+    pub fn youtube_auth(&self) -> &YouTubeAuthService {
+        &self.youtube_auth
     }
 
     /// Structured event emitter.

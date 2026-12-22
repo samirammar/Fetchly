@@ -12,6 +12,7 @@ pub mod playlist_download;
 pub mod playlist_planner;
 pub mod settings_service;
 pub mod updater;
+pub mod youtube_auth;
 
 pub use download_manager::{
     DEFAULT_PROGRESS_INTERVAL, DownloadManager, DownloadManagerError, JobEventObserver,
@@ -54,3 +55,4 @@ pub use updater::{
     check_for_update, install_update, map_update_info, sanitize_published_at,
     sanitize_release_notes, validate_version,
 };
+pub use youtube_auth::{YouTubeAuthError, YouTubeAuthService};

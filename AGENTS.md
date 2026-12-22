@@ -80,10 +80,12 @@ The task file header status and the tracking table status in `docs/PROGRESS.md` 
 ## 5. Non-Negotiable Rules
 
 ### Security & compliance
-- Never bypass DRM, paywalls, login walls, age/geo restrictions, or authentication. No private/members-only content. No cookie/session extraction. No unofficial logins.
-- Online playback uses **only** the official YouTube IFrame embed. Never extract stream URLs for viewing. Never block ads.
+- Never bypass DRM, paywalls, geo/age restrictions, or access controls. Authenticated access is allowed only through official Google/YouTube sign-in for private or unlisted content that the signed-in user owns or is explicitly authorized to view (for example, private videos shared with that account). Never extract cookies/sessions from browsers, use unofficial login flows, or use credentials to bypass restrictions.
+- Private/authenticated content is **view-only** in Fetchly: **downloading private, members-only, or authenticated-only content is forbidden**. `yt-dlp` remains restricted to public content; never pass authentication credentials, tokens, cookies, or session data to `yt-dlp`/FFmpeg.
+- Online playback uses **only** the official YouTube IFrame embed (authenticated playback only where supported by YouTube's official player). Never extract stream URLs for viewing. Never block ads.
 - Do not download live streams in v1; reject them with a clear message.
-- Do not store or log secrets, tokens, or cookies. No telemetry, no remote logging, no cloud sync. The only network traffic is YouTube via the official player and `yt-dlp` for public content.
+- Authentication tokens/session data may be stored locally only with OS-level protection; never collect Google passwords, never log or expose tokens/cookies/session credentials, and never transmit them to Fetchly-operated servers. Users must be able to disconnect their account and clear local authentication data.
+- No telemetry, no remote logging, no cloud sync. Network traffic is limited to YouTube via the official player, official Google/YouTube authentication endpoints, `yt-dlp` for public content only, the user's browser via Open on YouTube, and GitHub Releases update checks.
 - External tools:
   - Always invoke `yt-dlp` / `FFmpeg` as external processes with **explicit argument arrays** via process APIs. **Never** build shell command strings or concatenate user input.
   - Always use `--ignore-config` and place `--` before any URL passed to `yt-dlp`.

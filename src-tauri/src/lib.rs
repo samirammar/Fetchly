@@ -24,6 +24,7 @@ use crate::app::commands::library as library_commands;
 use crate::app::commands::system as system_commands;
 use crate::app::commands::updater as updater_commands;
 use crate::app::commands::youtube as youtube_commands;
+use crate::app::commands::youtube_auth as youtube_auth_commands;
 
 /// Static setup failure categories safe to surface: no paths, raw OS errors,
 /// or secrets are included.
@@ -121,6 +122,17 @@ pub fn run() {
                     return Err(Box::new(error));
                 }
             };
+            let webview_data_dir =
+                match crate::app::auth_window::prepare_webview_data_dir(state.paths()) {
+                    Ok(path) => Some(path),
+                    Err(error) => {
+                        tracing::warn!(
+                            category = error.category(),
+                            "shared webview data directory unavailable"
+                        );
+                        None
+                    }
+                };
             app.manage(state);
 
             // Safe fallback/warning when Linux production could not allocate a
@@ -155,12 +167,14 @@ pub fn run() {
                 Some(plan) => WebviewUrl::External(plan.origin.clone()),
                 None => WebviewUrl::App("index.html".into()),
             };
-            if WebviewWindowBuilder::new(app, loopback::MAIN_WINDOW_LABEL, window_url)
-                .title(loopback::MAIN_WINDOW_TITLE)
-                .inner_size(loopback::MAIN_WINDOW_WIDTH, loopback::MAIN_WINDOW_HEIGHT)
-                .build()
-                .is_err()
-            {
+            let mut window_builder =
+                WebviewWindowBuilder::new(app, loopback::MAIN_WINDOW_LABEL, window_url)
+                    .title(loopback::MAIN_WINDOW_TITLE)
+                    .inner_size(loopback::MAIN_WINDOW_WIDTH, loopback::MAIN_WINDOW_HEIGHT);
+            if let Some(data_dir) = webview_data_dir {
+                window_builder = window_builder.data_directory(data_dir);
+            }
+            if window_builder.build().is_err() {
                 tracing::error!("failed to create the main application window");
                 return Err(Box::new(SetupError::MainWindow));
             }
@@ -182,6 +196,9 @@ pub fn run() {
             youtube_commands::youtube_video_info,
             youtube_commands::youtube_playlist_info,
             youtube_commands::youtube_search,
+            youtube_auth_commands::youtube_auth_status,
+            youtube_auth_commands::youtube_auth_connect,
+            youtube_auth_commands::youtube_auth_disconnect,
             downloads_commands::download_start_single,
             downloads_commands::downloads_list,
             downloads_commands::download_pause,

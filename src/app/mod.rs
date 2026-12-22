@@ -11,6 +11,7 @@ use leptos::prelude::*;
 use crate::components::toast::ToastHost;
 use crate::state::settings::SettingsStore;
 use crate::state::update::UpdateStore;
+use crate::state::youtube_auth::YouTubeAuthStore;
 use shell::AppShell;
 
 /// Root application component mounted by `main.rs`.
@@ -26,6 +27,12 @@ pub fn App() -> impl IntoView {
     let updates = UpdateStore::new();
     updates.start_startup_check();
     provide_context(updates);
+
+    // T-806: load the non-secret YouTube account connection flag and subscribe
+    // to auth status updates for the app lifetime. No credentials are handled.
+    let youtube_auth = YouTubeAuthStore::new();
+    youtube_auth.start();
+    provide_context(youtube_auth);
 
     let current = router::use_hash_route();
     provide_context(current);
