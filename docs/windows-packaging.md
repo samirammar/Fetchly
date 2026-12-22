@@ -9,20 +9,27 @@ Supported v1.0 Windows target: **Windows 10 (1903+) and Windows 11, x64**.
 T-703 configuration and documentation were prepared and validated statically on
 a headless Linux (Fedora 44) authoring host that has **no Windows host/VM, no
 Windows MSVC toolchain, no NSIS/WiX toolchain, and no code-signing certificate**.
-The `1.0.0` NSIS/MSI installers were later built and published (2026-12-22) by
+The `1.0.0` NSIS/MSI installers were built and published (2026-12-22) by
 `.github/workflows/release.yml` run `50962508337` on GitHub Actions
-`windows-latest` — they are **unsigned Authenticode** (no certificate
-configured; expect a SmartScreen warning). **Version `1.0.1` (2026-12-22) is the
-current patch version** fixing two Linux package defects (production loopback
-HTTP origin error 153 and AppImage engine-environment inheritance); the
-Windows bundle configuration is unchanged, the shared main window now uses
+`windows-latest`, and the `1.0.1` installers were later built and published
+(2026-12-22) by release workflow run `51072104013` on `windows-latest`
+(published at
+[v1.0.1](https://github.com/samirammar/Fetchly/releases/tag/v1.0.1); CI runs
+`51072104157`/`51072092479` on `d7564c3` and prior `51055441692` on `b81cc8b`
+are green). Both remain **unsigned Authenticode** (no certificate configured;
+expect a SmartScreen warning). **Version `1.0.1` (2026-12-22) is the current
+published patch version** fixing two Linux package defects (production
+loopback HTTP origin error 153 and AppImage engine-environment inheritance);
+the Windows bundle configuration is unchanged, the shared main window now uses
 `"create": false` and is created in setup with the same title/size and
-`WebviewUrl::App("index.html")` on Windows, and the version is `1.0.1`.
-Signed `1.0.1` Windows packages are **pending build/publication** (no `1.0.1`
-artifacts or checksums fabricated). No clean-machine Windows
-install/launch/runtime test has been executed yet: that manual QA and the
-signing decision remain blockers for T-706/Gate G7 (see
-[qa-matrix.md](qa-matrix.md) §9). Nothing in this document claims that a
+`WebviewUrl::App("index.html")` on Windows, and the version is `1.0.1`. The
+live `latest.json` reports `version: "1.0.1"` (`pub_date`
+`2026-12-22T13:57:03.833Z`, 3,898 B, SHA-256
+`5230afc3f122642e6b75aa766fdcb25bbab00399ac1ed3df819f7cc0c7a826b1`, all six
+platform entries). No clean-machine Windows install/launch/runtime test has
+been executed yet: that manual QA, the real installed updater e2e
+`1.0.0` → `1.0.1`, and the signing decision remain blockers for T-706/Gate G7
+(see [qa-matrix.md](qa-matrix.md) §9). Nothing in this document claims that a
 Windows package passed install or runtime testing or is signed.
 
 ## 1. Bundle configuration
@@ -33,7 +40,7 @@ T-704/T-705 and adds Windows-specific settings under `bundle.windows`:
 | Field | Value | Purpose |
 |---|---|---|
 | `productName` | `Fetchly` | Window title, installer display name, installation folder (`Fetchly`), WiX `Product Name`. |
-| `version` | `1.0.1` | Current config version (bumped `0.1.0` → `1.0.0` in T-706; `1.0.1` patch 2026-12-22, Windows packages pending publication). WiX requires numeric `major.minor.patch[.build]`. |
+| `version` | `1.0.1` | Current config version (bumped `0.1.0` → `1.0.0` in T-706; `1.0.1` patch published 2026-12-22). WiX requires numeric `major.minor.patch[.build]`. |
 | `identifier` | `com.samirammar.fetchly` | Stable app data/log directory identity and MSI/bundle identifier. |
 | `bundle.targets` | `"all"` | Cross-platform target selection (unchanged from T-704). On Windows, build with `--bundles nsis,msi` (see §4). |
 | `bundle.publisher` | `Fetchly contributors` | WiX `Manufacturer` / NSIS publisher metadata. |
@@ -205,19 +212,29 @@ selects both native Windows targets (plain `cargo tauri build` on Windows also
 selects both native Windows targets, while on Linux the same flag selects
 Linux formats).
 
-Current version `1.0.1` on x64 (source builds; **signed `1.0.1` packages are
-pending build/publication** — no `1.0.1` sizes/SHA-256 fabricated):
+Current version `1.0.1` on x64 is **published** (2026-12-22, release workflow
+run `51072104013` **success** on `windows-latest`; **unsigned Authenticode**):
 
-- NSIS: `target/release/bundle/nsis/Fetchly_1.0.1_x64-setup.exe`
-- MSI: `target/release/bundle/msi/Fetchly_1.0.1_x64_en-US.msi`
-- Standalone `src-tauri` layout versions:
-  `src-tauri/target/release/bundle/nsis/Fetchly_1.0.1_x64-setup.exe`,
-  `src-tauri/target/release/bundle/msi/Fetchly_1.0.1_x64_en-US.msi`.
+- NSIS: `Fetchly_1.0.1_x64-setup.exe` — **6,410,279 B**, SHA-256
+  `3cbf428568a148541bf930ae086282eea6d8a9b4d3381bab4d4c500c5605392e`
+- MSI: `Fetchly_1.0.1_x64_en-US.msi` — **7,888,896 B**, SHA-256
+  `f97f93ad741efcfa2ff8ec50d5c6295e8ea69b8862ff10cba488e845785d2500`
+- Updater signatures (minisign, not Authenticode):
+  `Fetchly_1.0.1_x64-setup.exe.sig` (436 B, SHA-256
+  `5e3bd0ea27273adb8105b3d58b4e077ed8ef71b8ea2753723ea7d583e073d826`) and
+  `Fetchly_1.0.1_x64_en-US.msi.sig` (436 B, SHA-256
+  `f85815e2cb48ffbaa0e464017e9adc91eba8c8c1d2e9465f21ddace65ef5fca3`),
+  published with the [v1.0.1 GitHub Release](https://github.com/samirammar/Fetchly/releases/tag/v1.0.1).
+
+Source builds produce the same-named installers under
+`target/release/bundle/{nsis,msi}/` (or
+`src-tauri/target/release/bundle/{nsis,msi}/` in a standalone `src-tauri`
+layout).
 
 Historical published artifacts for version `1.0.0` on x64 (built and published
 2026-12-22 by release workflow run `50962508337` on `windows-latest`;
 **unsigned Authenticode**; local T-703 static validation did not build them;
-remain the current published Windows build pending `1.0.1` publication):
+superseded by published `1.0.1`):
 
 - NSIS: `Fetchly_1.0.0_x64-setup.exe` — **6,397,269 B**, SHA-256
   `04f1ff0dc4c9c90820b844933602a94e4230798711001cb6706989674977768a`
@@ -231,21 +248,24 @@ remain the current published Windows build pending `1.0.1` publication):
   published with the [v1.0.0 GitHub Release](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0).
 
 Full release asset checksums/manifest details are in
-[release-notes-1.0.md](release-notes-1.0.md); the `1.0.1` patch (Linux loopback
-origin + AppImage env fixes; Windows bundle configuration unchanged, shared
-window `create: false` created in setup, version `1.0.1`) is covered at the top
-of that document and in [CHANGELOG.md](../CHANGELOG.md).
+[release-notes-1.0.md](release-notes-1.0.md) (live `latest.json` now reports
+`version: "1.0.1"`, `pub_date` `2026-12-22T13:57:03.833Z`, 3,898 B, SHA-256
+`5230afc3f122642e6b75aa766fdcb25bbab00399ac1ed3df819f7cc0c7a826b1`); the
+published `1.0.1` patch (Linux loopback origin + AppImage env fixes; Windows
+bundle configuration unchanged, shared window `create: false` created in
+setup, version `1.0.1`) is covered at the top of that document and in
+[CHANGELOG.md](../CHANGELOG.md).
 
 ## 5. Install, launch, and uninstall behavior
 
-The filenames below use the current published `1.0.0` installers; for a
-`1.0.1` source build or once signed `1.0.1` packages are published, substitute
-the `Fetchly_1.0.1_...` names (`Fetchly_1.0.1_x64-setup.exe`,
-`Fetchly_1.0.1_x64_en-US.msi`). Behavior is unchanged.
+The filenames below use the current published `1.0.1` installers
+(`Fetchly_1.0.1_x64-setup.exe`, `Fetchly_1.0.1_x64_en-US.msi`); for a source
+build substitute the `target\release\bundle\...` paths, or use the historical
+`Fetchly_1.0.0_...` names for the older release. Behavior is unchanged.
 
 ### NSIS (recommended per-user installer, no admin required)
 
-- Run `Fetchly_1.0.0_x64-setup.exe` and follow the wizard (license page,
+- Run `Fetchly_1.0.1_x64-setup.exe` and follow the wizard (license page,
   install directory). Default install location: `%LOCALAPPDATA%\Fetchly`.
 - A Start Menu shortcut named **Fetchly** is created; the app is registered in
   Windows Settings > Apps for the current user.
@@ -257,11 +277,11 @@ the `Fetchly_1.0.1_...` names (`Fetchly_1.0.1_x64-setup.exe`,
 
 ### MSI (per-machine, requires administrator)
 
-- Install with `msiexec /i Fetchly_1.0.0_x64_en-US.msi` (or double-click the
+- Install with `msiexec /i Fetchly_1.0.1_x64_en-US.msi` (or double-click the
   MSI and approve UAC). Default install location: `C:\Program Files\Fetchly`.
 - Creates the Start Menu shortcut and a standard Windows Installer entry.
 - Uninstall through Windows Settings > Apps or
-  `msiexec /x Fetchly_1.0.0_x64_en-US.msi`. User downloads and app data are
+  `msiexec /x Fetchly_1.0.1_x64_en-US.msi`. User downloads and app data are
   left in place.
 
 ### Runtime data locations on Windows
@@ -282,13 +302,13 @@ Microsoft Store distribution is out of scope for v1.0.
 
 **Current status: unsigned Authenticode.** No certificate thumbprint, timestamp
 server, or custom signing command is configured, and no certificate exists in
-the authoring environment. The published `1.0.0` Windows installers were built
-on `windows-latest` without signing; Windows SmartScreen may therefore show a
-"Windows protected your PC" / "Unknown publisher" warning when launching a
-downloaded installer, and the file's signature status is `NotSigned`. This must
-be disclosed to users and must never be described as a signed build. The
-updater `.sig` files are separate minisign signatures and do not Authenticode-
-sign the executables.
+the authoring environment. The published `1.0.0` and `1.0.1` Windows installers
+were built on `windows-latest` without signing; Windows SmartScreen may
+therefore show a "Windows protected your PC" / "Unknown publisher" warning when
+launching a downloaded installer, and the file's signature status is
+`NotSigned`. This must be disclosed to users and must never be described as a
+signed build. The updater `.sig` files are separate minisign signatures and do
+not Authenticode-sign the executables.
 
 Remaining decision for T-706/G7 closure: either sign future/rebuilt packages
 with a real code-signing certificate on a Windows host, or explicitly accept
@@ -329,7 +349,7 @@ config):
   the NSIS/MSI outputs (and NSIS plugins/uninstaller where applicable); test
   the full signing flow on Windows.
 - After signing, verify with PowerShell:
-  `Get-AuthenticodeSignature .\Fetchly_1.0.0_x64-setup.exe | Format-List Status,StatusMessage,SignerCertificate`
+  `Get-AuthenticodeSignature .\Fetchly_1.0.1_x64-setup.exe | Format-List Status,StatusMessage,SignerCertificate`
   and `signtool verify /pa /all <file>` for both the NSIS and MSI artifacts;
   expected status is `Valid` (unsigned builds report `NotSigned`).
 - The certificate itself, its password, and any HSM credentials must never be
@@ -365,9 +385,9 @@ configuration was modified.
 **Not run in the T-703 environment (later release build status noted):**
 
 - Building NSIS (`makensis`) and MSI (`candle`/`light`) outputs in T-703 —
-  **later performed by release workflow run `50962508337` on `windows-latest`**
-  producing the sizes/SHA-256 in §4; Authenticode signing was not performed
-  (unsigned).
+  **later performed by release workflow run `50962508337` (`v1.0.0`) and run
+  `51072104013` (`v1.0.1`) on `windows-latest`** producing the sizes/SHA-256
+  in §4; Authenticode signing was not performed (unsigned).
 - WebView2 `downloadBootstrapper` behavior on a machine without WebView2
   (online and offline cases).
 - Clean Windows 10 (1903+)/Windows 11 install of the NSIS per-user installer
@@ -378,8 +398,9 @@ configuration was modified.
   package is `NotSigned`).
 - Windows WebView2 embedded YouTube playback (`http://tauri.localhost` origin
   is expected by the bridge policy; Linux production `1.0.1` uses a genuine
-  loopback HTTP origin resolving Open Decision #6 in implementation, with
-  packaged Linux retest pending, but Windows playback is **unverified**),
+  loopback HTTP origin resolving Open Decision #6 in the published release,
+  with a packaged AppImage HTTP server smoke passed but real Linux WebView
+  playback retest still NOT RUN; Windows playback is **unverified**),
   embed-disabled error handling, Open on YouTube.
 - Missing-engine UI and present-engine flows on Windows; search; single and
   playlist downloads; pause/resume/cancel process-tree termination (Windows
@@ -387,28 +408,30 @@ configuration was modified.
   `http://fetchly-media.localhost` with Range/seeking/fullscreen; notifications,
   pickers, clipboard, logs opener, reveal-in-Folder, and delete flows; RTL/Arabic
   and theme rendering; Windows path sanitization on NTFS.
-- Real installed-app updater e2e from an older signed release (only `v1.0.0`
-  is published; `1.0.1` packages are pending publication, so `1.0.0` → `1.0.1`
-  remains NOT RUN) and live manifest update flow on Windows.
+- Real installed-app updater e2e from an older signed release
+  (`v1.0.0` and `v1.0.1` are published; live `latest.json` reports `1.0.1`,
+  so `1.0.0` → `1.0.1` is testable, but remains **NOT RUN**) and live manifest
+  update flow on Windows.
 - Any Windows runtime check in `docs/qa-matrix.md`; all Windows statuses remain
   `WIN NOT RUN`.
 
 ## 8. Manual clean-machine checklist (release QA for T-706/G7)
 
-Run on a real Windows host/VM using the **pending `v1.0.1` packages**
-(`Fetchly_1.0.1_x64-setup.exe`, `Fetchly_1.0.1_x64_en-US.msi`) once built and
-published, or the historical published
+Run on a real Windows host/VM using the **published `v1.0.1` packages**
+([`Fetchly_1.0.1_x64-setup.exe` 6,410,279 B,
+`Fetchly_1.0.1_x64_en-US.msi`
+7,888,896 B](https://github.com/samirammar/Fetchly/releases/tag/v1.0.1)), or
+the historical published
 [v1.0.0 release](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0)
 artifacts (`Fetchly_1.0.0_x64-setup.exe`, `Fetchly_1.0.0_x64_en-US.msi`; or a
 rebuild of the exact release commit `d17f6fe`), and record OS build, package
 filename, size, SHA-256, date, and results in [qa-matrix.md](qa-matrix.md):
 
 1. **Artifacts & signature status:** download and verify the `1.0.1` (or
-   historical `1.0.0`) `.exe`/`.msi` against sizes/SHA-256 recorded only from
-   the actual published artifacts/release notes (no `1.0.1` checksums
-   fabricated; `1.0.0` checksums in §4); or rebuild with `cargo tauri build
-   --bundles nsis,msi` using the §3 prerequisites; confirm names/version/
-   metadata. If signing is chosen, verify both artifacts are `Valid` with
+   historical `1.0.0`) `.exe`/`.msi` against the sizes/SHA-256 in §4; or
+   rebuild with `cargo tauri build --bundles nsis,msi` using the §3
+   prerequisites; confirm names/version/metadata. If signing is chosen, verify
+   both artifacts are `Valid` with
    `Get-AuthenticodeSignature`/`signtool verify`; otherwise record `NotSigned`
    and the SmartScreen warning.
 2. **NSIS clean install/uninstall:** on a clean Windows 10/11 VM (and a VM
@@ -450,32 +473,40 @@ filename, size, SHA-256, date, and results in [qa-matrix.md](qa-matrix.md):
    actual execution evidence (replace `WIN NOT RUN` only after the step
    passes), update `docs/release-notes-1.0.md`/README/PROGRESS/T-706 status,
    and retain artifact hashes. Also verify the installed-app updater e2e from
-   an older signed release (`1.0.0` → `1.0.1` once signed `1.0.1` is published;
-   currently **NOT RUN**).
+   the published signed `v1.0.0` to published signed `v1.0.1` via the live
+   `latest.json` (currently **NOT RUN**).
 
 ## 9. Release status and decision summary
 
-- **Packaging blocker resolved 2026-12-22:** `.github/workflows/release.yml`
+- **Packaging blockers resolved 2026-12-22:** `.github/workflows/release.yml`
   run `50962508337` on `windows-latest` built and published
   `Fetchly_1.0.0_x64-setup.exe` (6,397,269 B) and
   `Fetchly_1.0.0_x64_en-US.msi` (7,868,416 B), their updater `.sig` files, and
-  Windows entries in the live `latest.json` in the
+  Windows entries in `latest.json` in the
   [v1.0.0 GitHub Release](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0).
-  The installers are **unsigned Authenticode** (no certificate configured).
-  T-703 had validated the configuration statically on headless Linux and could
-  not build Windows packages locally.
-- **Remaining blockers for T-706/G7:** signed `1.0.1` Windows packages/tag and
-  updated `latest.json` are pending publication (the version bump and Linux
-  packaging fixes are in the tree; Windows bundle settings are unchanged,
-  shared main window now created in setup with `"create": false`, and packages
-  remain unsigned unless the signing decision changes). Clean-machine
-  Windows manual QA has **not** been run (`WIN NOT RUN` in
-  `docs/qa-matrix.md`); the checklist in §8 must be executed on a real Windows
-  host/VM and results recorded with actual evidence. The Authenticode signing
-  decision (real certificate or documented unsigned SmartScreen warning) and
-  the real installed-app updater e2e from an older signed release (`1.0.0` →
-  `1.0.1` once published) also remain open. Do not describe Windows packages as
-  tested or signed before that evidence exists.
+  Release workflow run `51072104013` (**success**) later built and published
+  `Fetchly_1.0.1_x64-setup.exe` (6,410,279 B) and
+  `Fetchly_1.0.1_x64_en-US.msi` (7,888,896 B), their `.sig` files, and the
+  updated `latest.json` (now `version: "1.0.1"`, `pub_date`
+  `2026-12-22T13:57:03.833Z`, 3,898 B, SHA-256
+  `5230afc3f122642e6b75aa766fdcb25bbab00399ac1ed3df819f7cc0c7a826b1`, all six
+  platform entries) in the
+  [v1.0.1 GitHub Release](https://github.com/samirammar/Fetchly/releases/tag/v1.0.1);
+  CI runs `51072104157`/`51072092479` on `d7564c3` and prior `51055441692` on
+  `b81cc8b` are green. The installers are **unsigned Authenticode** (no
+  certificate configured). T-703 had validated the configuration statically on
+  headless Linux and could not build Windows packages locally.
+- **Remaining blockers for T-706/G7:** clean-machine Windows manual QA has
+  **not** been run (`WIN NOT RUN` in `docs/qa-matrix.md`; published `1.0.1`
+  packages are available, Windows bundle settings are unchanged, shared main
+  window is created in setup with `"create": false`, and packages remain
+  unsigned unless the signing decision changes); the checklist in §8 must be
+  executed on a real Windows host/VM and results recorded with actual evidence.
+  The Authenticode signing decision (real certificate or documented unsigned
+  SmartScreen warning) and the real installed-app updater e2e from published
+  `1.0.0` to published `1.0.1` via the live `latest.json` also remain open
+  (NOT RUN). Do not describe Windows packages as tested or signed before that
+  evidence exists.
 - **Configuration summary:** `bundle.windows` uses WebView2
   `downloadBootstrapper` (silent), NSIS per-user `currentUser` installer with
   English/Arabic OS-selected UI and Fetchly installer/uninstaller icon, and a

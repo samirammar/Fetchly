@@ -6,22 +6,29 @@ and what was verified in the release-packaging environment.
 
 Supported v1.0 Linux target: **Ubuntu 22.04+** and equivalent Debian-family or
 Fedora-style desktop distributions with WebKitGTK 4.1 and GTK 3. **Current
-version: `1.0.1` (2026-12-22) — signed packages are pending build/publication.**
-The `1.0.1` patch fixes two defects reported from the published Linux `1.0.0`
-package: Linux production embedded-player origin error 153 (now served from a
-real loopback HTTP origin via the official `tauri-plugin-localhost` 2.4.0,
-resolving Open Decision #6) and the AppImage inherited environment breaking
-external `yt-dlp`/`FFmpeg` (sanitized external-engine child environment). The
-previously published `1.0.0` Linux `.deb`/AppImage (built on GitHub Actions
-`ubuntu-22.04` / glibc 2.35 baseline by release workflow run `50962508337` and
-published at <https://github.com/samirammar/Fetchly/releases/tag/v1.0.0>) are
-**historical/superseded for Linux** pending `1.0.1` publication; their
+version: `1.0.1` (2026-12-22) — published on GitHub.** GitHub Release
+[v1.0.1](https://github.com/samirammar/Fetchly/releases/tag/v1.0.1) (published
+`2026-12-22T13:51:00Z`, annotated tag `v1.0.1` → commit `d7564c34`) contains the
+signed `Fetchly_1.0.1_amd64.deb` and `Fetchly_1.0.1_amd64.AppImage` (built by
+release workflow run `51072104013` **success** on GitHub Actions
+`ubuntu-22.04`, glibc 2.35 baseline) plus their `.sig` files and the live
+`latest.json` (now `version: "1.0.1"`, `pub_date`
+`2026-12-22T13:57:03.833Z`). The `1.0.1` patch fixes two defects reported from
+the published Linux `1.0.0` package: Linux production embedded-player origin
+error 153 (now served from a real loopback HTTP origin via the official
+`tauri-plugin-localhost` 2.4.0, resolving Open Decision #6) and the AppImage
+inherited environment breaking external `yt-dlp`/`FFmpeg` (sanitized
+external-engine child environment). The previously published `1.0.0` Linux
+`.deb`/AppImage (built on `ubuntu-22.04` / glibc 2.35 baseline by release
+workflow run `50962508337` and published at
+<https://github.com/samirammar/Fetchly/releases/tag/v1.0.0>) are
+**historical/superseded for Linux** by the published `1.0.1` packages; their
 sizes/SHA-256 remain in §5 as release evidence. The T-704 verification run was
 executed on the Fedora 44 headless authoring host, not on a clean Ubuntu VM.
 Clean-machine Ubuntu 22.04/24.04 installation and GUI checks are still **NOT
-RUN** manual release QA tracked in [qa-matrix.md](qa-matrix.md) (T-706 resumed,
-Gate G7 open). See [release-notes-1.0.md](release-notes-1.0.md) for the
-`1.0.1` patch notes and remaining QA.
+RUN** manual release QA tracked in [qa-matrix.md](qa-matrix.md) (T-706 `🔄 In
+progress`, Gate G7 open). See [release-notes-1.0.md](release-notes-1.0.md) for
+the published `1.0.1` patch notes and remaining QA.
 
 ## 1. Bundle configuration
 
@@ -31,7 +38,7 @@ metadata:
 | Field | Value | Purpose |
 |---|---|---|
 | `productName` | `Fetchly` | Window/desktop name, package filename prefix, and Linux resource directory name (`/usr/lib/Fetchly`). |
-| `version` | `1.0.1` | Current release version (bumped from `0.1.0` → `1.0.0` in T-706; `1.0.1` patch 2026-12-22, packages pending publication). |
+| `version` | `1.0.1` | Current release version (bumped from `0.1.0` → `1.0.0` in T-706; `1.0.1` patch published 2026-12-22). |
 | `identifier` | `com.samirammar.fetchly` | Stable app data/log directory and package identity. |
 | `bundle.targets` | `"all"` | Shared configuration for Linux, Windows (NSIS/MSI), and other Tauri bundle targets. On Linux, pass `--bundles deb` or `--bundles appimage` because the full set also includes RPM and Pacman targets that require host tools (`rpmbuild`, `makepkg`). |
 | `bundle.category` | `Video` | Freedesktop desktop categories `AudioVideo;Video;` and macOS video category. |
@@ -206,9 +213,13 @@ cargo tauri build --bundles deb,appimage
 the release binary with the workspace release profile (LTO, strip, abort). On a
 cold build this can take several minutes.
 
-Current version `1.0.1` on x86_64 (signed `1.0.1` packages are **pending
-build/publication**; source builds produce the expected paths below, and no
-`1.0.1` sizes/SHA-256 are fabricated):
+Current version `1.0.1` on x86_64 is **published** (2026-12-22, release
+workflow run `51072104013` **success** on `ubuntu-22.04`): download
+`Fetchly_1.0.1_amd64.deb` (9,434,988 B) and `Fetchly_1.0.1_amd64.AppImage`
+(87,431,672 B) from the
+[v1.0.1 GitHub Release](https://github.com/samirammar/Fetchly/releases/tag/v1.0.1)
+(see §5 for exact SHA-256 and `.sig` hashes). Source builds produce the
+expected paths below:
 
 - `target/release/bundle/deb/Fetchly_1.0.1_amd64.deb`
 - `target/release/bundle/appimage/Fetchly_1.0.1_amd64.AppImage`
@@ -218,7 +229,7 @@ were built on GitHub Actions `ubuntu-22.04` by release workflow run `50962508337
 and attached to the [v1.0.0 GitHub Release](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0)
 (see §5): the `1.0.0` paths were `target/release/bundle/deb/Fetchly_1.0.0_amd64.deb`
 (8,976,754 B) and `target/release/bundle/appimage/Fetchly_1.0.0_amd64.AppImage`
-(87,022,072 B). The `1.0.1` release workflow build should use the same Ubuntu
+(87,022,072 B). The published `1.0.1` packages were built on the same Ubuntu
 22.04 (glibc 2.35) baseline.
 
 Do not run plain `cargo tauri build` on a host without RPM/Pacman tooling: with
@@ -232,7 +243,7 @@ restricting the Windows target list for T-703; Linux builds select formats with
 ### Debian package (`.deb`)
 
 ```bash
-sudo apt install ./target/release/bundle/deb/Fetchly_1.0.1_amd64.deb
+sudo apt install ./Fetchly_1.0.1_amd64.deb
 fetchly                  # or launch Fetchly from the desktop menu
 sudo apt remove fetchly  # uninstall (keeps user data under ~/.local/share)
 ```
@@ -256,12 +267,15 @@ installed separately and configured in Settings or placed on `PATH`.
 ### AppImage
 
 ```bash
-chmod +x target/release/bundle/appimage/Fetchly_1.0.1_amd64.AppImage
-./target/release/bundle/appimage/Fetchly_1.0.1_amd64.AppImage
+chmod +x Fetchly_1.0.1_amd64.AppImage
+./Fetchly_1.0.1_amd64.AppImage
 ```
 
-(Use `Fetchly_1.0.0_...` filenames for the historical published `1.0.0`
-packages; Linux `1.0.0` packages are superseded by the pending `1.0.1`
+(For a local source build, substitute
+`target/release/bundle/deb/Fetchly_1.0.1_amd64.deb` /
+`target/release/bundle/appimage/Fetchly_1.0.1_amd64.AppImage`. Use
+`Fetchly_1.0.0_...` filenames only for the historical published `1.0.0`
+packages; Linux `1.0.0` packages are superseded by the published `1.0.1`
 fixes.)
 
 The AppImage contains the binary, desktop entry, icon, and the same bundled
@@ -307,7 +321,7 @@ Runtime caveats:
 
 ## 5. Verification in the T-704 environment (historical) and `1.0.1` patch verification
 
-### `1.0.1` patch verification (2026-12-22, local/headless)
+### `1.0.1` patch verification and publication (2026-12-22)
 
 - **Version consistency:** `1.0.1` in all four workspace crates, `Cargo.lock`,
   and `src-tauri/tauri.conf.json`.
@@ -333,10 +347,45 @@ Runtime caveats:
   8.1.3`). The environment sanitization tests cover AppImage markers,
   component-wise `PATH` filtering, trailing slashes, empty `PATH`, non-AppImage
   pass-through, and preservation of unrelated variables.
-- **NOT RUN:** signed `1.0.1` package build/publication by the release workflow
-  (no `1.0.1` artifacts or SHA-256 yet), clean-machine install/launch, real
-  packaged WebKitGTK embedded playback retest, real AppImage download with
-  system `yt-dlp`/`FFmpeg`, and installed updater e2e `1.0.0` → `1.0.1`.
+- **Published 1.0.1 Linux artifacts (verified 2026-12-22):** GitHub Release
+  [v1.0.1](https://github.com/samirammar/Fetchly/releases/tag/v1.0.1) was
+  published `2026-12-22T13:51:00Z` (not draft/prerelease; annotated tag
+  `v1.0.1` tag object `61780e4b…` → commit
+  `d7564c34cb6b0a4b94fcee4b835dab4ee256ed26`). Release workflow run
+  `51072104013` completed **success**: Linux job `Signed Linux packages
+  (Ubuntu 22.04)` 13:40:47→13:51:25 UTC on `ubuntu-22.04`; Windows job
+  `Signed Windows packages (NSIS/MSI)` 13:51:28→13:57:32 UTC on
+  `windows-latest`. CI runs on `d7564c3` (`51072104157`, `51072092479`) both
+  success (prior `b81cc8b` `51055441692` success). Live `latest.json` reports
+  `version: "1.0.1"`, `pub_date: "2026-12-22T13:57:03.833Z"`, 3,898 B,
+  SHA-256 `5230afc3f122642e6b75aa766fdcb25bbab00399ac1ed3df819f7cc0c7a826b1`,
+  all six platform entries.
+
+  | Asset | Bytes | SHA-256 |
+  |---|---:|---|
+  | `Fetchly_1.0.1_amd64.deb` | 9,434,988 | `c221f6d5da1febe2788ec5d0cc57341aed641eb3f044245a00daf20cdb0ec374` |
+  | `Fetchly_1.0.1_amd64.deb.sig` | 432 | `be7873c4869b82f5de32af4995d593e7e054dfcc4664bf6e7224d4ea65e87306` |
+  | `Fetchly_1.0.1_amd64.AppImage` | 87,431,672 | `6a205b72dfaa06fdb68f4801c6a13bf8ae7e333e24836848833e6574280c6a86` |
+  | `Fetchly_1.0.1_amd64.AppImage.sig` | 436 | `9729ae9437ad2c932db73d26d933cce9ecd4a2ce8139fa058c44e3e2ed100dfe` |
+  | `latest.json` | 3,898 | `5230afc3f122642e6b75aa766fdcb25bbab00399ac1ed3df819f7cc0c7a826b1` |
+
+- **Packaged AppImage loopback HTTP smoke (PASS):** the published
+  `Fetchly_1.0.1_amd64.AppImage` was downloaded and its SHA-256 matched
+  `6a205b72dfaa06fdb68f4801c6a13bf8ae7e333e24836848833e6574280c6a86`; it
+  launched on a Fedora desktop with isolated XDG data/config/cache directories.
+  `fetchly` listened on `127.0.0.1:33619`; `GET /` returned **200** `text/html`
+  with the strict production CSP (`default-src 'self'`, `script-src 'self'
+  'wasm-unsafe-eval'` + hashes, `frame-src https://www.youtube.com`,
+  `media-src 'self' fetchly-media: http://fetchly-media.localhost`,
+  `connect-src 'self' ipc: http://ipc.localhost`, no wildcards) and hashed
+  JS/CSS references; WASM returned **200 `application/wasm`** (106,839,798 B);
+  local logging initialized; the test process was stopped and temporary files
+  cleaned up; the existing v1.0.0 user app was left untouched.
+- **NOT RUN:** real packaged WebKitGTK embedded YouTube playback retest (confirm
+  error 153 gone), real `1.0.1` AppImage UI download with system
+  `yt-dlp`/`FFmpeg` (confirm engine failure gone), clean-machine Ubuntu
+  22.04/24.04 install/launch/GUI/uninstall, and installed updater e2e
+  `1.0.0` → `1.0.1` via the live `latest.json`.
 
 ### T-704 environment and `0.1.0` verification (historical)
 
@@ -368,8 +417,8 @@ using Tauri's embedded linuxdeploy GTK plugin). Host glibc is 2.43.
 > release evidence, but the Linux `1.0.0` `.deb`/AppImage contain the two
 > defects fixed in `1.0.1` (production `tauri://localhost` origin error 153 and
 > AppImage external-engine environment inheritance) and are superseded for
-> Linux once `1.0.1` packages are published. `1.0.1` artifact names/checksums
-> are pending actual build/publication (not fabricated).
+> Linux by the published `1.0.1` packages (see the published `1.0.1` artifacts
+> and packaged AppImage smoke in §5 above).
 
 Built and published by `.github/workflows/release.yml` run `50962508337`
 (**success**; Linux job `Signed Linux packages (Ubuntu 22.04)` success
@@ -446,19 +495,22 @@ install/GUI smoke tests remain **NOT RUN**.
 
 ## 6. Manual clean-machine checklist (T-706 / release QA)
 
-Clean-machine verification of the **pending `v1.0.1` Linux artifacts**
-(`Fetchly_1.0.1_amd64.deb`, `Fetchly_1.0.1_amd64.AppImage`) is required once
-built/published and must be recorded in [qa-matrix.md](qa-matrix.md) before
-T-706/G7 sign-off. The published
+Clean-machine verification of the **published `v1.0.1` Linux artifacts**
+([`Fetchly_1.0.1_amd64.deb` 9,434,988 B, `Fetchly_1.0.1_amd64.AppImage`
+87,431,672 B](https://github.com/samirammar/Fetchly/releases/tag/v1.0.1)) is
+required and must be recorded in [qa-matrix.md](qa-matrix.md) before
+T-706/G7 sign-off. The previously published
 [`v1.0.0` Linux artifacts](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0)
 (`Fetchly_1.0.0_amd64.deb`, `Fetchly_1.0.0_amd64.AppImage`) are
-historical/superseded for Linux by the `1.0.1` fixes (origin error 153 and
-AppImage engine environment). None of this clean-machine verification was
-possible in the headless authoring environment (**NOT RUN**):
+historical/superseded for Linux by the published `1.0.1` fixes (origin error
+153 and AppImage engine environment). The packaged `1.0.1` AppImage passed a
+local loopback HTTP server smoke (§5), but none of the clean-machine/GUI
+verification below was possible in the headless authoring environment
+(**NOT RUN**):
 
-1. Download and verify the `1.0.1` `.deb`/AppImage (record SHA-256 only from the
-   actual published artifacts/release notes), then install the `.deb` or run
-   the AppImage on a clean Ubuntu 22.04 and 24.04 VM/container with a desktop
+1. Download and verify the published `1.0.1` `.deb`/AppImage (record SHA-256
+   from the actual published artifacts/§5), then install the `.deb` or run the
+   AppImage on a clean Ubuntu 22.04 and 24.04 VM/container with a desktop
    session; verify apt resolves every dependency and `fetchly` launches from
    the menu.
 2. Confirm About shows `Fetchly 1.0.1`, the engine cards show Missing on a fresh
@@ -475,7 +527,8 @@ possible in the headless authoring environment (**NOT RUN**):
 4. Verify **Open on YouTube**, **Open logs folder**, notifications, folder
    picker, file-manager reveal, and RTL/Arabic rendering on real WebKitGTK.
 5. Verify **About → Updates** from an installed signed `1.0.0` build offers
-   signed `1.0.1` (`latest.json`), requires explicit confirmation, installs and
-   restarts on `1.0.1`, and rejects a tampered manifest/package; record the
-   installed-app update e2e result (currently **NOT RUN**).
+   signed `1.0.1` (live `latest.json` reports `1.0.1`), requires explicit
+   confirmation, installs and restarts on `1.0.1`, and rejects a tampered
+   manifest/package; record the installed-app update e2e result (currently
+   **NOT RUN**).
 6. Uninstall and confirm no system files are left behind (user data may stay).
