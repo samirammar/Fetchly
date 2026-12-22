@@ -1255,6 +1255,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-updater",
  "thiserror 2.0.21",
+ "tiny_http",
  "tokio",
  "tracing",
  "tracing-appender",

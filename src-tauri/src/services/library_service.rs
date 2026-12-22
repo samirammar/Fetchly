@@ -221,6 +221,9 @@ pub async fn index_completed_job_with<L: LibraryRepository>(
         download_id: Some(job.id.clone()),
         video_id: job.video_id.clone(),
         playlist_id: job.playlist_id.clone(),
+        playlist_title: existing
+            .as_ref()
+            .and_then(|item| item.playlist_title.clone()),
         playlist_index: job.playlist_index,
         title: library_title(job),
         channel: library_channel(job.channel.as_deref()),

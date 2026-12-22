@@ -299,8 +299,10 @@ Runtime caveats:
   rejected with error 153). See the loopback subsection in §1; the server is
   internal to the app runtime and adds no tray/background mode.
 - `bundleMediaFramework` is left disabled (Fetchly streams local media through
-  its own `fetchly-media://` protocol and WebKitGTK, not the `asset://`
-  GStreamer plugin). The linuxdeploy GTK plugin bundles GTK 3, WebKitGTK 4.1
+  its own media endpoints and WebKitGTK, not the `asset://` GStreamer plugin):
+  on Linux the player uses the app's tokenized loopback HTTP media server
+  (`http://127.0.0.1:<port>/media/<token>/item/<id>`, because WebKitGTK cannot
+  stream media from the custom `fetchly-media://` scheme). The linuxdeploy GTK plugin bundles GTK 3, WebKitGTK 4.1
   (including WebKit processes and injected bundle), and GStreamer **core**
   libraries from the build host, but it does **not** bundle GStreamer plugin
   modules (`libgst*.so` codec/plugin files) or `xdg-utils`. The AppImage
@@ -376,7 +378,7 @@ Runtime caveats:
   `fetchly` listened on `127.0.0.1:33619`; `GET /` returned **200** `text/html`
   with the strict production CSP (`default-src 'self'`, `script-src 'self'
   'wasm-unsafe-eval'` + hashes, `frame-src https://www.youtube.com`,
-  `media-src 'self' fetchly-media: http://fetchly-media.localhost`,
+  `media-src 'self' fetchly-media: http://fetchly-media.localhost http://127.0.0.1:*`,
   `connect-src 'self' ipc: http://ipc.localhost`, no wildcards) and hashed
   JS/CSS references; WASM returned **200 `application/wasm`** (106,839,798 B);
   local logging initialized; the test process was stopped and temporary files

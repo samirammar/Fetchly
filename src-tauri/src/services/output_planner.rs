@@ -1674,6 +1674,7 @@ mod tests {
             download_id: None,
             video_id: video_id.into(),
             playlist_id: None,
+            playlist_title: None,
             playlist_index: None,
             title: "Example".into(),
             channel: None,

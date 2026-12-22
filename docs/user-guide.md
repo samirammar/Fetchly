@@ -472,12 +472,14 @@ The page refreshes automatically when a download completes (or use
 ### Browse, search, and filter
 
 - Cards show title, channel (when known), duration, quality/format badges,
-  size, downloaded date (UTC), playlist badge/index when applicable, and a
-  **Missing** badge if the file is no longer on disk. Full file paths are never
-  displayed.
+  size, downloaded date (UTC), playlist title and index badge when applicable,
+  and a **Missing** badge if the file is no longer on disk. Full file paths are
+  never displayed.
 - **Search** filters locally by title or channel (up to 200 characters,
   case-insensitive for ASCII, Arabic/Unicode supported). **Playlist** filters
-  by playlist; **Clear filters** resets both. Filtering is instant and does
+  by playlist and lists the stored playlist **titles** as labels (falling back
+  to the playlist ID only when no title is known); the filter still matches by
+  playlist ID and **Clear filters** resets both. Filtering is instant and does
   not reload the page.
 - Long libraries show the first 50 items with **Show more (N remaining)**;
   changing a filter resets the view to the first 50.
@@ -505,10 +507,17 @@ the library keeps pointing at existing files until you remove them.
 
 Playing a library item opens the inline **Local player**:
 
-- The file streams from the app's custom `fetchly-media://` protocol by
-  library record ID (Windows uses `http://fetchly-media.localhost/item/<id>`),
-  with HTTP Range support so seeking does not load the whole file into memory.
-  The player never accepts file paths from the UI and is offline-capable.
+- The core resolves the playback URL from the **library record ID** (never a
+  filesystem path) through the validated `library_media_url` command: on Linux
+  it points to the app's tokenized loopback HTTP media endpoint
+  (`http://127.0.0.1:<port>/media/<token>/item/<id>`, required because
+  WebKitGTK's GStreamer media backend cannot stream from custom URI schemes);
+  on Windows it uses `http://fetchly-media.localhost/item/<id>`; on other Unix
+  targets it uses `fetchly-media://localhost/item/<id>`. Both the custom
+  protocol and the loopback server accept library records only, validate
+  download-root containment on every request, and support HTTP Range so seeking
+  does not load the whole file into memory. The player never accepts file paths
+  from the UI and is offline-capable.
 - Controls: **Play/Pause**, seek timeline, time display, **Mute/Unmute**,
   volume slider, and **Fullscreen** when the platform webview supports it.
   Keyboard shortcuts `Space`, `ArrowLeft`, `ArrowRight`, and `M` work while

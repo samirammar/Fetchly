@@ -492,6 +492,7 @@ mod tests {
             download_id: None,
             video_id: video_id.to_owned(),
             playlist_id: None,
+            playlist_title: None,
             playlist_index: None,
             title: "Example".to_owned(),
             channel: None,

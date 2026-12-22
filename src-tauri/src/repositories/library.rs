@@ -81,8 +81,10 @@ impl SqliteLibraryRepository {
     }
 }
 
-const LIBRARY_COLUMNS: &str = "id, download_id, video_id, playlist_id, playlist_index, title, \
-channel, duration_sec, file_path, file_size_bytes, status, quality, format, downloaded_at";
+const LIBRARY_COLUMNS: &str = "li.id, li.download_id, li.video_id, li.playlist_id, \
+li.playlist_index, li.title, li.channel, li.duration_sec, li.file_path, li.file_size_bytes, \
+li.status, li.quality, li.format, li.downloaded_at, p.title AS playlist_title";
+const LIBRARY_FROM: &str = "library_items li LEFT JOIN playlists p ON p.id = li.playlist_id";
 
 fn playlist_index_to_db(value: Option<u32>) -> RepositoryResult<Option<i64>> {
     match value {
@@ -132,6 +134,7 @@ fn row_to_item(row: &SqliteRow) -> RepositoryResult<LibraryItem> {
         download_id: row.try_get("download_id")?,
         video_id: row.try_get("video_id")?,
         playlist_id: row.try_get("playlist_id")?,
+        playlist_title: row.try_get("playlist_title")?,
         playlist_index: opt_u32("playlist_index", playlist_index)?,
         title: row.try_get("title")?,
         channel: row.try_get("channel")?,
@@ -179,7 +182,7 @@ impl LibraryRepository for SqliteLibraryRepository {
     }
 
     async fn get(&self, id: &str) -> RepositoryResult<Option<LibraryItem>> {
-        let query = format!("SELECT {LIBRARY_COLUMNS} FROM library_items WHERE id = ?");
+        let query = format!("SELECT {LIBRARY_COLUMNS} FROM {LIBRARY_FROM} WHERE li.id = ?");
         let row = sqlx::query(&query)
             .bind(id)
             .fetch_optional(&self.pool)
@@ -188,7 +191,8 @@ impl LibraryRepository for SqliteLibraryRepository {
     }
 
     async fn get_by_download_id(&self, download_id: &str) -> RepositoryResult<Option<LibraryItem>> {
-        let query = format!("SELECT {LIBRARY_COLUMNS} FROM library_items WHERE download_id = ?");
+        let query =
+            format!("SELECT {LIBRARY_COLUMNS} FROM {LIBRARY_FROM} WHERE li.download_id = ?");
         let row = sqlx::query(&query)
             .bind(download_id)
             .fetch_optional(&self.pool)
@@ -198,8 +202,8 @@ impl LibraryRepository for SqliteLibraryRepository {
 
     async fn list(&self) -> RepositoryResult<Vec<LibraryItem>> {
         let query = format!(
-            "SELECT {LIBRARY_COLUMNS} FROM library_items \
-             ORDER BY downloaded_at DESC, rowid DESC"
+            "SELECT {LIBRARY_COLUMNS} FROM {LIBRARY_FROM} \
+             ORDER BY li.downloaded_at DESC, li.rowid DESC"
         );
         let rows = sqlx::query(&query).fetch_all(&self.pool).await?;
         rows.iter().map(row_to_item).collect()
@@ -211,19 +215,21 @@ impl LibraryRepository for SqliteLibraryRepository {
         playlist_id: Option<&str>,
     ) -> RepositoryResult<Vec<LibraryItem>> {
         let pattern = query.map(escape_like_pattern);
-        let mut sql = format!("SELECT {LIBRARY_COLUMNS} FROM library_items");
+        let mut sql = format!("SELECT {LIBRARY_COLUMNS} FROM {LIBRARY_FROM}");
         let mut clauses: Vec<&str> = Vec::new();
         if pattern.is_some() {
-            clauses.push("(title LIKE ? ESCAPE '\\' OR COALESCE(channel, '') LIKE ? ESCAPE '\\')");
+            clauses.push(
+                "(li.title LIKE ? ESCAPE '\\' OR COALESCE(li.channel, '') LIKE ? ESCAPE '\\')",
+            );
         }
         if playlist_id.is_some() {
-            clauses.push("playlist_id = ?");
+            clauses.push("li.playlist_id = ?");
         }
         if !clauses.is_empty() {
             sql.push_str(" WHERE ");
             sql.push_str(&clauses.join(" AND "));
         }
-        sql.push_str(" ORDER BY downloaded_at DESC, rowid DESC");
+        sql.push_str(" ORDER BY li.downloaded_at DESC, li.rowid DESC");
 
         let mut statement = sqlx::query(&sql);
         if let Some(pattern) = &pattern {
@@ -238,8 +244,8 @@ impl LibraryRepository for SqliteLibraryRepository {
 
     async fn list_by_playlist(&self, playlist_id: &str) -> RepositoryResult<Vec<LibraryItem>> {
         let query = format!(
-            "SELECT {LIBRARY_COLUMNS} FROM library_items WHERE playlist_id = ? \
-             ORDER BY playlist_index IS NULL, playlist_index ASC, downloaded_at ASC, rowid ASC"
+            "SELECT {LIBRARY_COLUMNS} FROM {LIBRARY_FROM} WHERE li.playlist_id = ? \
+             ORDER BY li.playlist_index IS NULL, li.playlist_index ASC, li.downloaded_at ASC, li.rowid ASC"
         );
         let rows = sqlx::query(&query)
             .bind(playlist_id)
@@ -309,6 +315,7 @@ mod tests {
             download_id: Some("job-1".to_owned()),
             video_id: "dQw4w9WgXcQ".to_owned(),
             playlist_id: None,
+            playlist_title: None,
             playlist_index: None,
             title: "Example".to_owned(),
             channel: Some("Channel".to_owned()),

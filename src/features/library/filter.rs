@@ -10,7 +10,7 @@
 
 #![allow(dead_code)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use fetchly_shared::{Language, LibraryItem, LibraryItemStatus};
@@ -29,6 +29,8 @@ pub const MAX_QUALITY_CHARS: usize = 32;
 pub const MAX_FORMAT_CHARS: usize = 16;
 /// Maximum displayed characters of a playlist ID token.
 pub const MAX_PLAYLIST_TOKEN_CHARS: usize = 80;
+/// Maximum displayed characters of a playlist title label.
+pub const MAX_PLAYLIST_LABEL_CHARS: usize = 120;
 /// Number of library cards rendered per incremental chunk (T-607).
 pub const LIBRARY_ITEM_CHUNK_SIZE: usize = 50;
 
@@ -140,18 +142,50 @@ pub fn library_remaining_items(total: usize, visible_count: usize) -> usize {
     total.saturating_sub(clamped_library_visible_count(total, visible_count))
 }
 
-/// Unique, deterministically sorted playlist IDs present in the items.
-pub fn playlist_options(items: &[LibraryItem]) -> Vec<String> {
-    let mut ids = BTreeSet::new();
+/// One option of the library playlist filter dropdown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlaylistFilterOption {
+    /// Stable playlist ID used as the filter value (never a path).
+    pub id: String,
+    /// Safe display label: the playlist title when known, else the playlist ID.
+    pub label: String,
+}
+
+/// Unique playlist options present in the items, labeled with the playlist
+/// title when known (falling back to the playlist ID).
+pub fn playlist_options(items: &[LibraryItem]) -> Vec<PlaylistFilterOption> {
+    let mut entries: BTreeMap<String, Option<String>> = BTreeMap::new();
     for item in items {
-        if let Some(playlist_id) = item.playlist_id.as_deref() {
-            let trimmed = playlist_id.trim();
-            if !trimmed.is_empty() {
-                ids.insert(trimmed.to_owned());
-            }
+        let Some(id) = item
+            .playlist_id
+            .as_deref()
+            .and_then(|id| safe_token(id, MAX_PLAYLIST_TOKEN_CHARS))
+        else {
+            continue;
+        };
+        let title = item
+            .playlist_title
+            .as_deref()
+            .and_then(|title| sanitize_display_label(title, MAX_PLAYLIST_LABEL_CHARS));
+        let existing = entries.entry(id).or_insert(None);
+        if existing.is_none() {
+            *existing = title;
         }
     }
-    ids.into_iter().collect()
+    let mut options: Vec<PlaylistFilterOption> = entries
+        .into_iter()
+        .map(|(id, title)| PlaylistFilterOption {
+            label: title.unwrap_or_else(|| id.clone()),
+            id,
+        })
+        .collect();
+    options.sort_by(|a, b| {
+        a.label
+            .to_ascii_lowercase()
+            .cmp(&b.label.to_ascii_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    options
 }
 
 /// Returns `true` when a search query or playlist filter is active.
@@ -295,15 +329,41 @@ pub fn playlist_index_label(index: Option<u32>) -> Option<String> {
     index.map(|index| format!("#{index}"))
 }
 
-/// Localized playlist/index badge label when the item came from a playlist.
-pub fn playlist_badge_label_in(language: Language, item: &LibraryItem) -> Option<String> {
-    let playlist_id = item
+/// Strips control/bidi/line-separator characters, trims, and bounds a safe
+/// text label while preserving Arabic, other Unicode, and emoji.
+fn sanitize_display_label(raw: &str, max_chars: usize) -> Option<String> {
+    let sanitized: String = raw
+        .trim()
+        .chars()
+        .filter(|ch| {
+            !ch.is_control() && !is_bidi_control(*ch) && !matches!(*ch, '\u{2028}' | '\u{2029}')
+        })
+        .take(max_chars)
+        .collect();
+    let trimmed = sanitized.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+/// Safe display label for an item's playlist: the sanitized playlist title
+/// when known, falling back to the sanitized playlist ID. Returns `None` when
+/// the item has no safe playlist ID (or no playlist at all).
+pub fn playlist_display_label(item: &LibraryItem) -> Option<String> {
+    let safe_id = item
         .playlist_id
         .as_deref()
-        .and_then(|id| safe_token(id, MAX_PLAYLIST_TOKEN_CHARS));
-    match (playlist_id, item.playlist_index) {
-        (Some(id), Some(index)) => Some(playlist_badge(language, &id, Some(index))),
-        (Some(id), None) => Some(playlist_badge(language, &id, None)),
+        .and_then(|id| safe_token(id, MAX_PLAYLIST_TOKEN_CHARS))?;
+    let title = item
+        .playlist_title
+        .as_deref()
+        .and_then(|title| sanitize_display_label(title, MAX_PLAYLIST_LABEL_CHARS));
+    Some(title.unwrap_or(safe_id))
+}
+
+/// Localized playlist/index badge label when the item came from a playlist.
+pub fn playlist_badge_label_in(language: Language, item: &LibraryItem) -> Option<String> {
+    match (playlist_display_label(item), item.playlist_index) {
+        (Some(label), Some(index)) => Some(playlist_badge(language, &label, Some(index))),
+        (Some(label), None) => Some(playlist_badge(language, &label, None)),
         (None, Some(index)) => Some(playlist_index_badge(language, index)),
         (None, None) => None,
     }
@@ -642,6 +702,7 @@ mod tests {
             download_id: None,
             video_id: format!("vid{id}"),
             playlist_id: None,
+            playlist_title: None,
             playlist_index: None,
             title: title.into(),
             channel: channel.map(str::to_string),
@@ -658,13 +719,16 @@ mod tests {
     fn sample_items() -> Vec<LibraryItem> {
         let mut first = item("1", "Example video", Some("Example channel"));
         first.playlist_id = Some("PLfetchlyTestSmall01".into());
+        first.playlist_title = Some("Public Domain Short Films (Sample)".into());
         first.playlist_index = Some(1);
         let mut second = item("2", "Another clip", Some("Second channel"));
         second.playlist_id = Some("PLfetchlyTestSmall01".into());
+        second.playlist_title = Some("Public Domain Short Films (Sample)".into());
         second.playlist_index = Some(2);
         let third = item("3", "Single download", None);
         let mut fourth = item("4", "فيديو تجريبي", Some("قناة تجريبية"));
         fourth.playlist_id = Some("PLfetchlyTestSecond2".into());
+        fourth.playlist_title = Some("Second Playlist".into());
         fourth.playlist_index = Some(3);
         vec![fourth, third, second, first]
     }
@@ -757,20 +821,42 @@ mod tests {
     }
 
     #[test]
-    fn playlist_options_are_unique_sorted_and_ignore_non_playlist_items() {
+    fn playlist_options_use_titles_fall_back_to_ids_and_sort_by_label() {
         let mut items = sample_items();
         let mut blank = item("5", "Blank playlist id", None);
         blank.playlist_id = Some("   ".into());
+        blank.playlist_title = Some("Should be ignored".into());
         items.push(blank);
         let mut duplicate = item("6", "Duplicate playlist", None);
         duplicate.playlist_id = Some("PLfetchlyTestSmall01".into());
         items.push(duplicate);
+        let mut untitled = item("7", "Untitled playlist", None);
+        untitled.playlist_id = Some("PLfetchlyTestUntitled".into());
+        untitled.playlist_title = Some("  \u{200F}\u{0007}  ".into());
+        items.push(untitled);
+        let mut unsafe_id = item("8", "Unsafe playlist id", None);
+        unsafe_id.playlist_id = Some("/secret/playlist".into());
+        unsafe_id.playlist_title = Some("Hidden".into());
+        items.push(unsafe_id);
 
         assert_eq!(
             playlist_options(&items),
-            vec!["PLfetchlyTestSecond2", "PLfetchlyTestSmall01"]
+            vec![
+                PlaylistFilterOption {
+                    id: "PLfetchlyTestUntitled".into(),
+                    label: "PLfetchlyTestUntitled".into(),
+                },
+                PlaylistFilterOption {
+                    id: "PLfetchlyTestSmall01".into(),
+                    label: "Public Domain Short Films (Sample)".into(),
+                },
+                PlaylistFilterOption {
+                    id: "PLfetchlyTestSecond2".into(),
+                    label: "Second Playlist".into(),
+                },
+            ]
         );
-        assert!(playlist_options(&[item("7", "No playlist", None)]).is_empty());
+        assert!(playlist_options(&[item("9", "No playlist", None)]).is_empty());
         assert!(playlist_options(&[]).is_empty());
     }
 
@@ -884,8 +970,37 @@ mod tests {
         assert_eq!(playlist_index_label(Some(4)).as_deref(), Some("#4"));
         assert_eq!(playlist_index_label(None), None);
         assert_eq!(
+            playlist_display_label(&value).as_deref(),
+            Some("PLfetchlyTestSmall01")
+        );
+        assert_eq!(
             playlist_badge_label(&value).as_deref(),
             Some("Playlist PLfetchlyTestSmall01 · #4")
+        );
+        value.playlist_title = Some("  Example Playlist  ".into());
+        assert_eq!(
+            playlist_display_label(&value).as_deref(),
+            Some("Example Playlist")
+        );
+        assert_eq!(
+            playlist_badge_label(&value).as_deref(),
+            Some("Playlist Example Playlist · #4")
+        );
+        value.playlist_title = Some("\u{202E}قائمة\u{0007} تجريبية\u{2028}".into());
+        assert_eq!(
+            playlist_display_label(&value).as_deref(),
+            Some("قائمة تجريبية")
+        );
+        let long_title = format!("  {}  ", "x".repeat(MAX_PLAYLIST_LABEL_CHARS + 20));
+        value.playlist_title = Some(long_title);
+        assert_eq!(
+            playlist_display_label(&value).unwrap().chars().count(),
+            MAX_PLAYLIST_LABEL_CHARS
+        );
+        value.playlist_title = Some("\u{200F}\u{0000}   ".into());
+        assert_eq!(
+            playlist_display_label(&value).as_deref(),
+            Some("PLfetchlyTestSmall01")
         );
         value.playlist_index = None;
         assert_eq!(
@@ -893,8 +1008,11 @@ mod tests {
             Some("Playlist PLfetchlyTestSmall01")
         );
         value.playlist_id = Some("/secret/playlist".into());
+        value.playlist_title = Some("Still hidden".into());
+        assert_eq!(playlist_display_label(&value), None);
         assert_eq!(playlist_badge_label(&value), None);
         value.playlist_id = None;
+        value.playlist_title = None;
         value.playlist_index = Some(2);
         assert_eq!(playlist_badge_label(&value).as_deref(), Some("#2"));
         value.playlist_index = None;
@@ -1051,6 +1169,7 @@ mod tests {
         let mut value = item("1", "Safe title", Some("Safe channel"));
         value.file_path = "/secret/downloads/Private [dQw4w9WgXcQ].mp4".into();
         value.playlist_id = Some("PLfetchlyTestSmall01".into());
+        value.playlist_title = Some("Safe playlist".into());
         value.playlist_index = Some(1);
 
         let outputs = vec![
@@ -1061,6 +1180,7 @@ mod tests {
             quality_label(value.quality.as_deref()).unwrap(),
             format_label(value.format.as_deref()).unwrap(),
             playlist_badge_label(&value).unwrap(),
+            playlist_display_label(&value).unwrap(),
             playlist_index_label(value.playlist_index).unwrap(),
             download_date_label(&value.downloaded_at).unwrap(),
             delete_dialog_copy(&value).description.to_owned(),

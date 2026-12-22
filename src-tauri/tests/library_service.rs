@@ -417,6 +417,11 @@ async fn playlist_completion_preserves_metadata_and_supports_search_filter_and_o
     assert_eq!(items.len(), 2);
     for item in &items {
         assert_eq!(item.playlist_id.as_deref(), Some(playlist_id));
+        assert_eq!(
+            item.playlist_title.as_deref(),
+            Some("Public Domain Short Films"),
+            "library rows join the stored playlist title"
+        );
         assert!(matches!(item.playlist_index, Some(1) | Some(3)));
         assert_eq!(item.quality.as_deref(), Some("720p"));
         assert_eq!(item.format.as_deref(), Some("mp4"));
@@ -471,6 +476,11 @@ async fn playlist_completion_preserves_metadata_and_supports_search_filter_and_o
             .all(|item| item.playlist_id.as_deref() == Some(playlist_id))
     );
     assert!(
+        filtered
+            .iter()
+            .all(|item| item.playlist_title.as_deref() == Some("Public Domain Short Films"))
+    );
+    assert!(
         list_library(&state, None, Some("PLfetchlyTestSmall01"))
             .await
             .unwrap()
@@ -486,6 +496,11 @@ async fn playlist_completion_preserves_metadata_and_supports_search_filter_and_o
         .filter_map(|item| item.playlist_index)
         .collect();
     assert_eq!(ordered_indexes, vec![1, 3]);
+    assert!(
+        ordered
+            .iter()
+            .all(|item| item.playlist_title.as_deref() == Some("Public Domain Short Films"))
+    );
 
     // Search by title/channel runs against stored SQLite data and combines with
     // the playlist filter.

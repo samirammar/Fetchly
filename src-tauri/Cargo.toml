@@ -43,6 +43,9 @@ libc = "0.2"
 # embedded Trunk frontend over a 127.0.0.1 HTTP loopback origin so the official
 # YouTube embed receives a real HTTP(S) origin). See `src/loopback.rs`.
 tauri-plugin-localhost = "2"
+# Minimal HTTP server used for the Linux loopback local media endpoint:
+# WebKitGTK cannot stream `<video>` from the custom `fetchly-media://` scheme.
+tiny_http = "0.12"
 
 [dev-dependencies]
 base64 = "0.23"

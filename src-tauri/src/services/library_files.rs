@@ -639,6 +639,7 @@ mod tests {
             download_id: None,
             video_id: "dQw4w9WgXcQ".to_owned(),
             playlist_id: None,
+            playlist_title: None,
             playlist_index: None,
             title: "Example video".to_owned(),
             channel: Some("Example channel".to_owned()),

@@ -17,7 +17,7 @@ pub enum LibraryItemStatus {
 /// A completed download indexed in the local library.
 ///
 /// `file_path` is a core-managed absolute path. The UI references items by
-/// `id` (including local playback through `fetchly-media://item/<id>`) and
+/// `id` (the core resolves the local playback URL from this record ID) and
 /// must not accept paths from the user or display raw system paths by default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,9 +29,13 @@ pub struct LibraryItem {
     pub download_id: Option<String>,
     /// YouTube video ID.
     pub video_id: String,
-    /// Playlist ID when the item came from a playlist download.
+    /// YouTube playlist ID when the item came from a playlist download.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playlist_id: Option<String>,
+    /// YouTube playlist title when known (resolved from the playlist
+    /// metadata); `None` for single-video items or when no title was stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub playlist_title: Option<String>,
     /// 1-based original playlist index; `None` for single-video downloads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playlist_index: Option<u32>,
@@ -77,6 +81,7 @@ mod tests {
             download_id: Some("job-1".into()),
             video_id: "dQw4w9WgXcQ".into(),
             playlist_id: Some("PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz".into()),
+            playlist_title: Some("Example playlist".into()),
             playlist_index: Some(1),
             title: "Example video".into(),
             channel: Some("Example channel".into()),
@@ -95,6 +100,7 @@ mod tests {
         let item = sample_item();
         let value = serde_json::to_value(&item).unwrap();
         assert_eq!(value["downloadId"], "job-1");
+        assert_eq!(value["playlistTitle"], "Example playlist");
         assert_eq!(value["playlistIndex"], 1);
         assert_eq!(value["fileSizeBytes"], 21_082_324);
         assert_eq!(value["status"], "available");
@@ -113,6 +119,7 @@ mod tests {
         .unwrap();
         assert_eq!(sparse.download_id, None);
         assert_eq!(sparse.playlist_id, None);
+        assert_eq!(sparse.playlist_title, None);
         assert_eq!(sparse.playlist_index, None);
         assert_eq!(sparse.title, "");
         assert_eq!(sparse.channel, None);

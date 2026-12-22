@@ -135,6 +135,29 @@ pub fn run() {
                 };
             app.manage(state);
 
+            // Linux local playback: WebKitGTK cannot stream `<video>` from a
+            // custom URI scheme (`fetchly-media://`), so serve library media
+            // over a tokenized 127.0.0.1 HTTP endpoint with the same record-ID
+            // lookup, containment, and Range rules. Other targets keep the
+            // platform-mapped custom-protocol URL.
+            #[cfg(target_os = "linux")]
+            let media_endpoint =
+                match crate::media_protocol::start_loopback_media_server(app.handle().clone()) {
+                    Ok(endpoint) => endpoint,
+                    Err(error) => {
+                        tracing::warn!(
+                            category = "media_protocol",
+                            stage = "loopback_server",
+                            reason = error.kind(),
+                            "loopback media server unavailable; falling back to custom protocol"
+                        );
+                        crate::media_protocol::MediaEndpoint::none()
+                    }
+                };
+            #[cfg(not(target_os = "linux"))]
+            let media_endpoint = crate::media_protocol::MediaEndpoint::none();
+            app.manage(media_endpoint);
+
             // Safe fallback/warning when Linux production could not allocate a
             // loopback port: keep the existing embedded app URL (no crash).
             #[cfg(target_os = "linux")]
@@ -218,6 +241,7 @@ pub fn run() {
             library_commands::library_remove_record,
             library_commands::library_reveal,
             library_commands::library_delete,
+            library_commands::library_media_url,
         ])
         .build(context)
         .expect("error while building tauri application");

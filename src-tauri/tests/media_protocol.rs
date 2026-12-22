@@ -68,6 +68,7 @@ async fn insert_item(
         download_id: None,
         video_id: "dQw4w9WgXcQ".to_owned(),
         playlist_id: None,
+        playlist_title: None,
         playlist_index: None,
         title: "Test item".to_owned(),
         channel: None,

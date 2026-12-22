@@ -635,7 +635,7 @@ pub fn LibraryPage() -> impl IntoView {
     Effect::new(move |_| {
         let options = items.with(|items| playlist_options(items));
         if let Some(selected) = selected_playlist.get()
-            && !options.iter().any(|option| option == &selected)
+            && !options.iter().any(|option| option.id == selected)
         {
             selected_playlist.set(None);
         }
@@ -1080,9 +1080,10 @@ pub fn LibraryPage() -> impl IntoView {
                                                     options
                                                         .get()
                                                         .into_iter()
-                                                        .map(|playlist_id| {
-                                                            let value = playlist_id.clone();
-                                                            let selected_value = playlist_id.clone();
+                                                        .map(|option| {
+                                                            let value = option.id.clone();
+                                                            let selected_value = option.id.clone();
+                                                            let label = option.label;
                                                             view! {
                                                                 <option
                                                                     value=value
@@ -1093,7 +1094,7 @@ pub fn LibraryPage() -> impl IntoView {
                                                                             == Some(selected_value.as_str())
                                                                     }
                                                                 >
-                                                                    {playlist_id}
+                                                                    {label}
                                                                 </option>
                                                             }
                                                         })

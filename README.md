@@ -132,10 +132,14 @@ Download all `1.0.0` assets from
   concurrency 1–3, safe `.part` cleanup, startup reconciliation (interrupted
   running jobs become Paused; nothing auto-starts), and `--continue` resume.
 - **Library:** completed downloads indexed automatically with search (title/
-  channel), playlist filter, missing-file badges, refresh/verify, **Open
-  folder**, confirmed **Delete** (file permanently or record-only when
-  missing), and an inline local `<video>` player streaming via the custom
-  `fetchly-media://` protocol with HTTP Range support and keyboard controls.
+  channel), playlist filter showing stored playlist titles (ID fallback), card
+  playlist-title badges, missing-file badges, refresh/verify, **Open folder**,
+  confirmed **Delete** (file permanently or record-only when missing), and an
+  inline local `<video>` player streaming by library record ID with HTTP Range
+  support and keyboard controls (core `library_media_url`: Linux tokenized
+  `127.0.0.1` loopback HTTP media server because WebKitGTK cannot stream
+  custom schemes; Windows `http://fetchly-media.localhost` / other
+  `fetchly-media://` custom protocol).
 - **Settings:** optional **YouTube account** card (official Google/YouTube
   sign-in window for authorized private/membership viewing/downloading,
   disconnect clears local browsing data), sidebar account card with

@@ -106,6 +106,7 @@ fn sample_library_item(
         download_id: None,
         video_id: video_id.to_owned(),
         playlist_id: None,
+        playlist_title: None,
         playlist_index: None,
         title: "Existing library item".to_owned(),
         channel: None,

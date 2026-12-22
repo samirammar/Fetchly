@@ -3717,6 +3717,9 @@ details summary {
 .library-search-input,
 .library-select {
   min-height: var(--control-height);
+  block-size: var(--control-height);
+  min-block-size: var(--control-height);
+  max-block-size: var(--control-height);
   padding: 0.45rem 0.65rem;
   border: var(--border-width) solid var(--border-strong);
   border-radius: 10px;
@@ -3735,8 +3738,9 @@ details summary {
 }
 
 .library-select {
-  flex: 0 1 18rem;
+  inline-size: 18rem;
   max-inline-size: 100%;
+  padding-block: 0;
 }
 
 .library-clear-search {
@@ -3751,6 +3755,11 @@ details summary {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+}
+
+.library-toolbar-actions .btn {
+  min-block-size: var(--control-height);
+  block-size: var(--control-height);
 }
 
 .library-toolbar-meta {
@@ -3928,7 +3937,9 @@ details summary {
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
 }
 
 .library-badge {
@@ -3959,8 +3970,10 @@ details summary {
 
 .library-playlist-badge {
   max-inline-size: 100%;
+  min-inline-size: 0;
   white-space: normal;
   overflow-wrap: anywhere;
+  text-align: start;
 }
 
 .library-facts {

@@ -62,9 +62,10 @@ fn assert_local_media_sources(directives: &BTreeMap<String, Vec<String>>) {
         Some(&vec![
             "'self'".to_string(),
             "fetchly-media:".to_string(),
-            "http://fetchly-media.localhost".to_string()
+            "http://fetchly-media.localhost".to_string(),
+            "http://127.0.0.1:*".to_string()
         ]),
-        "media-src must allow only self and the local fetchly-media protocol origins"
+        "media-src must allow only self, the local fetchly-media protocol origins, and the loopback media server"
     );
 }
 

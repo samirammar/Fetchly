@@ -172,6 +172,7 @@ fn sample_library_item(video_id: &str, status: LibraryItemStatus, file_path: &Pa
         download_id: None,
         video_id: video_id.to_owned(),
         playlist_id: None,
+        playlist_title: None,
         playlist_index: None,
         title: "Test video".to_owned(),
         channel: None,

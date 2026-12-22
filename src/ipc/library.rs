@@ -9,6 +9,8 @@
 //! - `library_remove_record` with `{ "itemId": "<uuid>" }`
 //! - `library_reveal` with `{ "itemId": "<uuid>" }`
 //! - `library_delete` with `{ "itemId": "<uuid>", "deleteFile": true|false }`
+//! - `library_media_url` with `{ "itemId": "<uuid>" }` returning the core-owned
+//!   playback URL (Linux loopback HTTP or the platform-mapped local protocol)
 //!
 //! The UI sends only record IDs, an optional search query/playlist ID, and the
 //! `deleteFile` boolean; it never sends filesystem paths. Native builds keep a
@@ -32,6 +34,9 @@ pub const COMMAND_LIBRARY_REVEAL: &str = "library_reveal";
 /// Tauri command name: delete a library record and optionally its file
 /// (`library_delete`).
 pub const COMMAND_LIBRARY_DELETE: &str = "library_delete";
+/// Tauri command name: resolve the validated playback URL for a library record
+/// ID (`library_media_url`).
+pub const COMMAND_LIBRARY_MEDIA_URL: &str = "library_media_url";
 
 /// Builds the argument object for `library_list`.
 ///
@@ -82,6 +87,12 @@ pub fn library_delete_args(item_id: &str, delete_file: bool) -> serde_json::Valu
     })
 }
 
+/// Builds the argument object for `library_media_url`. Only the record ID is
+/// sent; the core resolves the playback URL and validates it.
+pub fn library_media_url_args(item_id: &str) -> serde_json::Value {
+    serde_json::json!({ "itemId": item_id })
+}
+
 /// Invokes `library_list` with optional title/channel search and playlist
 /// filtering, returning verified library records newest first.
 pub async fn library_list(
@@ -117,6 +128,17 @@ pub async fn library_reveal(item_id: &str) -> Result<(), ApiError> {
     invoke_unit(COMMAND_LIBRARY_REVEAL, Some(library_reveal_args(item_id))).await
 }
 
+/// Invokes `library_media_url` to resolve the validated local playback URL
+/// for a library record ID. The UI only receives the URL; media requests are
+/// authorized by the core on every request.
+pub async fn library_media_url(item_id: &str) -> Result<String, ApiError> {
+    invoke_json(
+        COMMAND_LIBRARY_MEDIA_URL,
+        Some(library_media_url_args(item_id)),
+    )
+    .await
+}
+
 /// Invokes `library_delete`. `delete_file == true` deletes the verified
 /// physical file and its record; `false` removes only the record. Deletion is
 /// permanent in v1, so callers must confirm with the user first.
@@ -144,6 +166,7 @@ mod tests {
         assert_eq!(COMMAND_LIBRARY_REMOVE_RECORD, "library_remove_record");
         assert_eq!(COMMAND_LIBRARY_REVEAL, "library_reveal");
         assert_eq!(COMMAND_LIBRARY_DELETE, "library_delete");
+        assert_eq!(COMMAND_LIBRARY_MEDIA_URL, "library_media_url");
     }
 
     #[test]
@@ -181,7 +204,11 @@ mod tests {
     #[test]
     fn item_id_args_send_only_the_camel_case_item_id() {
         let id = "11111111-1111-4111-8111-111111111111";
-        for args in [library_remove_record_args(id), library_reveal_args(id)] {
+        for args in [
+            library_remove_record_args(id),
+            library_reveal_args(id),
+            library_media_url_args(id),
+        ] {
             assert_eq!(args, serde_json::json!({ "itemId": id }));
             let object = args.as_object().unwrap();
             assert_eq!(object.len(), 1);
@@ -247,6 +274,12 @@ mod tests {
         match delete.as_mut().poll(&mut context) {
             Poll::Ready(Err(error)) => assert_eq!(error.code, ErrorCode::Internal),
             _ => panic!("native library_delete stub must fail immediately"),
+        }
+
+        let mut media_url = std::pin::pin!(library_media_url(id));
+        match media_url.as_mut().poll(&mut context) {
+            Poll::Ready(Err(error)) => assert_eq!(error.code, ErrorCode::Internal),
+            _ => panic!("native library_media_url stub must fail immediately"),
         }
     }
 }

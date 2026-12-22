@@ -1,14 +1,17 @@
 //! Local playback player for downloaded library files (T-504).
 //!
-//! Plays a library record through a plain `<video>` element whose `src` is the
-//! T-502 local media protocol URL built from the library record ID only:
+//! Plays a library record through a plain `<video>` element whose `src` is
+//! resolved by the core `library_media_url` command from the validated library
+//! record ID only:
 //!
-//! - Linux/macOS: `fetchly-media://localhost/item/<id>`
-//! - Windows/Android: `http://fetchly-media.localhost/item/<id>`
+//! - Linux: `http://127.0.0.1:<port>/media/<token>/item/<id>` over the
+//!   loopback media server (WebKitGTK cannot stream from custom URI schemes).
+//! - Windows/Android: `http://fetchly-media.localhost/item/<id>`; macOS and
+//!   other Unix targets: `fetchly-media://localhost/item/<id>`.
 //!
 //! The player never accepts or renders filesystem paths, never uses the
 //! embedded YouTube player, and never loads a file into memory itself — the
-//! browser streams through the `fetchly-media://` Range protocol.
+//! browser streams through the core media endpoint's Range protocol.
 //!
 //! ## Structure
 //! - Pure, native-testable helpers: library ID validation, media URL mapping,
@@ -494,6 +497,7 @@ struct PlayerRequestContext {
     load_state: RwSignal<PlayerItemState>,
     request_generation: RwSignal<u64>,
     media_state: RwSignal<MediaPlaybackState>,
+    playback_url: RwSignal<Option<String>>,
 }
 
 fn start_item_load(ctx: PlayerRequestContext, item_id: String, mounted: Arc<AtomicBool>) {
@@ -504,6 +508,7 @@ fn start_item_load(ctx: PlayerRequestContext, item_id: String, mounted: Arc<Atom
         .max(1);
     ctx.request_generation.set(generation);
     ctx.load_state.set(PlayerItemState::Loading);
+    ctx.playback_url.set(None);
     ctx.media_state.update(MediaPlaybackState::reset_for_retry);
     spawn_local(async move {
         let result = ipc::library_list(None, None).await;
@@ -513,9 +518,30 @@ fn start_item_load(ctx: PlayerRequestContext, item_id: String, mounted: Arc<Atom
         if ctx.request_generation.get_untracked() != generation {
             return;
         }
-        match result {
-            Ok(items) => ctx.load_state.set(resolve_player_item(&items, &item_id)),
-            Err(error) => ctx.load_state.set(PlayerItemState::Error(error)),
+        let items = match result {
+            Ok(items) => items,
+            Err(error) => {
+                ctx.load_state.set(PlayerItemState::Error(error));
+                return;
+            }
+        };
+        match resolve_player_item(&items, &item_id) {
+            PlayerItemState::Ready(item) => {
+                let url = ipc::library_media_url(&item.id).await;
+                if !mounted.load(Ordering::Relaxed)
+                    || ctx.request_generation.get_untracked() != generation
+                {
+                    return;
+                }
+                match url {
+                    Ok(url) => {
+                        ctx.playback_url.set(Some(url));
+                        ctx.load_state.set(PlayerItemState::Ready(item));
+                    }
+                    Err(error) => ctx.load_state.set(PlayerItemState::Error(error)),
+                }
+            }
+            other => ctx.load_state.set(other),
         }
     });
 }
@@ -839,6 +865,7 @@ pub fn LocalPlayer(
     let load_state = RwSignal::new(PlayerItemState::Loading);
     let request_generation = RwSignal::new(0_u64);
     let media_state = RwSignal::new(MediaPlaybackState::new());
+    let playback_url = RwSignal::new(Option::<String>::None);
     let is_fullscreen = RwSignal::new(false);
     let mounted = Arc::new(AtomicBool::new(true));
     let video_ref = NodeRef::<Video>::new();
@@ -849,6 +876,7 @@ pub fn LocalPlayer(
         load_state,
         request_generation,
         media_state,
+        playback_url,
     };
 
     // Load/reload the item whenever the reactive ID changes (stale responses
@@ -1154,50 +1182,51 @@ pub fn LocalPlayer(
                         )
                     }
                     PlayerItemState::Ready(item) => {
-                        match current_media_url(&item.id) {
-                            None => {
-                                message_panel(
-                                    PlayerMessageKind::InvalidId,
-                                    None,
-                                    None,
-                                    None,
-                                    back_callback,
-                                    back_disabled,
-                                    current_language,
-                                )
+                        let Some(media_url) = playback_url.get() else {
+                            return view! {
+                                <div
+                                    class="local-player-panel local-player-loading"
+                                    aria-busy="true"
+                                    aria-label=t(current_language, MessageKey::LocalPlayerLoadingAria)
+                                >
+                                    <p class="local-player-panel-message" role="status">
+                                        {t(current_language, MessageKey::LocalPlayerLoadingDetails)}
+                                    </p>
+                                </div>
                             }
-                            Some(media_url) => {
-                                let video_label = local_player_video_aria(
-                                    current_language,
-                                    display_title_in(&item, current_language),
-                                );
-                                let item_info = item_info_view(&item, current_language);
+                                .into_any();
+                        };
+                        let video_label = local_player_video_aria(
+                            current_language,
+                            display_title_in(&item, current_language),
+                        );
+                        let item_info = item_info_view(&item, current_language);
+                        view! {
+                            {item_info}
+                            {move || {
+                                let media_language = language.get();
+                                if let Some(code) = video_error.get() {
+                                    return message_panel(
+                                        PlayerMessageKind::MediaError,
+                                        Some(media_error_hint_in(media_language, Some(code))),
+                                        None,
+                                        Some(retry_video),
+                                        back_callback,
+                                        back_disabled,
+                                        media_language,
+                                    );
+                                }
+                                let media_url = media_url.clone();
+                                let video_label = video_label.clone();
                                 view! {
-                                    {item_info}
-                                    {move || {
-                                        let media_language = language.get();
-                                        if let Some(code) = video_error.get() {
-                                            return message_panel(
-                                                PlayerMessageKind::MediaError,
-                                                Some(media_error_hint_in(media_language, Some(code))),
-                                                None,
-                                                Some(retry_video),
-                                                back_callback,
-                                                back_disabled,
-                                                media_language,
-                                            );
-                                        }
-                                        let media_url = media_url.clone();
-                                        let video_label = video_label.clone();
-                                        view! {
-                                            <div class="local-player-stage">
-                                                <video
-                                                    node_ref=video_ref
-                                                    class="local-player-video"
-                                                    preload="metadata"
-                                                    playsinline=true
-                                                    src=media_url
-                                                    aria-label=video_label
+                                    <div class="local-player-stage">
+                                        <video
+                                            node_ref=video_ref
+                                            class="local-player-video"
+                                            preload="metadata"
+                                            playsinline=true
+                                            src=media_url
+                                            aria-label=video_label
                                                     on:loadedmetadata=move |event: web_sys::Event| {
                                                         if let Some(video) = video_from_event(&event) {
                                                             let duration = video.duration();
@@ -1447,8 +1476,6 @@ pub fn LocalPlayer(
                                     }}
                                 }
                                     .into_any()
-                            }
-                        }
                     }
                 }
             }}
@@ -1468,6 +1495,7 @@ mod tests {
             download_id: Some("job-1".into()),
             video_id: "dQw4w9WgXcQ".into(),
             playlist_id: Some("PLfetchlyTestSmall01".into()),
+            playlist_title: None,
             playlist_index: Some(2),
             title: "Example video".into(),
             channel: Some("Example channel".into()),

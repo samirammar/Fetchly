@@ -97,6 +97,7 @@ fn sample_library_item(
         download_id: download_id.map(str::to_owned),
         video_id: "dQw4w9WgXcQ".to_owned(),
         playlist_id: playlist_id.map(str::to_owned),
+        playlist_title: None,
         playlist_index,
         title: "Example video".to_owned(),
         channel: Some("Example channel".to_owned()),
@@ -211,13 +212,14 @@ async fn database_initialization_is_idempotent_and_survives_restart() {
     playlists.insert(&playlist).await.unwrap();
     let job = sample_job("job-1", Some("PL1"), Some(1), "2026-12-21T00:00:00Z");
     downloads.insert(&job).await.unwrap();
-    let item = sample_library_item(
+    let mut item = sample_library_item(
         "lib-1",
         Some("job-1"),
         Some("PL1"),
         Some(1),
         "2026-12-21T00:00:05Z",
     );
+    item.playlist_title = Some("Playlist".to_owned());
     library.insert(&item).await.unwrap();
     pool.close().await;
 
@@ -556,37 +558,54 @@ async fn library_repository_crud_idempotency_status_and_record_only_delete() {
         "2026-12-21T00:00:02Z",
     );
     item_a.file_path = media_path.to_string_lossy().into_owned();
+    item_a.playlist_title = Some("Playlist".to_owned());
     let item_b = sample_library_item("lib-b", Some("job-2"), None, None, "2026-12-21T00:00:03Z");
     let legacy = sample_library_item("lib-legacy", None, None, None, "2026-12-21T00:00:01Z");
-    let other_playlist_item = sample_library_item(
+    let mut other_playlist_item = sample_library_item(
         "lib-other",
         None,
         Some("PL2"),
         Some(1),
         "2026-12-21T00:00:04Z",
     );
+    other_playlist_item.playlist_title = Some("Other".to_owned());
 
     library.insert(&item_a).await.unwrap();
     library.insert(&item_b).await.unwrap();
     library.insert(&legacy).await.unwrap();
     library.insert(&other_playlist_item).await.unwrap();
+    // `playlist_title` is resolved from the joined `playlists` row (the
+    // insert/update statements never write it into `library_items`).
     assert_eq!(library.get("lib-a").await.unwrap(), Some(item_a.clone()));
     assert_eq!(
         library.get_by_download_id("job-1").await.unwrap(),
         Some(item_a.clone())
     );
     assert_eq!(library.get_by_download_id("missing").await.unwrap(), None);
-
-    // Newest-first global order.
     assert_eq!(
         library
-            .list()
+            .list_filtered(None, Some("PL1"))
             .await
             .unwrap()
-            .into_iter()
-            .map(|item| item.id)
+            .iter()
+            .map(|item| (item.id.as_str(), item.playlist_title.as_deref()))
             .collect::<Vec<_>>(),
-        vec!["lib-other", "lib-b", "lib-a", "lib-legacy"]
+        vec![("lib-a", Some("Playlist"))]
+    );
+
+    // Newest-first global order with joined playlist titles.
+    let listed = library.list().await.unwrap();
+    assert_eq!(
+        listed
+            .iter()
+            .map(|item| (item.id.as_str(), item.playlist_title.as_deref()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("lib-other", Some("Other")),
+            ("lib-b", None),
+            ("lib-a", Some("Playlist")),
+            ("lib-legacy", None),
+        ]
     );
     assert_eq!(
         library
@@ -695,6 +714,7 @@ async fn library_repository_crud_idempotency_status_and_record_only_delete() {
     assert!(playlists.delete("PL2").await.unwrap());
     let orphaned_playlist = library.get("lib-other").await.unwrap().unwrap();
     assert_eq!(orphaned_playlist.playlist_id, None);
+    assert_eq!(orphaned_playlist.playlist_title, None);
     assert!(downloads.delete("job-2").await.unwrap());
     let orphaned_download = library.get("lib-b").await.unwrap().unwrap();
     assert_eq!(orphaned_download.download_id, None);
