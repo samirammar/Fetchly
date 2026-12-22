@@ -5,10 +5,15 @@ AppImage), what the packages install, the runtime dependencies they expect,
 and what was verified in the release-packaging environment.
 
 Supported v1.0 Linux target: **Ubuntu 22.04+** and equivalent Debian-family or
-Fedora-style desktop distributions with WebKitGTK 4.1 and GTK 3. The build and
-verification run for T-704 was executed on the Fedora 44 headless authoring
-host, not on a clean Ubuntu VM. Clean-machine installation and GUI checks are
-tracked in [qa-matrix.md](qa-matrix.md) and remain manual release QA for T-706.
+Fedora-style desktop distributions with WebKitGTK 4.1 and GTK 3. The T-704
+verification run below was executed on the Fedora 44 headless authoring host,
+not on a clean Ubuntu VM. The final `1.0.0` `.deb` and AppImage were later built
+on GitHub Actions `ubuntu-22.04` (glibc 2.35 baseline) by release workflow run
+`50962508337` and published at <https://github.com/samirammar/Fetchly/releases/tag/v1.0.0>
+(sizes/SHA-256 below and in [release-notes-1.0.md](release-notes-1.0.md)).
+Clean-machine Ubuntu 22.04/24.04 installation and GUI checks are still **NOT
+RUN** manual release QA tracked in [qa-matrix.md](qa-matrix.md) (T-706 blocked,
+Gate G7 open).
 
 ## 1. Bundle configuration
 
@@ -20,7 +25,7 @@ metadata:
 | `productName` | `Fetchly` | Window/desktop name, package filename prefix, and Linux resource directory name (`/usr/lib/Fetchly`). |
 | `version` | `1.0.0` | Release version (bumped from `0.1.0` in T-706). |
 | `identifier` | `com.samirammar.fetchly` | Stable app data/log directory and package identity. |
-| `bundle.targets` | `"all"` | Keeps the configuration ready for Windows (NSIS/MSI) packaging in T-703. On Linux, pass `--bundles deb` or `--bundles appimage` because the full set also includes RPM and Pacman targets that require host tools (`rpmbuild`, `makepkg`). |
+| `bundle.targets` | `"all"` | Shared configuration for Linux, Windows (NSIS/MSI), and other Tauri bundle targets. On Linux, pass `--bundles deb` or `--bundles appimage` because the full set also includes RPM and Pacman targets that require host tools (`rpmbuild`, `makepkg`). |
 | `bundle.category` | `Video` | Freedesktop desktop categories `AudioVideo;Video;` and macOS video category. |
 | `bundle.shortDescription` | `Lightweight YouTube video player, downloader, and local library` | `.desktop` `Comment=` and first line of the Debian `Description:`. |
 | `bundle.longDescription` | Multi-paragraph app description | Debian long description, Windows installer description. |
@@ -125,10 +130,13 @@ cargo tauri build --bundles deb,appimage
 the release binary with the workspace release profile (LTO, strip, abort). On a
 cold build this can take several minutes.
 
-Expected artifacts for version `1.0.0` on x86_64:
+Artifacts for version `1.0.0` on x86_64 (source builds; the published binaries
+were built on GitHub Actions `ubuntu-22.04` by release workflow run `50962508337`
+and are attached to the [v1.0.0 GitHub Release](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0) —
+see §5):
 
-- `target/release/bundle/deb/Fetchly_1.0.0_amd64.deb`
-- `target/release/bundle/appimage/Fetchly_1.0.0_amd64.AppImage`
+- `target/release/bundle/deb/Fetchly_1.0.0_amd64.deb` (published: 8,976,754 B)
+- `target/release/bundle/appimage/Fetchly_1.0.0_amd64.AppImage` (published: 87,022,072 B)
 
 Do not run plain `cargo tauri build` on a host without RPM/Pacman tooling: with
 `bundle.targets: "all"` Tauri's Linux target expansion also selects `rpm` and
@@ -209,17 +217,42 @@ using Tauri's embedded linuxdeploy GTK plugin). Host glibc is 2.43.
 
 **Build commands and results:**
 
-> **Note:** The packages recorded below were built while the workspace version
-> was the pre-release `0.1.0`. They remain historical T-704 compatibility and
-> packaging evidence only; they are **not** `1.0.0` release artifacts and must
-> be rebuilt, re-inspected, and smoke-tested on the Ubuntu 22.04 baseline after
-> the T-706 version bump. The ignored `target/` copies of these `0.1.0` bundles
-> are stale and must not be published.
+> **Note:** The packages recorded below were built locally while the workspace
+> version was the pre-release `0.1.0`. They remain historical T-704 compatibility
+> and packaging evidence only; they are **not** `1.0.0` release artifacts. The
+> ignored local `target/` copies of these `0.1.0` bundles are stale and must not
+> be published. Final `1.0.0` `.deb`/AppImage packages were built on GitHub
+> Actions `ubuntu-22.04` by release workflow run `50962508337` and published in
+> the v1.0.0 GitHub Release — see the next subsection.
 
 | Command | Result | Artifact |
 |---|---|---|
 | `cargo tauri build --bundles deb --ci` | **PASS** — cold release build (LTO) 10m 50s, including `trunk build`; deb bundling succeeded | `target/release/bundle/deb/Fetchly_0.1.0_amd64.deb` — **7,872,572 bytes (7.51 MiB)**, SHA-256 `13d26f3a009e3e1a2b99db68f21a5bc068a8291ed929ee00e043283cf1bff12d` |
 | `cargo tauri build --bundles appimage --ci` | **PASS** — release rebuild 3m 52s; downloaded AppRun, linuxdeploy, and linuxdeploy-plugin-appimage into `~/.cache/tauri`; AppImage creation succeeded | `target/release/bundle/appimage/Fetchly_0.1.0_amd64.AppImage` — **109,660,664 bytes (104.58 MiB)**, SHA-256 `b9ed2e8f5d13f0baf4c4a6d820ccafe50ae979bef82c7d93599ef9efb2579330` |
+
+#### Final 1.0.0 release artifacts (GitHub Actions, 2026-12-22)
+
+Built and published by `.github/workflows/release.yml` run `50962508337`
+(**success**; Linux job `Signed Linux packages (Ubuntu 22.04)` success
+03:22:46→03:38:42 UTC) on the GitHub Actions `ubuntu-22.04` runner (glibc 2.35
+baseline), in the
+[v1.0.0 GitHub Release](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0).
+The first release attempt run `50958117223` failed after Linux bundles were
+built because the password secret contained a trailing newline; workflow commit
+`7a119fe` normalizes CR/LF before build and the rerun succeeded.
+
+| Asset | Bytes | SHA-256 | Notes |
+|---|---:|---|---|
+| `Fetchly_1.0.0_amd64.deb` | 8,976,754 | `21d6f794c1e2e05e9cf4487acb7ac787a56c8af1452cc0993f55245702236804` | Built on Ubuntu 22.04 (glibc 2.35 baseline) |
+| `Fetchly_1.0.0_amd64.deb.sig` | 432 | `748d0f0a54d8bcf1112863afead57d40789845b757a36b012fe18950e494673b` | Updater minisign signature |
+| `Fetchly_1.0.0_amd64.AppImage` | 87,022,072 | `3138044e8a98afd81000a54da9a87e760ead28377cac2448a4bdbfa73fde6bb5` | Built on Ubuntu 22.04; AppImage not code-signed |
+| `Fetchly_1.0.0_amd64.AppImage.sig` | 436 | `b95a74d1f89b1e0f5ef9bb5ce384f92bf6a622cc3897f7ec0da051d469c7cfac` | Updater minisign signature |
+| `latest.json` | 3,898 | `ce2ae746a48f39017d0185fc5feb379d8fc7d44c089ceeab330560d59172200c` | Live manifest with all 6 platform entries |
+
+The published Linux archives were not unpacked/re-inspected here beyond
+size/SHA-256 and manifest verification; T-704's local `0.1.0` inspection above
+verified package metadata, `.desktop`, icons, dependencies, and bundled docs
+for the same configuration.
 
 **Verification commands and results:**
 
@@ -239,16 +272,18 @@ using Tauri's embedded linuxdeploy GTK plugin). Host glibc is 2.43.
 | Binary bundle markers | **PASS** — deb binary contains `__TAURI_BUNDLE_TYPE_VAR_DEB`; AppImage binary contains `__TAURI_BUNDLE_TYPE_VAR_APP`; original `target/release/fetchly` restored to `UNK` marker after bundling |
 | `ldd` on deb binary (host) | **PASS** — no missing shared libraries on the Fedora 44 host (`libwebkit2gtk-4.1.so.0`, `libgtk-3.so.0`, `libsoup-3.0.so.0`, `libjavascriptcoregtk-4.1.so.0`, etc. resolve) |
 
-**Important compatibility finding — glibc baseline:** the release binary built
-on Fedora 44 references `GLIBC_2.39` symbols (oldest-to-newest observed:
-`GLIBC_2.17` … `GLIBC_2.39`; host glibc 2.43). Ubuntu 22.04 provides glibc
-2.35 and Ubuntu 24.04 provides glibc 2.39, so the exact artifacts produced in
-this Fedora 44 environment are **not runnable on Ubuntu 22.04**; they are
-compatible-baseline-validated package/config artifacts, not final 1.0 release
-binaries for 22.04. **Release follow-up (T-706/CI):** build and smoke-test the
-published `.deb`/AppImage on Ubuntu 22.04 (glibc 2.35) or an equivalent oldest
-supported baseline so the 1.0 artifacts run on Ubuntu 22.04+. The AppImage has
-the same glibc baseline problem and also bundles Fedora-built libraries.
+**Important compatibility finding — glibc baseline (resolved for published
+1.0.0):** the release binary built locally on Fedora 44 references `GLIBC_2.39`
+symbols (oldest-to-newest observed: `GLIBC_2.17` … `GLIBC_2.39`; host glibc
+2.43). Ubuntu 22.04 provides glibc 2.35 and Ubuntu 24.04 provides glibc 2.39,
+so the local Fedora 44 `0.1.0` artifacts are **not runnable on Ubuntu 22.04**
+and are not final release binaries. **Release follow-up completed:** the final
+`Fetchly_1.0.0_amd64.deb`/`AppImage` were built by the release workflow on
+GitHub Actions `ubuntu-22.04` (glibc 2.35 baseline) and published in `v1.0.0`
+(see above), resolving the build-host baseline limitation. The AppImage still
+bundles libraries from its build host (the Ubuntu 22.04 runner) and does not
+bundle GStreamer plugin modules or `xdg-utils`; clean-machine Ubuntu 22.04/24.04
+install/GUI smoke tests remain **NOT RUN**.
 
 **Not verified (headless/no system modification):**
 
@@ -258,7 +293,9 @@ the same glibc baseline problem and also bundles Fedora-built libraries.
   deferred to T-706/manual QA (see §6 and `qa-matrix.md`).
 - Running the packaged GUI binary headless — no X/Wayland display or Xvfb is
   available on the authoring host; no GUI smoke was claimed.
-- Windows package build/smoke — T-703.
+- Windows package build/publish — performed by release workflow run
+  `50962508337` on `windows-latest` (unsigned Authenticode); Windows runtime
+  smoke tests remain **NOT RUN** (see [qa-matrix.md](qa-matrix.md) §9).
 - Test note: one `cargo test -p fetchly --offline` run executed concurrently
   with another cargo process hit a timing failure in
   `download_manager::active_downloads_never_exceed_the_configured_concurrency_limit`
@@ -270,11 +307,14 @@ the same glibc baseline problem and also bundles Fedora-built libraries.
 
 ## 6. Manual clean-machine checklist (T-706 / release QA)
 
-Clean-machine verification was not possible in the headless authoring
-environment and must be recorded in [qa-matrix.md](qa-matrix.md) before release
-sign-off:
+Clean-machine verification of the published
+[`v1.0.0` Linux artifacts](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0)
+(`Fetchly_1.0.0_amd64.deb`, `Fetchly_1.0.0_amd64.AppImage`) was not possible in
+the headless authoring environment and must be recorded in
+[qa-matrix.md](qa-matrix.md) before T-706/G7 sign-off:
 
-1. Install the `.deb` (or run the AppImage) on a clean Ubuntu 22.04 and 24.04
+1. Download and verify the `.deb`/AppImage (SHA-256 in the release notes), then
+   install the `.deb` or run the AppImage on a clean Ubuntu 22.04 and 24.04
    VM/container with a desktop session; verify apt resolves every dependency
    and `fetchly` launches from the menu.
 2. Confirm About shows `Fetchly 1.0.0`, the engine

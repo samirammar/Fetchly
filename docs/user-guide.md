@@ -39,9 +39,13 @@ files from a local library.
    ```
 
    Tauri starts `trunk serve` for the UI at `http://localhost:1420` and opens
-   the desktop window. Packaged Windows/Linux installers are produced by the
-   release packaging steps; this repository does not include prebuilt
-   installers yet (see [Known limitations](#15-known-limitations-and-verification-notes)).
+   the desktop window. Prebuilt **1.0.0** packages are published in the
+   [v1.0.0 GitHub Release](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0)
+   (built by release workflow run `50962508337`: Ubuntu 22.04 `.deb`/AppImage
+   and Windows NSIS/MSI; Windows installers are unsigned Authenticode, so expect
+   a SmartScreen warning). Build local packages with the commands in the
+   [README](../README.md) if preferred. See
+   [Known limitations](#15-known-limitations-and-verification-notes).
 
 ### First check: engine status
 
@@ -800,8 +804,17 @@ If you report a problem, include:
 
 ## 15. Known limitations and verification notes
 
-Fetchly is under active release preparation. The following limitations are
-intentional, deferred, or pending manual verification:
+Fetchly **1.0.0 is published** (2026-12-22) in the
+[v1.0.0 GitHub Release](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0),
+built by release workflow run `50962508337` (**success**): signed updater Linux
+`.deb`/AppImage (built on Ubuntu 22.04 / glibc 2.35) and Windows NSIS/MSI
+installers (unsigned Authenticode; SmartScreen warning applies) plus the live
+updater manifest
+`https://github.com/samirammar/Fetchly/releases/latest/download/latest.json`
+(3,898 B, SHA-256
+`ce2ae746a48f39017d0185fc5feb379d8fc7d44c089ceeab330560d59172200c`).
+The following limitations are intentional, deferred, or pending manual
+verification:
 
 - **External engines are not bundled.** `yt-dlp` and `FFmpeg` (and optional
   Deno) must be installed separately; Fetchly never installs or updates them
@@ -811,15 +824,19 @@ intentional, deferred, or pending manual verification:
   `tauri://localhost` origin returns YouTube error 153. A loopback-HTTP origin
   strategy is required before claiming packaged Linux embed playback works;
   Fetchly currently surfaces error 153 clearly and offers **Open on YouTube**
-  instead of bypassing it. Windows production WebView2 playback also awaits
-  manual verification.
+  instead of bypassing it. This open decision must be resolved or explicitly
+  accepted before T-706/G7 sign-off. Windows production WebView2 playback also
+  awaits manual verification.
 - **Manual platform/GUI QA is pending.** Automated verification runs offline
   with fixtures, the fake engine, and headless browser checks. Real desktop
-  Tauri/WebView checks on Windows and Linux — real YouTube playback, native
-  file pickers, clipboard copy, OS file-manager reveal/delete, OS notification
-  delivery and clicks, packaged resource docs, and local video/audio decoding,
-  seeking, fullscreen, and codec support — are part of manual release QA and
-  are not yet claimed verified.
+  Tauri/WebView checks on the published Windows and Ubuntu 22.04 packages — real
+  YouTube playback, native file pickers, clipboard copy, OS file-manager
+  reveal/delete, OS notification delivery and clicks, packaged resource docs,
+  installed-app updater e2e from an older signed version, and local
+  video/audio decoding, seeking, fullscreen, and codec support — are part of
+  manual release QA and are not yet claimed verified. Windows installers are
+  unsigned Authenticode (SmartScreen warning) and the signing decision remains
+  pending.
 - **Engine setup on Windows was not executed during authoring.** The Windows
   and Ubuntu instructions in [docs/engine-setup.md](engine-setup.md) were
   documented and reviewed in a headless Linux environment; verify them on each
@@ -847,11 +864,13 @@ intentional, deferred, or pending manual verification:
   OS support; Fetchly has no background/tray mode, so notifications only occur
   while the app is running. Some Linux desktop environments may not report
   notification clicks.
-- **Built-in updates require signed published releases.** Update checks contact
-  GitHub Releases only and require explicit confirmation before downloading or
-  installing a signed package. No signed releases are published yet, and the
-  installed-app end-to-end update check (from an older packaged version on
-  Windows 10/11 and Ubuntu 22.04+) is still manual release QA; see
+- **Built-in updates are published; installed-app update from an older version
+  still needs manual QA.** The signed `v1.0.0` release and live `latest.json`
+  manifest are published; update checks contact GitHub Releases only and
+  require explicit confirmation before downloading or installing a signed
+  package, and only `v1.0.0` exists today. The real installed-app update check
+  from an older packaged signed version on Windows 10/11 and Ubuntu 22.04+
+  therefore remains manual release QA; see
   [docs/updater.md](updater.md). The updater does not update `yt-dlp`/`FFmpeg`.
 - **Scope exclusions:** no live-stream downloads, no private/members-only or
   age/geo-restricted content, no DRM/paywall/login/cookie bypass, no MP3

@@ -44,7 +44,7 @@ user-installed (backlog T-803).
 | Capabilities | No `updater:` permission is added to `src-tauri/capabilities/default.json`; the UI communicates only through the core commands |
 | UI store | `src/state/update.rs`: `Idle → Checking → UpToDate / Available → Installing → Installed / Error`; one non-blocking startup check per app session; duplicate checks/installs guarded by state + request generations; no auto-install |
 | About UI | Updates section on `#/about`: current version, check status, available version, sanitized selectable release notes, date; **Download & install** opens a confirmation modal with version/notes and **Install update** / **Cancel** |
-| Release workflow | `.github/workflows/release.yml`: `v*` tag push or manual `workflow_dispatch` with a tag input; Ubuntu 22.04 signed deb/AppImage job followed by Windows signed NSIS/MSI job; publishes assets + `.sig` files + `latest.json` to the GitHub Release |
+| Release workflow | `.github/workflows/release.yml`: `v*` tag push or manual `workflow_dispatch` with a tag input; Ubuntu 22.04 signed deb/AppImage job followed by Windows signed NSIS/MSI job; publishes assets + `.sig` files + `latest.json` to the GitHub Release. Ran successfully as run `50962508337` and published `v1.0.0` (2026-12-22). |
 
 ### Safety rules in the core
 
@@ -177,6 +177,9 @@ or publish a release with the configured secrets could publish an update.
      `cargo tauri build --bundles nsis,msi`, and uploads its signed artifacts +
      signatures, merging Windows platform entries into the existing
      `latest.json`.
+   - Before building, the workflow normalizes the updater signing password by
+     stripping trailing CR/LF characters into the build environment (commit
+     `7a119fe`), without printing or changing the repository secret.
    The action uses `includeUpdaterJson: true` and `updaterJsonPreferNsis: true`
    and only receives signing material through the two secrets above. Release
    creation uses `releaseDraft: false`; tag pushes publish directly.
@@ -193,11 +196,24 @@ or publish a release with the configured secrets could publish an update.
      each platform's artifact is signed and its trusted comment carries the
      signed version, which the app checks against the announced version
      (`requireSignedVersion`). Protect the repository/release/tag permissions.
-   - **Status in this environment:** the release workflow has been authored and
-     statically validated but **has not been run**, because no signed release
-     has been published yet and secrets are configured by the maintainer after
-     review. Do not claim a release or downloaded update is verified until this
-     workflow runs on GitHub and the manual check below passes.
+   - **Published status (2026-12-22):** `.github/workflows/release.yml` ran
+     **successfully** as run `50962508337` (manual `workflow_dispatch` on
+     `main` `7a119fe`, tag input `v1.0.0`) and published GitHub Release
+     <https://github.com/samirammar/Fetchly/releases/tag/v1.0.0>
+     (`2026-12-22T03:38:13Z`, annotated tag `v1.0.0` → `d17f6fe`; not
+     draft/prerelease). Linux job `Signed Linux packages (Ubuntu 22.04)`
+     succeeded 03:22:46→03:38:42 UTC; Windows job `Signed Windows packages
+     (NSIS/MSI)` succeeded 03:38:45→04:04:09 UTC. The live
+     `latest.json` was fetched and verified: `version: "1.0.0"`, 3,898 B,
+     SHA-256
+     `ce2ae746a48f39017d0185fc5feb379d8fc7d44c089ceeab330560d59172200c`,
+     `pub_date` `2026-12-22T04:03:34.528Z`, with all six platform entries and
+     asset URLs. Published Linux artifacts (`.deb` 8,976,754 B / AppImage
+     87,022,072 B) were built on Ubuntu 22.04 (glibc 2.35 baseline); Windows
+     installers (`x64-setup.exe` 6,397,269 B / `x64_en-US.msi` 7,868,416 B)
+     were built on `windows-latest` and remain **unsigned Authenticode**.
+     **Manual installed-app update e2e and clean-machine QA remain NOT RUN**
+     (see below); do not claim those passed.
 
 ### Manual end-to-end update test (to run at release time)
 
@@ -221,20 +237,25 @@ newer release) on a real Windows or Ubuntu 22.04+ machine:
    with a mismatched signed version; installation must fail safely without
    replacing the app and without raw error text in the UI/logs.
 
-As of this writing the signed GitHub Release workflow and the installed-app
-end-to-end test above remain **pending release/manual QA** (the machine is a
-headless Linux environment; Windows packages are still not built/verified per
-T-706). Automated offline tests cover the logic, config, release workflow, and
-signature rejection below.
+As of 2026-12-22 the signed GitHub Release workflow has run successfully and
+published `v1.0.0` with a live verified `latest.json`; however, the
+installed-app end-to-end update test above remains **NOT RUN** because only
+`v1.0.0` exists (there is no older signed installed release to update from, and
+no later signed release has been published). Clean-machine Windows/Ubuntu
+manual QA also remains NOT RUN (T-706 still blocked; Gate G7 open). Automated
+offline tests cover the logic, config, release workflow, and signature
+rejection below.
 
 ## Updating behavior on each platform
 
 - **Windows (NSIS/MSI):** the updater downloads and verifies the signed
   installer, launches it in passive mode (visible progress, not silent), and
   the app exits after the installer is launched (`tauri-plugin-updater`
-  behavior). A restart is required to run the new version. Windows packages are
-  currently unsigned by Authenticode (T-703/T-706); the updater minisign
-  signature is independent and still protects update delivery.
+  behavior). A restart is required to run the new version. The published
+  Windows `1.0.0` packages are **unsigned Authenticode** (no code-signing
+  certificate configured; SmartScreen warning applies); the updater minisign
+  signature is independent and still protects update delivery. Clean-machine
+  Windows runtime/updater QA remains NOT RUN.
 - **Linux AppImage:** the plugin replaces the running AppImage file in place
   (requires write permission to the AppImage file and a temp directory on the
   same mount point) and Fetchly shows a restart notice. The app does not
@@ -329,9 +350,19 @@ cargo tauri info
 
 ## Troubleshooting
 
+- **Release workflow fails with `failed to decode secret key: incorrect updater
+  private key password: Wrong password for that key` after Linux bundles are
+  built** — the repository secret `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` likely
+  contains a trailing newline from being set from a password file (first
+  release attempt run `50958117223` hit exactly this). The workflow now has a
+  **Normalize updater signing password** step that strips CR/LF into `GITHUB_ENV`
+  before building (commit `7a119fe`), without printing or changing the secret;
+  confirm the secret still matches `~/.config/fetchly/updater.password` and the
+  key pair matches the embedded `plugins.updater.pubkey`, then rerun the
+  workflow for the intended tag. Never log the secret or private key.
 - **“Couldn't check for updates”** — GitHub Releases was unreachable or no
   release exists yet; check connectivity, retry from About, or wait for a
-  published `latest.json`.
+  published `latest.json`. The `v1.0.0` manifest is live at the endpoint above.
 - **“Couldn't install the update” / verification error** — the manifest/version
   changed, the artifact signature or signed version did not verify, the release
   is missing a platform entry, or the platform installer failed. Fetchly does

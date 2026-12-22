@@ -4,24 +4,35 @@ All notable changes to Fetchly are documented in this file.
 
 Fetchly follows [Semantic Versioning](https://semver.org/) for its application
 and bundle version (`Cargo.toml` packages and `src-tauri/tauri.conf.json`).
-No earlier public releases are recorded: the repository was developed at
+`1.0.0` is the first public release; the repository was developed at
 pre-release version `0.1.0` and advanced to `1.0.0` in T-706.
 
-## 1.0.0 — 2026-12-22 (unreleased — release preparation complete, publishing blocked)
+## 1.0.0 — 2026-12-22 (released)
 
-> **Release status:** Version metadata, changelog, release notes, and offline
-> verification for `1.0.0` are complete in the repository. Final Windows and
-> Ubuntu 22.04 baseline packages, checksums, the `v1.0.0` git tag, and the
-> GitHub Release have **not** been produced or published because the current
-> environment has no Windows build host/VM, no Ubuntu 22.04 (glibc 2.35)
-> baseline environment, and no GitHub remote/token. The ignored `target/`
-> `0.1.0` Linux bundles from T-704 are stale verification builds and are not
-> release artifacts. The signed updater feature (T-801) and its release
-> workflow are implemented and offline-tested, but no signed release artifacts
-> or update manifest have been published/run yet. See
-> [docs/release-notes-1.0.md](docs/release-notes-1.0.md)
-> for the exact blockers, verification summary, and remaining release
-> checklist, and [docs/updater.md](docs/updater.md) for updater/signing details.
+> **Release status:** **Published** on 2026-12-22 as
+> [GitHub Release v1.0.0](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0)
+> (annotated tag `v1.0.0` → `d17f6fe`, published `2026-12-22T03:38:13Z`).
+> Release workflow run `50962508337` built and published signed updater
+> artifacts on Ubuntu 22.04 (`Fetchly_1.0.0_amd64.deb` 8,976,754 B,
+> `Fetchly_1.0.0_amd64.AppImage` 87,022,072 B) and Windows (`windows-latest`;
+> `Fetchly_1.0.0_x64-setup.exe` 6,397,269 B, `Fetchly_1.0.0_x64_en-US.msi`
+> 7,868,416 B), their `.sig` files, and the live updater manifest
+> `https://github.com/samirammar/Fetchly/releases/latest/download/latest.json`
+> (3,898 B, SHA-256
+> `ce2ae746a48f39017d0185fc5feb379d8fc7d44c089ceeab330560d59172200c`, all six
+> platform entries). Linux CI runs `50950108391`, `50956926159`, and
+> `50962428971` are green; the first release attempt `50958117223` failed on a
+> trailing newline in the password secret and was fixed by workflow commit
+> `7a119fe` normalizing CR/LF before build. The ignored local `target/`
+> `0.1.0` Fedora bundles from T-704 remain stale verification builds and are
+> not release artifacts. **Still pending manual QA:** clean-machine Windows/
+> Ubuntu installed-package QA, real installed-app update from an older signed
+> version, Windows Authenticode signing decision (published Windows installers
+> are unsigned; SmartScreen warning applies), and Open Decision #6 (Linux
+> production embedded-player origin error 153). See
+> [docs/release-notes-1.0.md](docs/release-notes-1.0.md) for exact artifact
+> sizes/SHA-256, verification evidence, and the remaining checklist, and
+> [docs/updater.md](docs/updater.md) for updater/signing details.
 
 ### Added
 
@@ -100,7 +111,9 @@ pre-release version `0.1.0` and advanced to `1.0.0` in T-706.
   reject version mismatches, invalid signatures, and raw errors; invalid
   signatures are rejected before installation. `.github/workflows/release.yml`
   builds signed Ubuntu 22.04 `.deb`/AppImage and Windows NSIS/MSI artifacts plus
-  `latest.json` on `v*` tags using repository signing secrets; not yet run.
+  `latest.json` on `v*` tags using repository signing secrets; it ran
+  successfully as run `50962508337` and published all signed artifacts,
+  `.sig` files, and `latest.json` in the `v1.0.0` GitHub Release.
 - **About, diagnostics, logging, and privacy:** app/engine/system versions,
   update status/release notes, sanitized copyable diagnostics report (bounded,
   scrubs paths/usernames/URLs/tokens), **Open logs folder**, allowlisted local
@@ -145,31 +158,37 @@ pre-release version `0.1.0` and advanced to `1.0.0` in T-706.
   dev playback via `http://localhost:1420` works. Fetchly shows an
   understandable error state with **Open on YouTube** and does not spoof the
   origin. The production origin strategy remains open and must be resolved or
-  explicitly accepted before release. Windows WebView2 embedded playback
-  (`http://tauri.localhost` expected) is unverified.
-- **Windows packages not yet built or verified:** `bundle.windows` config and
-  documentation are complete (WebView2 `downloadBootstrapper` silent, NSIS
-  per-user English/Arabic, WiX per-machine `en-US` pinned upgrade code), but
-  NSIS/MSI artifacts were not built and clean-machine Windows QA was not run
-  in the headless Linux environment. The packages are unsigned and may trigger
-  SmartScreen warnings; a signing decision is required before publishing.
-- **Linux 1.0.0 packages not yet built on the supported baseline:** T-704
-  verification `.deb`/AppImage packages were built on Fedora 44 at `0.1.0`,
-  require glibc 2.39 (Ubuntu 24.04+), and are not suitable for Ubuntu 22.04.
-  Final `1.0.0` packages must be rebuilt, inspected, checksummed, and
-  smoke-tested on Ubuntu 22.04 (glibc 2.35) or an equivalent oldest supported
-  baseline. AppImages are unsigned and still require host GStreamer plugins and
-  `xdg-utils`.
+  explicitly accepted before T-706/G7 sign-off. Windows WebView2 embedded
+  playback (`http://tauri.localhost` expected) is unverified.
+- **Windows packages published but unsigned Authenticode and not clean-machine
+  verified:** `bundle.windows` config and documentation are complete (WebView2
+  `downloadBootstrapper` silent, NSIS per-user English/Arabic, WiX per-machine
+  `en-US` pinned upgrade code); `Fetchly_1.0.0_x64-setup.exe` and
+  `Fetchly_1.0.0_x64_en-US.msi` were built on GitHub Actions `windows-latest`
+  and published in `v1.0.0`. No code-signing certificate is configured, so the
+  installers are **unsigned** and may trigger SmartScreen warnings; deciding on
+  and applying Authenticode signing (or explicitly accepting the warning) and
+  clean-machine Windows install/launch/playback/download/uninstall QA remain
+  pending.
+- **Linux packages published on the Ubuntu 22.04 baseline:** the earlier T-704
+  verification `.deb`/AppImage were built on Fedora 44 at `0.1.0`, required
+  glibc 2.39 (Ubuntu 24.04+), and are stale non-release local artifacts. The
+  published `Fetchly_1.0.0_amd64.deb` (8,976,754 B) and
+  `Fetchly_1.0.0_amd64.AppImage` (87,022,072 B) were built by the release
+  workflow on `ubuntu-22.04` (glibc 2.35 baseline), resolving that limitation.
+  AppImages are not code-signed and still require host GStreamer plugins and
+  `xdg-utils`; clean-machine Ubuntu 22.04/24.04 install/launch/playback/uninstall
+  QA remains **NOT RUN**.
 - **Real desktop/WebView/OS manual QA not run in this environment:** automated
   verification is offline (fixtures, fake engine, unit/integration tests, and
   headless Chrome CDP mock smokes); real Tauri/WebView playback, native
   pickers, clipboard, file-manager reveal/delete, OS notifications, and local
-  codec/seek/fullscreen behavior remain manual release QA.
-- **Updater pending signed release/manual verification:** the updater is
-  implemented and offline-tested, but no signed `latest.json`/artifacts have
-  been published, `.github/workflows/release.yml` has not run, and a real
-  installed-app update from an older packaged version on Windows/Ubuntu 22.04
-  remains manual release QA. Updates require explicit approval, only update
+  codec/seek/fullscreen behavior on installed packages remain manual release QA.
+- **Updater published; installed-app update from an older version still manual
+  QA:** the signed `v1.0.0` release and live `latest.json` are published and the
+  release workflow ran successfully, but only `v1.0.0` exists, so a real
+  installed-app update from an older packaged signed version on Windows/Ubuntu
+  22.04 remains **NOT RUN**. Updates require explicit approval, only update
   Fetchly itself (not `yt-dlp`/`FFmpeg`), and use GitHub Releases over HTTPS.
 - **Not included in 1.0 (out of scope / backlog):** macOS packaging/signing
   (T-802), in-app engine installation/update (T-803), MP3 conversion and

@@ -39,6 +39,21 @@ validated on the same headless Linux Fedora 44 host with no Windows host/VM, no 
 Windows toolchain, no NSIS/WiX tooling, and no code-signing certificate; see
 [§9](#9-windows-packaging-configuration--verification-status-t-703).
 
+**Release publication update (2026-12-22):** v1.0.0 was tagged (`v1.0.0` →
+`d17f6fe`) and published at <https://github.com/samirammar/Fetchly/releases/tag/v1.0.0>
+by `.github/workflows/release.yml` run `50962508337` (**success**): Linux job on
+`ubuntu-22.04` (glibc 2.35 baseline) and Windows job on `windows-latest` built
+signed updater artifacts + `.sig` files + live `latest.json` (verified manifest
+3,898 B, SHA-256 `ce2ae746…200c`, all 6 platform entries). CI runs `50950108391`
+(`ebc5f2f`), `50956926159` (`d17f6fe`), and `50962428971` (`7a119fe`) are green.
+Sizes/SHA-256 are in [release-notes-1.0.md](release-notes-1.0.md); the first
+release attempt failed on a password-secret trailing newline and was fixed by
+normalizing CR/LF in workflow commit `7a119fe`. **Statuses below remain
+unchanged unless actual manual evidence exists:** Windows clean-machine/GUI and
+Ubuntu packaged GUI/OS manual checks are still **NOT RUN**, and Windows
+installers are **unsigned Authenticode**; T-706 stays blocked on manual QA,
+installed-update e2e, Windows signing decision, and Open Decision #6.
+
 ---
 
 ## 1. Critical Flow Matrix
@@ -75,7 +90,7 @@ Windows toolchain, no NSIS/WiX tooling, and no code-signing certificate; see
 | S9 | **Error taxonomy & user-facing safe messages** | Unified context-aware classifier maps all 20 sanitized stderr fixtures, exit code 130 → Canceled, IO/process errors safely; `ApiError` JSON unchanged; `ErrorCode` metadata/retryable/action keys stable; EN/AR catalog covers all 29 codes + 12 actions; restricted/private/sign-in copy states unsupported/no bypass; UI never shows raw stderr/paths/details. | `src-tauri/src/errors/classify.rs` unit tests (9); `src-tauri/tests/error_taxonomy.rs` (4: all fixtures per context, sanitized fixtures, API metadata completeness, safe log summaries); `crates/shared/src/error.rs` tests; UI `src/i18n/mod.rs` error tests; `src/features/downloads/format.rs` error copy tests; dialog error-copy tests. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; **GUI NOT RUN** | Real failure UI/notification copy in Tauri WebView + RTL Arabic error rendering remains T-703/T-706 manual. |
 | S10 | **Performance & responsiveness** | Progress coalescing (50 ms) and immediate state/summary ordering; per-job entry signals avoid full-list re-renders; 50-item incremental rendering for Library/playlist panel/group entries; lightweight filtering; documented CDP before/after benchmarks. | T-607 UI store/model tests (progress coalescing/ordering, chunk window math, signal lazy sync); `src/features/downloads/store.rs`, `playlist_group.rs`, `library/filter.rs` tests; docs/performance.md benchmarks; adapted CDP smokes `t607-t306` 46/46, `t607-t308` 13/13, `t607-t602` 50/50. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; real low-end device perf **NOT RUN** | Benchmarks are headless Chrome/CDP against mocked IPC on this Linux host; real WebView2/WebKitGTK performance remains manual. |
 | S11 | **Security, CSP, capabilities & path containment** | Production CSP allows only official YouTube frame (`frame-src https://www.youtube.com`), `i.ytimg.com` images, local `fetchly-media` media, self scripts/WASM; no wildcard/unsafe-eval; least-privilege capabilities (`core:default`, dialog open only, five notification permissions, scoped YouTube opener only); no UI paths/raw engine options; local media only library records; planner/preview no side effects. | `src-tauri/tests/csp_config.rs` (4: production CSP, dev CSP, least-privilege capability test, opener URL scope glob); `src-tauri/tests/media_protocol.rs` (13); `src-tauri/tests/library_files.rs` (10); `src-tauri/tests/playlist_planner.rs::playlist_plan_preview_skips_duplicates_existing_items_and_never_modifies_state`; `src-tauri/tests/download_ipc.rs::invalid_start_inputs_and_job_ids_are_rejected_before_side_effects`; `src/ipc/mod.rs::decode_error_json_never_leaks_transport_or_unknown_error_text`. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS** | Validated statically/unit/integration; real Tauri capability enforcement in packaged builds is part of T-703/T-704 smoke. |
-| S12 | **Packaging install / launch / uninstall** | Build and install Windows/Linux package on a clean environment; launch app; verify version/metadata, missing/present engine handling, playback, short download, library, settings, uninstall/cleanup; record signing/SmartScreen notes. | **T-704:** `.deb` and AppImage built with `cargo tauri build --bundles deb` / `--bundles appimage --ci` and inspected (`ar`/`tar`/`--appimage-extract`/`desktop-file-validate` + bundled-doc resource resolution); exact artifacts/sizes/SHA-256 and findings in §8. Clean-machine install/GUI not automated. **T-703:** `bundle.windows` config (WebView2 `downloadBootstrapper`, NSIS `currentUser` English/Arabic + icons, WiX `en-US` + pinned upgradeCode) parsed and validated against the Tauri config JSON schema, `cargo check`/`csp_config`/fmt/clippy/core tests, icon/resource checks, `cargo tauri inspect wix-upgrade-code` (§9). No Windows installer built. | **WIN CONFIG PASS** — T-703 config/docs only (§9); NSIS/MSI build, clean install/launch/uninstall **NOT RUN** | **PACKAGE BUILD PASS** — `.deb` + AppImage built and inspected (§8); clean Ubuntu 22.04+ install/launch/core flow **NOT RUN** — T-706/manual | T-704 config verified: package metadata, `.desktop`, icons, bundled About docs at exact `/usr/lib/Fetchly` resource paths, deb dependencies. Fedora 44-built artifacts require glibc 2.39 (Ubuntu 24.04+); rebuild on Ubuntu 22.04 (glibc 2.35) for 22.04-compatible release packages. See §8. T-703 Windows config/docs validated statically; unsigned, no Windows artifacts yet, Windows packages must be built/installed/verified on Windows before publishing 1.0 (see §9). |
+| S12 | **Packaging install / launch / uninstall** | Build and install Windows/Linux package on a clean environment; launch app; verify version/metadata, missing/present engine handling, playback, short download, library, settings, uninstall/cleanup; record signing/SmartScreen notes. | **T-704:** `.deb` and AppImage built with `cargo tauri build --bundles deb` / `--bundles appimage --ci` and inspected (`ar`/`tar`/`--appimage-extract`/`desktop-file-validate` + bundled-doc resource resolution); exact artifacts/sizes/SHA-256 and findings in §8. Clean-machine install/GUI not automated. **T-703:** `bundle.windows` config (WebView2 `downloadBootstrapper`, NSIS `currentUser` English/Arabic + icons, WiX `en-US` + pinned upgradeCode) parsed and validated against the Tauri config JSON schema, `cargo check`/`csp_config`/fmt/clippy/core tests, icon/resource checks, `cargo tauri inspect wix-upgrade-code` (§9). **v1.0.0 release:** `.github/workflows/release.yml` run `50962508337` success built/published signed Linux `.deb`/AppImage (Ubuntu 22.04 runner) + Windows NSIS/MSI (`windows-latest`, unsigned Authenticode) + live `latest.json`; exact sizes/SHA-256 in [release-notes-1.0.md](release-notes-1.0.md) and §8/§9. | **WIN PACKAGE PUBLISHED** — Windows NSIS/MSI built/published 2026-12-22 via release workflow (unsigned Authenticode); clean install/launch/uninstall **NOT RUN** (§9) | **PACKAGE PUBLISHED** — Linux v1.0.0 `.deb` + AppImage built on Ubuntu 22.04 runner and published; clean Ubuntu install/launch/core flow **NOT RUN** (§8) | T-704 local Fedora 44 `0.1.0` artifacts require glibc 2.39; published v1.0.0 Linux packages were built on Ubuntu 22.04 (glibc 2.35) resolving that caveat. Windows config validated statically (T-703) and installers later built/published unsigned; Windows runtime/clean-machine QA and Authenticode signing decision still pending before T-706/G7 closure (§9). See §8/§9. |
 
 ---
 
@@ -167,25 +182,31 @@ YouTube playback and any GUI/WebView interaction.
    playback in the packaged Linux/Windows build must be resolved/verified before v1.0
    release sign-off (T-703/T-706 decision). T-702 could not manually verify live embed
    playback in a real WebView.
-2. **Windows QA not executed:** Windows 10/11 build/install, WebView2 playback, Job Object
-   process-tree cancellation, Windows path sanitization on NTFS, Windows media protocol
-   mapping and OS integrations (notifications, picker, opener, reveal) are all **deferred
-   to T-703/T-706/manual QA**. Windows status in this matrix is `WIN NOT RUN` (T-703
-   completed only the Windows packaging configuration/documentation static validation,
-   `WIN CONFIG PASS`, and could not build or test installers; see §9). Building NSIS/MSI
-   on a real Windows host and passing the clean-machine checklist is a **release blocker
-   for 1.0**.
-3. **Linux packaged GUI/OS QA not executed:** T-704 built and inspected the Linux `.deb`
-   and AppImage in the headless Fedora 44 environment (§8) and verified package metadata,
-   desktop entry, icons, and bundled About documentation resources. Clean-machine Ubuntu
-   22.04+ install/launch, real WebKitGTK embedded player/YouTube, local `<video>`
-   playback/seeking/fullscreen/M4A/WebM, real OS notifications + permission/tap, clipboard
-   diagnostics, folder picker dialog, reveal in file manager, external browser opener,
-   window-close shutdown and visual RTL/theme checks remain deferred to T-706/manual QA.
-   The T-704 artifacts built on Fedora 44 require glibc 2.39 (Ubuntu 24.04+) and are not
-   release-ready Ubuntu 22.04 binaries; rebuild/smoke-test final packages on Ubuntu 22.04
-   (glibc 2.35) before sign-off. Linux automated status covers service/UI logic, mocked
-   CDP, and the real-engine service-level check above.
+2. **Windows QA not executed:** Windows 10/11 clean-machine install/launch, WebView2
+   playback, Job Object process-tree cancellation, Windows path sanitization on NTFS,
+   Windows media protocol mapping and OS integrations (notifications, picker, opener,
+   reveal) are all **deferred to manual release QA**. The v1.0.0 NSIS/MSI installers
+   were built on GitHub Actions `windows-latest` by release workflow run `50962508337`
+   and published at <https://github.com/samirammar/Fetchly/releases/tag/v1.0.0>
+   (unsigned Authenticode; sizes/SHA-256 in
+   [release-notes-1.0.md](release-notes-1.0.md)), resolving the earlier
+   installer-build blocker. Windows runtime statuses in this matrix remain `WIN NOT RUN`;
+   running the clean-machine checklist in
+   [windows-packaging.md](windows-packaging.md) §8 on a real Windows host/VM and
+   deciding on Authenticode signing remain **release blockers for T-706/G7**.
+3. **Linux packaged GUI/OS QA not executed:** T-704 built and inspected the local
+   Fedora 44 `0.1.0` `.deb`/AppImage in the headless authoring environment (§8) and
+   verified package metadata, desktop entry, icons, and bundled About documentation
+   resources. The final `1.0.0` `.deb` and AppImage were built on GitHub Actions
+   `ubuntu-22.04` (glibc 2.35 baseline) by release workflow run `50962508337`
+   (resolving the Fedora 44 GLIBC_2.39 limitation) and published in `v1.0.0`; local
+   ignored `0.1.0` Fedora bundles remain stale. Clean-machine Ubuntu 22.04+ install/
+   launch, real WebKitGTK embedded player/YouTube, local `<video>` playback/seeking/
+   fullscreen/M4A/WebM, real OS notifications + permission/tap, clipboard diagnostics,
+   folder picker dialog, reveal in file manager, external browser opener, window-close
+   shutdown, real updater flow, and visual RTL/theme checks remain **NOT RUN** and
+   deferred to manual release QA. Linux automated status covers service/UI logic,
+   mocked CDP, and the real-engine service-level check above.
 4. **Offline automated tests unchanged:** all committed tests remain offline using
    fixtures/fake engine/temporary SQLite; no internet-dependent test was added. Real
    network was used only for the manually run and deleted harness.
@@ -219,15 +240,21 @@ Run from repo root on Linux (offline flags, fixture/fake engine only):
 
 **Overall:** all critical scenarios have recorded automated evidence and honest manual
 deferral statuses; on Linux headless the service-level flows pass including real
-`yt-dlp`/`FFmpeg`; Windows and real GUI/WebView checks remain manual T-703/T-704/T-706
-gates. Gate **G7** should remain open until that manual/packaging evidence is recorded.
+`yt-dlp`/`FFmpeg`. v1.0.0 was published on 2026-12-22 with signed Linux (Ubuntu 22.04
+baseline) and Windows artifacts + live `latest.json` (release workflow run `50962508337`;
+CI green on `50950108391`, `50956926159`, `50962428971`), resolving packaging/GitHub
+publication blockers. Windows and real GUI/WebView/OS manual checks (plus installed-app
+updater e2e, Windows signing decision, and Open Decision #6) remain **NOT RUN**; Gate
+**G7** remains open until that manual evidence is recorded.
 
 ---
 
 ## 7. Manual QA Procedure (for T-703 / T-704 / T-706)
 
-Use a clean build/package of the exact release commit and record OS version, package
-filename/hash, and date:
+Use the published v1.0.0 artifacts from
+<https://github.com/samirammar/Fetchly/releases/tag/v1.0.0> (or a clean build of the
+exact release tag `v1.0.0` → `d17f6fe`) and record OS version, package filename/hash,
+and date:
 
 1. Start from a clean profile; verify **missing engines** cards, then install/configure
    `yt-dlp` and `FFmpeg` in Settings and refresh engine cards (C10, C12).
@@ -289,15 +316,40 @@ icon files changed).
 **Build results (stale pre-release `0.1.0` verification artifacts):**
 
 > These packages were built while the workspace version was `0.1.0`. T-706
-> bumped the version to `1.0.0`; the ignored `target/` copies of these `0.1.0`
-> bundles are stale, not 1.0 release artifacts, and must not be published. Final
-> `1.0.0` `.deb`/AppImage packages must be rebuilt on the Ubuntu 22.04 baseline
-> and re-inspected/re-recorded here before release.
+> bumped the version to `1.0.0`; the ignored local `target/` copies of these
+> `0.1.0` bundles are stale, not 1.0 release artifacts, and must not be published.
+> Final `1.0.0` `.deb`/AppImage packages were later built on GitHub Actions
+> `ubuntu-22.04` by release workflow run `50962508337` and published in the
+> v1.0.0 GitHub Release — see [Final 1.0.0 release artifacts](#final-100-release-artifacts-github-actions-2026-12-22).
 
 | Command | Result | Artifact | Size | SHA-256 |
 |---|---|---|---|---|
 | `cargo tauri build --bundles deb --ci` | **PASS** — cold LTO release build 10m 50s incl. `trunk build` | `target/release/bundle/deb/Fetchly_0.1.0_amd64.deb` | 7,872,572 B (7.51 MiB) | `13d26f3a009e3e1a2b99db68f21a5bc068a8291ed929ee00e043283cf1bff12d` |
 | `cargo tauri build --bundles appimage --ci` | **PASS** — release rebuild 3m 52s; linuxdeploy tools downloaded to `~/.cache/tauri` | `target/release/bundle/appimage/Fetchly_0.1.0_amd64.AppImage` | 109,660,664 B (104.58 MiB) | `b9ed2e8f5d13f0baf4c4a6d820ccafe50ae979bef82c7d93599ef9efb2579330` |
+
+#### Final 1.0.0 release artifacts (GitHub Actions, 2026-12-22)
+
+Built and published by `.github/workflows/release.yml` run `50962508337`
+(**success**; Linux job `Signed Linux packages (Ubuntu 22.04)` 03:22:46→03:38:42
+UTC; Windows job 03:38:45→04:04:09 UTC) in
+[v1.0.0](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0). Artifacts
+were not independently unpacked/inspected here beyond size/SHA-256 and live
+manifest verification (T-704's 0.1.0 inspection above validated the package
+configuration/resources); clean-machine install/GUI checks remain NOT RUN.
+
+| Asset | Bytes | SHA-256 | Notes |
+|---|---:|---|---|
+| `Fetchly_1.0.0_amd64.deb` | 8,976,754 | `21d6f794c1e2e05e9cf4487acb7ac787a56c8af1452cc0993f55245702236804` | Built on `ubuntu-22.04` (glibc 2.35 baseline) |
+| `Fetchly_1.0.0_amd64.deb.sig` | 432 | `748d0f0a54d8bcf1112863afead57d40789845b757a36b012fe18950e494673b` | Updater minisign signature |
+| `Fetchly_1.0.0_amd64.AppImage` | 87,022,072 | `3138044e8a98afd81000a54da9a87e760ead28377cac2448a4bdbfa73fde6bb5` | Built on `ubuntu-22.04`; AppImage itself not code-signed |
+| `Fetchly_1.0.0_amd64.AppImage.sig` | 436 | `b95a74d1f89b1e0f5ef9bb5ce384f92bf6a622cc3897f7ec0da051d469c7cfac` | Updater minisign signature |
+| `latest.json` | 3,898 | `ce2ae746a48f39017d0185fc5feb379d8fc7d44c089ceeab330560d59172200c` | Live manifest, all 6 platform entries; `pub_date` `2026-12-22T04:03:34.528Z` |
+
+First release attempt run `50958117223` failed after the Linux bundles were built
+with `failed to decode secret key: incorrect updater private key password: Wrong
+password for that key` because the password secret contained a trailing newline;
+workflow commit `7a119fe` added a normalization step trimming CR/LF before build
+and the rerun succeeded.
 
 **Package inspection (no system install):**
 
@@ -327,14 +379,13 @@ icon files changed).
   GStreamer plugin modules (`libgst*.so`) or `xdg-utils` are bundled;
   `bundleMediaFramework` remains disabled, so local playback still relies on
   host GStreamer plugins and `xdg-utils` is still a host runtime dependency.
-- **glibc baseline finding:** the release binary built on Fedora 44 references
-  `GLIBC_2.39` symbols (host glibc 2.43). Ubuntu 24.04 has glibc 2.39; Ubuntu
-  22.04 has glibc 2.35, and AppImages do not bundle glibc (and bundle
-  Fedora-built libraries). Therefore the exact artifacts above validate the
-  config, bundling, metadata, and bundled resources but are **not runnable on
-  Ubuntu 22.04** and are not release-ready 1.0 binaries. T-706/CI must rebuild
-  and smoke-test final `.deb`/AppImage on Ubuntu 22.04 (glibc 2.35) or an
-  equivalent oldest supported baseline. (Deb `Maintainer` lacks a contact email
+- **glibc baseline finding (resolved for published 1.0.0):** the T-704 release
+  binary built locally on Fedora 44 references `GLIBC_2.39` symbols (host
+  glibc 2.43), so those `0.1.0` artifacts were not runnable on Ubuntu 22.04
+  (glibc 2.35). The final `1.0.0` `.deb`/AppImage were built by the release
+  workflow on GitHub Actions `ubuntu-22.04` (glibc 2.35 baseline), resolving
+  that build-host limitation; clean-machine Ubuntu 22.04/24.04 install/GUI
+  smoke tests remain **NOT RUN**. (Deb `Maintainer` lacks a contact email
   because Cargo `authors` is `Fetchly contributors`; non-blocking metadata
   follow-up outside T-704 ownership.)
 
@@ -349,13 +400,15 @@ status completed under load); the isolated test passed 3/3 reruns and the
 clean full rerun passed 445/445. No Rust source changed in T-704; this is a
 pre-existing timing race and a follow-up test-hardening item.
 
-**Manual checks NOT RUN (deferred to T-706/manual QA):** clean Ubuntu
-22.04/24.04 install via `apt install ./Fetchly_1.0.0_amd64.deb`, desktop launch,
-packaged About documentation buttons in a real Tauri window, WebKitGTK embedded
-YouTube playback (Open Decision #6 error 153 remains unchanged), short real
-download, local `<video>`/M4A playback/seeking/fullscreen, OS
-notifications/clipboard/pickers/opener/reveal, uninstall cleanup; Windows
-build/install checks remain T-703. No clean-machine or GUI pass is claimed.
+**Manual checks NOT RUN (deferred to manual release QA):** clean Ubuntu
+22.04/24.04 install of the published `Fetchly_1.0.0_amd64.deb` (or running
+`Fetchly_1.0.0_amd64.AppImage`), desktop launch, packaged About documentation
+buttons in a real Tauri window, WebKitGTK embedded YouTube playback (Open
+Decision #6 error 153 remains unchanged), short real download, local
+`<video>`/M4A playback/seeking/fullscreen, OS notifications/clipboard/pickers/
+opener/reveal, installed-app updater e2e from an older signed version, and
+uninstall cleanup. Windows install/runtime checks remain §9. No clean-machine
+or GUI pass is claimed.
 
 ---
 
@@ -430,16 +483,27 @@ concurrently with a lightweight status command failed
 rerun passed 445/445. No Rust source changed in T-703; pre-existing timing
 sensitivity, follow-up test hardening outside T-703 scope.
 
-**Expected Windows artifacts (NOT BUILT; release version `1.0.0`):**
-`Fetchly_1.0.0_x64-setup.exe` (NSIS) and `Fetchly_1.0.0_x64_en-US.msi` (MSI) under
-`target/release/bundle/{nsis,msi}/` in this workspace (or
-`src-tauri/target/release/bundle/{nsis,msi}/` in a standalone Tauri layout).
+T-703 static validation did not build any installer. The Windows release
+artifacts were later built and published by release workflow run `50962508337`
+on `windows-latest` (2026-12-22) and are **unsigned Authenticode**:
 
-**Windows checks NOT RUN (no Windows host/toolchain/VM/certificate; all Windows
-runtime statuses remain `WIN NOT RUN`):**
+| Asset | Bytes | SHA-256 |
+|---|---:|---|
+| `Fetchly_1.0.0_x64-setup.exe` (NSIS) | 6,397,269 | `04f1ff0dc4c9c90820b844933602a94e4230798711001cb6706989674977768a` |
+| `Fetchly_1.0.0_x64-setup.exe.sig` | 436 | `d6bb58474bcdc9893768a9e63e382c94c68ac3f9f19a922390d61f563a21c256` |
+| `Fetchly_1.0.0_x64_en-US.msi` (MSI) | 7,868,416 | `dec93be4c4e15433cb8453ef987d24b5619541bd7b1c5d32ccb5033695960913` |
+| `Fetchly_1.0.0_x64_en-US.msi.sig` | 436 | `6f93a5ed5085c8b55108e9f372986e65f4cc08835c91f6680b6b4eccd87d78e1` |
 
-- NSIS/MSI bundling (`makensis`, `candle`/`light`), artifact generation, size,
-  SHA-256 hashes.
+Source builds produce them under `target/release/bundle/{nsis,msi}/` in this
+workspace (or `src-tauri/target/release/bundle/{nsis,msi}/` in a standalone
+Tauri layout). Updater `.sig` files are minisign signatures, not Authenticode.
+
+**Windows checks NOT RUN (no Windows desktop host/VM used; all Windows runtime
+statuses remain `WIN NOT RUN`):**
+
+- NSIS/MSI bundling was performed in the release workflow on `windows-latest`
+  (run `50962508337`), producing the sizes/SHA-256 above; local T-703 on
+  headless Linux could not run `makensis`/`candle`/`light`.
 - Clean Windows 10 (1903+)/Windows 11 install/launch/uninstall for both NSIS
   per-user and MSI per-machine packages; UAC behavior; Start Menu/app icon,
   version and Apps & Features metadata; bundled About docs opening; uninstall
@@ -456,17 +520,17 @@ runtime statuses remain `WIN NOT RUN`):**
   `http://fetchly-media.localhost` with Range/seeking/fullscreen; notifications,
   pickers, clipboard, logs opener, File Explorer reveal/delete; RTL/Arabic and
   themes; Windows NTFS path sanitization.
+- Real installed-app updater e2e from an older signed release (only `v1.0.0`
+  exists) and clean-machine updater verification.
 
-**Release blocker / follow-up for T-706:** before publishing v1.0, the Windows
-NSIS/MSI packages **must be built on a real Windows x64 host** (Visual Studio
-C++ Build Tools/MSVC, Rust stable MSVC + wasm target, Trunk, Tauri CLI;
-NSIS/WiX tools auto-downloaded by Tauri) and the clean-machine checklist in
-`docs/windows-packaging.md` §8 must be executed: install/launch/uninstall both
-formats, verify metadata/icons/bundled docs, verify missing/present engines,
-verify WebView2 embed playback and record actual origin behavior, run short
-downloads/local playback/pause-resume-cancel/OS integrations/RTL, decide and
-apply signing (real certificate) or document unsigned SmartScreen warning, then
-record exact artifact names/sizes/SHA-256 and update the Windows columns of this
-matrix. Gate G7 and the `WIN NOT RUN` statuses must remain open until that
-evidence exists; do not publish Windows artifacts or claim Windows support
-verified before then.
+**Remaining release blocker for T-706/G7:** the Windows packages are now built
+and published (unsigned Authenticode), so the earlier installer-build blocker
+is resolved. Still required before T-706/G7 closure: run the
+clean-machine checklist in `docs/windows-packaging.md` §8 on a real Windows
+host/VM (install/launch/uninstall both formats, verify metadata/icons/bundled
+docs, missing/present engines, WebView2 embed playback and actual origin
+behavior, short downloads/local playback/pause-resume-cancel/OS
+integrations/RTL), decide and apply Authenticode signing (real certificate) or
+explicitly accept/document unsigned SmartScreen warning, and update the Windows
+columns/statuses of this matrix only with actual evidence. Do not claim Windows
+support or signed status verified before then.

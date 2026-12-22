@@ -6,14 +6,17 @@ SmartScreen notes, and what was (and was not) verified in the release-packaging
 environment.
 
 Supported v1.0 Windows target: **Windows 10 (1903+) and Windows 11, x64**.
-T-703 configuration and documentation were prepared and validated on a headless
-Linux (Fedora 44) authoring host that has **no Windows host/VM, no Windows MSVC
-toolchain, no NSIS/WiX toolchain, and no code-signing certificate**. Therefore
-**Windows NSIS/MSI installers were not built and no Windows install/launch/run
-test was executed**. Building the installers on a Windows x64 host and running
-the clean-machine checklist in §8 is a **release blocker for 1.0**; see
-[qa-matrix.md](qa-matrix.md) §9. Nothing in this document claims that a Windows
-package passed install or runtime testing.
+T-703 configuration and documentation were prepared and validated statically on
+a headless Linux (Fedora 44) authoring host that has **no Windows host/VM, no
+Windows MSVC toolchain, no NSIS/WiX toolchain, and no code-signing certificate**.
+The `1.0.0` NSIS/MSI installers were later built and published (2026-12-22) by
+`.github/workflows/release.yml` run `50962508337` on GitHub Actions
+`windows-latest` — they are **unsigned Authenticode** (no certificate
+configured; expect a SmartScreen warning). No clean-machine Windows
+install/launch/runtime test has been executed yet: that manual QA and the
+signing decision remain blockers for T-706/Gate G7 (see
+[qa-matrix.md](qa-matrix.md) §9). Nothing in this document claims that a
+Windows package passed install or runtime testing or is signed.
 
 ## 1. Bundle configuration
 
@@ -195,13 +198,23 @@ selects both native Windows targets (plain `cargo tauri build` on Windows also
 selects both native Windows targets, while on Linux the same flag selects
 Linux formats).
 
-Expected artifacts for version `1.0.0` on x64 (confirmed from
-`tauri-bundler` 2.11.1 naming logic, **not yet produced**):
+Artifacts for version `1.0.0` on x64 (built and published 2026-12-22 by release
+workflow run `50962508337` on `windows-latest`; **unsigned Authenticode**;
+local T-703 static validation did not build them):
 
-- NSIS: `Fetchly_1.0.0_x64-setup.exe`
-- MSI: `Fetchly_1.0.0_x64_en-US.msi` (because `wix.language` is `en-US`)
+- NSIS: `Fetchly_1.0.0_x64-setup.exe` — **6,397,269 B**, SHA-256
+  `04f1ff0dc4c9c90820b844933602a94e4230798711001cb6706989674977768a`
+- MSI: `Fetchly_1.0.0_x64_en-US.msi` — **7,868,416 B**, SHA-256
+  `dec93be4c4e15433cb8453ef987d24b5619541bd7b1c5d32ccb5033695960913`
+- Updater signatures (minisign, not Authenticode):
+  `Fetchly_1.0.0_x64-setup.exe.sig` (436 B, SHA-256
+  `d6bb58474bcdc9893768a9e63e382c94c68ac3f9f19a922390d61f563a21c256`) and
+  `Fetchly_1.0.0_x64_en-US.msi.sig` (436 B, SHA-256
+  `6f93a5ed5085c8b55108e9f372986e65f4cc08835c91f6680b6b4eccd87d78e1`),
+  published with the [v1.0.0 GitHub Release](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0).
 
-They are written under the Cargo target directory's `release/bundle/`:
+Local source builds produce them under the Cargo target directory's
+`release/bundle/`:
 
 - In this Cargo workspace (target directory at the repository root):
   - `target/release/bundle/nsis/Fetchly_1.0.0_x64-setup.exe`
@@ -211,9 +224,8 @@ They are written under the Cargo target directory's `release/bundle/`:
   - `src-tauri/target/release/bundle/nsis/Fetchly_1.0.0_x64-setup.exe`
   - `src-tauri/target/release/bundle/msi/Fetchly_1.0.0_x64_en-US.msi`
 
-Record the final artifact names, sizes, and SHA-256 hashes on the Windows build
-host for the release record; no Windows artifacts exist from this headless
-Linux environment.
+Full release asset checksums/manifest details are in
+[release-notes-1.0.md](release-notes-1.0.md).
 
 ## 5. Install, launch, and uninstall behavior
 
@@ -254,16 +266,20 @@ Microsoft Store distribution is out of scope for v1.0.
 
 ## 6. Code signing and SmartScreen
 
-**Current status: unsigned.** No certificate thumbprint, timestamp server, or
-custom signing command is configured, and no certificate exists in the T-703
-environment. Windows SmartScreen may therefore show a "Windows protected your
-PC" / "Unknown publisher" warning when launching a downloaded installer, and
-the file's signature status is `NotSigned`. This must be disclosed to users and
-must never be described as a signed build.
+**Current status: unsigned Authenticode.** No certificate thumbprint, timestamp
+server, or custom signing command is configured, and no certificate exists in
+the authoring environment. The published `1.0.0` Windows installers were built
+on `windows-latest` without signing; Windows SmartScreen may therefore show a
+"Windows protected your PC" / "Unknown publisher" warning when launching a
+downloaded installer, and the file's signature status is `NotSigned`. This must
+be disclosed to users and must never be described as a signed build. The
+updater `.sig` files are separate minisign signatures and do not Authenticode-
+sign the executables.
 
-Release decision required before publishing: either ship unsigned with the
-SmartScreen warning documented, or obtain a real code-signing certificate and
-sign on a Windows host. Never use a placeholder/fake certificate.
+Remaining decision for T-706/G7 closure: either sign future/rebuilt packages
+with a real code-signing certificate on a Windows host, or explicitly accept
+and document the unsigned SmartScreen warning. Never use a placeholder/fake
+certificate; the package is already published unsigned.
 
 ### Signing with a certificate on a Windows host
 
@@ -332,10 +348,12 @@ configuration was modified.
 | Icon validation | **PASS** — `32x32.png` 32×32, `128x128.png` 128×128, `128x128@2x.png` 256×256, `icon.png` 512×512; `icon.ico` six 32-bit entries (16/24/32/48/64/256 px); all `bundle.icon` and NSIS icon paths exist. No icon files changed. |
 | Resource map check | **PASS** — all six `bundle.resources` source files exist; target relative paths unchanged; `externalBin` unset (no sidecars). |
 
-**Not run (no Windows host/toolchain/VM/certificate):**
+**Not run in the T-703 environment (later release build status noted):**
 
-- Building NSIS (`makensis`) and MSI (`candle`/`light`) outputs; artifact
-  existence, size, and SHA-256.
+- Building NSIS (`makensis`) and MSI (`candle`/`light`) outputs in T-703 —
+  **later performed by release workflow run `50962508337` on `windows-latest`**
+  producing the sizes/SHA-256 in §4; Authenticode signing was not performed
+  (unsigned).
 - WebView2 `downloadBootstrapper` behavior on a machine without WebView2
   (online and offline cases).
 - Clean Windows 10 (1903+)/Windows 11 install of the NSIS per-user installer
@@ -354,21 +372,24 @@ configuration was modified.
   `http://fetchly-media.localhost` with Range/seeking/fullscreen; notifications,
   pickers, clipboard, logs opener, reveal-in-Folder, and delete flows; RTL/Arabic
   and theme rendering; Windows path sanitization on NTFS.
+- Real installed-app updater e2e from an older signed release (only `v1.0.0`
+  exists) and live manifest update flow on Windows.
 - Any Windows runtime check in `docs/qa-matrix.md`; all Windows statuses remain
   `WIN NOT RUN`.
 
-## 8. Manual clean-machine checklist (release blocker for T-706)
+## 8. Manual clean-machine checklist (release QA for T-706/G7)
 
-Run on a real Windows host/VM with the exact release commit and record OS
+Run on a real Windows host/VM using the published [v1.0.0 release](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0)
+artifacts (or a rebuild of the exact release commit `d17f6fe`) and record OS
 build, package filename, size, SHA-256, date, and results in
 [qa-matrix.md](qa-matrix.md):
 
-1. **Build & artifacts:** on Windows 10 (1903+)/11 x64 with the §3
-   prerequisites, run `cargo tauri build --bundles nsis,msi`; confirm both
-   artifacts exist with the expected names/version/metadata; record sizes and
-   SHA-256 hashes. If signing is chosen, verify both artifacts are `Valid` with
-   `Get-AuthenticodeSignature`/`signtool verify`; otherwise record `NotSigned`
-   and the SmartScreen warning.
+1. **Artifacts & signature status:** download and verify the published
+   `Fetchly_1.0.0_x64-setup.exe` and `Fetchly_1.0.0_x64_en-US.msi` against the
+   sizes/SHA-256 in §4 (or rebuild with `cargo tauri build --bundles nsis,msi`
+   using the §3 prerequisites); confirm names/version/metadata. If signing is
+   chosen, verify both artifacts are `Valid` with `Get-AuthenticodeSignature`/
+   `signtool verify`; otherwise record `NotSigned` and the SmartScreen warning.
 2. **NSIS clean install/uninstall:** on a clean Windows 10/11 VM (and a VM
    without WebView2 if feasible), run the NSIS installer as a standard user;
    confirm no admin prompt, install under `%LOCALAPPDATA%\Fetchly`, Start Menu
@@ -406,19 +427,28 @@ build, package filename, size, SHA-256, date, and results in
    shortcuts, and sanitized local logs.
 8. **Record results:** update `docs/qa-matrix.md` Windows columns only with
    actual execution evidence (replace `WIN NOT RUN` only after the step
-   passes), update README/PROGRESS release status, and retain artifact hashes.
+   passes), update `docs/release-notes-1.0.md`/README/PROGRESS/T-706 status,
+   and retain artifact hashes. Also verify the installed-app updater e2e from an
+   older signed release once one exists.
 
-## 9. Release blocker and decision summary
+## 9. Release status and decision summary
 
-- **Release blocker:** no Windows NSIS/MSI artifacts were built and no Windows
-  install/launch/playback/download/uninstall check was run in T-703 because the
-  authoring environment is headless Linux without a Windows host/VM, MSVC
-  Windows toolchain, NSIS/WiX, or signing certificate. Before publishing v1.0,
-  T-706/the release owner must build the packages on a Windows x64 host and
-  complete the checklist in §8; Gate G7 and the Windows columns of
-  `docs/qa-matrix.md` must stay open/NOT RUN until then. Do not publish or
-  describe Windows packages as built, tested, or signed before that evidence
-  exists.
+- **Packaging blocker resolved 2026-12-22:** `.github/workflows/release.yml`
+  run `50962508337` on `windows-latest` built and published
+  `Fetchly_1.0.0_x64-setup.exe` (6,397,269 B) and
+  `Fetchly_1.0.0_x64_en-US.msi` (7,868,416 B), their updater `.sig` files, and
+  Windows entries in the live `latest.json` in the
+  [v1.0.0 GitHub Release](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0).
+  The installers are **unsigned Authenticode** (no certificate configured).
+  T-703 had validated the configuration statically on headless Linux and could
+  not build Windows packages locally.
+- **Remaining blockers for T-706/G7:** clean-machine Windows manual QA has
+  **not** been run (`WIN NOT RUN` in `docs/qa-matrix.md`); the checklist in §8
+  must be executed on a real Windows host/VM and results recorded with actual
+  evidence. The Authenticode signing decision (real certificate or documented
+  unsigned SmartScreen warning) and real installed-app updater e2e from an
+  older signed release also remain open. Do not describe Windows packages as
+  tested or signed before that evidence exists.
 - **Configuration summary:** `bundle.windows` uses WebView2
   `downloadBootstrapper` (silent), NSIS per-user `currentUser` installer with
   English/Arabic OS-selected UI and Fetchly installer/uninstaller icon, and a

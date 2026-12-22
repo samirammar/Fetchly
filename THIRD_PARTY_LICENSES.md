@@ -56,6 +56,7 @@ and pinned in `Cargo.lock`.
 | `tauri-plugin-dialog` | 2.9.0 | Apache-2.0 OR MIT | Native folder/file picker dialogs |
 | `tauri-plugin-notification` | 2.8.1 | Apache-2.0 OR MIT | Optional desktop notifications |
 | `tauri-plugin-opener` | 2.7.3 | Apache-2.0 OR MIT | Opening validated YouTube links, folders, logs, and local docs |
+| `tauri-plugin-updater` | 2.14.1 | Apache-2.0 OR MIT | Signed, approval-gated app updates through core Rust commands (no JS updater capability) |
 | `leptos` | 0.8.23 | MIT | UI framework (client-side rendering to WASM) |
 | `sqlx` | 0.8.6 | MIT OR Apache-2.0 | SQLite access, migrations, and queries |
 | `tokio` | 1.55.0 | MIT | Async runtime and child-process management |
@@ -74,11 +75,17 @@ and pinned in `Cargo.lock`.
 | `console_error_panic_hook` | 0.1.7 | Apache-2.0/MIT | Reports WASM panics to the browser console |
 | `libc` | 0.2.192 | MIT OR Apache-2.0 | Unix process-group signalling (Unix targets only) |
 | `glob` | 0.3.4 | MIT OR Apache-2.0 | Test-only development dependency (not shipped) |
+| `base64` | 0.23.1 | MIT OR Apache-2.0 | Test-only development dependency for updater signature-fixture decoding (not shipped; also a transitive dependency of `tauri-plugin-updater`) |
+| `minisign-verify` | 0.3.2 | MIT | Test-only development dependency for updater invalid-signature tests (not shipped; also a transitive dependency of `tauri-plugin-updater`) |
 
 ## Notable transitive dependencies
 
-`Cargo.lock` currently resolves 591 registry packages across all target
-platforms (Linux and Windows). Most are dual-licensed **MIT OR Apache-2.0** or
+`Cargo.lock` currently resolves **637 package entries**: the 4 Fetchly workspace
+packages plus **633 registry package entries** (including multiple versions of
+some crates; 586 unique package names across all target platforms — Linux and
+Windows). The audit was refreshed on 2026-12-22 after adding
+`tauri-plugin-updater` 2.14.1 (and dev-only `base64` 0.23.1/`minisign-verify`
+0.3.2) in T-801. Most crates are dual-licensed **MIT OR Apache-2.0** or
 **MIT/Apache-2.0**; others include MIT-only, Apache-2.0, BSD-2/3-Clause, ISC,
 Zlib, 0BSD, CC0-1.0, Unlicense, Unicode-3.0, and a small number of MPL-2.0
 crates. Notable components include:
@@ -97,6 +104,8 @@ crates. Notable components include:
 | `brotli`, `brotli-decompressor` | 9.1.6 / 6.4.2 | BSD-3-Clause AND MIT / BSD-3-Clause/MIT | Transitive compression dependencies |
 | `aho-corasick`, `memchr`, `byteorder`, `walkdir`, `winapi-util` | per `Cargo.lock` | Unlicense OR MIT / Unlicense/MIT | Transitive utility dependencies |
 | `adler2`, `libloading`, `subtle`, `base16` | per `Cargo.lock` | 0BSD OR MIT OR Apache-2.0; ISC; BSD-3-Clause; CC0-1.0 | Transitive utility dependencies |
+| `minisign-verify`, `semver`, `base64` | 0.3.2 / 1.0.28 / 0.23.1 | MIT; MIT OR Apache-2.0; MIT OR Apache-2.0 | Updater signature verification, version comparison, and encoding (`tauri-plugin-updater`) |
+| `reqwest`, `rustls`, `zip`, `tar`, `flate2`, `infer`, `percent-encoding`, `futures-util`, `http` | per `Cargo.lock` | MIT OR Apache-2.0; Apache-2.0 OR ISC OR MIT (rustls); MIT (zip/infer); MIT OR Apache-2.0 (others) | Updater HTTP/TLS download, archive extraction, and verification chain added with `tauri-plugin-updater` |
 
 Fetchly does not vendor or copy full license texts in this file. To review the
 exact terms, consult the `LICENSE*`/`COPYING*` files in each crate's source
