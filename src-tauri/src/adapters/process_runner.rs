@@ -18,6 +18,20 @@
 //! - Errors never embed raw stderr; callers classify stderr into stable shared
 //!   error codes.
 //!
+//! External engine environment (AppImage runtime sanitization):
+//! - The Linux AppImage `AppRun` wrapper exports runtime variables (`APPDIR`,
+//!   `APPIMAGE`, `OWD`, `LD_LIBRARY_PATH`, `PYTHONHOME`, `PYTHONPATH`,
+//!   `GIO_MODULE_DIR`, `GSETTINGS_SCHEMA_DIR`) and prepends bundled directories
+//!   to `PATH`. External system tools such as Python-based `yt-dlp` and
+//!   `FFmpeg` inherit those values and fail to start (for example, `PYTHONHOME`
+//!   points Python at a mount directory without its stdlib, and
+//!   `LD_LIBRARY_PATH` loads AppImage-bundled libraries into system binaries).
+//! - Children are spawned with a sanitized copy of the inherited environment:
+//!   only when AppImage markers (`APPDIR` or `APPIMAGE`) are present are those
+//!   runtime variables removed and AppImage-internal `PATH` entries dropped;
+//!   all other variables and `PATH` entries are preserved in order. Non-AppImage
+//!   environments pass through unchanged. Explicit test overrides still win.
+//!
 //! Streaming line semantics:
 //! - Both stdout and stderr are split into lines on `\n`, with a trailing `\r`
 //!   stripped (CRLF input). A final partial line at EOF is emitted.
@@ -30,7 +44,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::future::Future;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
@@ -331,6 +345,135 @@ impl fmt::Debug for WaitOutcome {
     }
 }
 
+/// AppImage runtime variables stripped from external engine child processes.
+///
+/// - `APPDIR`: AppImage mount root; leaks packager mount context to children.
+/// - `APPIMAGE`: path to the running AppImage file.
+/// - `OWD`: original working directory exported by the AppImage runtime.
+/// - `LD_LIBRARY_PATH`: loads AppImage-bundled libraries into system
+///   `yt-dlp`/`FFmpeg`, causing loader or ABI failures.
+/// - `PYTHONHOME`: points system Python (used by `yt-dlp`) at the AppImage
+///   mount, which lacks a matching standard library.
+/// - `PYTHONPATH`: adds AppImage-mounted directories to Python's module search
+///   path for system Python scripts.
+/// - `GIO_MODULE_DIR`: directs GLib/GIO to AppImage-bundled modules.
+/// - `GSETTINGS_SCHEMA_DIR`: directs GSettings to AppImage-bundled schemas.
+const APPIMAGE_RUNTIME_VARS: [&str; 8] = [
+    "APPDIR",
+    "APPIMAGE",
+    "OWD",
+    "LD_LIBRARY_PATH",
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "GIO_MODULE_DIR",
+    "GSETTINGS_SCHEMA_DIR",
+];
+
+fn env_key_matches(key: &std::ffi::OsStr, expected: &str) -> bool {
+    let Some(key) = key.to_str() else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        key.eq_ignore_ascii_case(expected)
+    }
+    #[cfg(not(windows))]
+    {
+        key == expected
+    }
+}
+
+/// Returns `true` when `path` is equal to or lexically contained in `root`.
+///
+/// Comparison is component-based, so `/tmp/.mount_X2/bin` is not considered
+/// inside `/tmp/.mount_X`, trailing slashes are irrelevant, and root-only
+/// prefixes such as `/` are never treated as a containment root.
+fn path_is_within(path: &Path, root: &Path) -> bool {
+    let mut root_components = root.components();
+    let mut path_components = path.components();
+    let mut has_named_component = false;
+    loop {
+        match root_components.next() {
+            Some(component) => {
+                if matches!(component, Component::Normal(_)) {
+                    has_named_component = true;
+                }
+                if path_components.next() != Some(component) {
+                    return false;
+                }
+            }
+            None => return has_named_component,
+        }
+    }
+}
+
+fn is_appimage_env(vars: &[(OsString, OsString)]) -> bool {
+    vars.iter().any(|(key, value)| {
+        !value.is_empty() && (env_key_matches(key, "APPDIR") || env_key_matches(key, "APPIMAGE"))
+    })
+}
+
+fn appimage_roots(vars: &[(OsString, OsString)]) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for (key, value) in vars {
+        if value.is_empty() {
+            continue;
+        }
+        if env_key_matches(key, "APPDIR") {
+            roots.push(PathBuf::from(value));
+        } else if env_key_matches(key, "APPIMAGE") {
+            let path = PathBuf::from(value);
+            if let Some(parent) = path.parent()
+                && !parent.as_os_str().is_empty()
+            {
+                roots.push(parent.to_path_buf());
+            }
+        }
+    }
+    roots
+}
+
+/// Sanitizes an inherited environment for spawned external engines.
+///
+/// If neither `APPDIR` nor `APPIMAGE` is present with a value, `vars` is
+/// returned unchanged. When an AppImage runtime is detected, AppImage runtime
+/// variables listed in [`APPIMAGE_RUNTIME_VARS`] are removed, and `PATH`
+/// entries located inside the AppImage mount root (`APPDIR`) or the directory
+/// containing `APPIMAGE` are dropped while preserving the order of all other
+/// entries. `PATH` is omitted if no entries remain. All unrelated variables
+/// (`HOME`, `DISPLAY`, `WAYLAND_DISPLAY`, `XDG_*`, `LANG`, ...) are preserved
+/// in their original order.
+pub fn sanitized_engine_env(vars: Vec<(OsString, OsString)>) -> Vec<(OsString, OsString)> {
+    if !is_appimage_env(&vars) {
+        return vars;
+    }
+    let roots = appimage_roots(&vars);
+
+    let mut sanitized = Vec::with_capacity(vars.len());
+    for (key, value) in vars {
+        if APPIMAGE_RUNTIME_VARS
+            .iter()
+            .any(|name| env_key_matches(&key, name))
+        {
+            continue;
+        }
+        if env_key_matches(&key, "PATH") {
+            let kept: Vec<PathBuf> = std::env::split_paths(&value)
+                .filter(|entry| !roots.iter().any(|root| path_is_within(entry, root)))
+                .collect();
+            if kept.is_empty() {
+                continue;
+            }
+            if let Ok(joined) = std::env::join_paths(kept) {
+                sanitized.push((key, joined));
+            }
+            continue;
+        }
+        sanitized.push((key, value));
+    }
+    sanitized
+}
+
 async fn run_production(
     request: &ProcessRequest,
     env: &[(OsString, OsString)],
@@ -339,6 +482,8 @@ async fn run_production(
     let mut command = Command::new(&request.program);
     command
         .args(&request.args)
+        .env_clear()
+        .envs(sanitized_engine_env(std::env::vars_os().collect()))
         .envs(env.iter().map(|(key, value)| (key, value)))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -1060,5 +1205,200 @@ mod tests {
 
         let _ = fs::remove_file(&script);
         let _ = fs::remove_file(&pid_file);
+    }
+
+    fn env(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
+        pairs
+            .iter()
+            .map(|(key, value)| (OsString::from(key), OsString::from(value)))
+            .collect()
+    }
+
+    fn env_keys(vars: &[(OsString, OsString)]) -> Vec<String> {
+        vars.iter()
+            .map(|(key, _)| key.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    fn env_value(vars: &[(OsString, OsString)], key: &str) -> Option<String> {
+        vars.iter()
+            .find(|(candidate, _)| candidate == key)
+            .map(|(_, value)| value.to_string_lossy().into_owned())
+    }
+
+    #[test]
+    fn sanitized_env_without_appimage_markers_is_unchanged() {
+        let vars = env(&[
+            ("PATH", "/home/user/.local/bin:/usr/bin:/bin"),
+            ("HOME", "/home/user"),
+            ("LD_LIBRARY_PATH", "/opt/custom/lib"),
+            ("PYTHONPATH", "/home/user/src"),
+            ("LANG", "en_US.UTF-8"),
+        ]);
+        assert_eq!(sanitized_engine_env(vars.clone()), vars);
+        assert!(sanitized_engine_env(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn sanitized_env_strips_appimage_runtime_vars_and_mount_path_entries() {
+        let vars = env(&[
+            ("APPDIR", "/tmp/.mount_FetchlLeCMEe"),
+            (
+                "APPIMAGE",
+                "/home/user/Applications/Fetchly_1.0.0_amd64.AppImage",
+            ),
+            ("OWD", "/home/user/Downloads"),
+            (
+                "LD_LIBRARY_PATH",
+                "/tmp/.mount_FetchlLeCMEe/usr/lib:/tmp/.mount_FetchlLeCMEe/usr/lib/x86_64-linux-gnu",
+            ),
+            ("PYTHONHOME", "/tmp/.mount_FetchlLeCMEe/usr/"),
+            ("PYTHONPATH", "/tmp/.mount_FetchlLeCMEe/usr/share/fetchly"),
+            (
+                "GIO_MODULE_DIR",
+                "/tmp/.mount_FetchlLeCMEe/usr/lib/gio/modules",
+            ),
+            (
+                "GSETTINGS_SCHEMA_DIR",
+                "/tmp/.mount_FetchlLeCMEe/usr/share/glib-2.0/schemas",
+            ),
+            (
+                "PATH",
+                "/tmp/.mount_FetchlLeCMEe/usr/bin:/tmp/.mount_FetchlLeCMEe/bin:/home/user/.local/bin:/usr/bin:/bin:/home/user/Applications",
+            ),
+            ("HOME", "/home/user"),
+            ("DISPLAY", ":0"),
+            ("WAYLAND_DISPLAY", "wayland-0"),
+            ("XDG_RUNTIME_DIR", "/run/user/1000"),
+            ("XDG_CONFIG_HOME", "/home/user/.config"),
+            ("LANG", "en_US.UTF-8"),
+            ("USER", "user"),
+        ]);
+
+        let sanitized = sanitized_engine_env(vars);
+        assert_eq!(
+            env_keys(&sanitized),
+            vec![
+                "PATH",
+                "HOME",
+                "DISPLAY",
+                "WAYLAND_DISPLAY",
+                "XDG_RUNTIME_DIR",
+                "XDG_CONFIG_HOME",
+                "LANG",
+                "USER",
+            ]
+        );
+        assert_eq!(
+            env_value(&sanitized, "PATH").as_deref(),
+            Some("/home/user/.local/bin:/usr/bin:/bin")
+        );
+        assert_eq!(env_value(&sanitized, "HOME").as_deref(), Some("/home/user"));
+        assert_eq!(
+            env_value(&sanitized, "LANG").as_deref(),
+            Some("en_US.UTF-8")
+        );
+        for stripped in [
+            "APPDIR",
+            "APPIMAGE",
+            "OWD",
+            "LD_LIBRARY_PATH",
+            "PYTHONHOME",
+            "PYTHONPATH",
+            "GIO_MODULE_DIR",
+            "GSETTINGS_SCHEMA_DIR",
+        ] {
+            assert!(
+                env_value(&sanitized, stripped).is_none(),
+                "{stripped} must be stripped"
+            );
+        }
+    }
+
+    #[test]
+    fn sanitized_env_path_filter_uses_component_boundaries_and_handles_trailing_slashes() {
+        let vars = env(&[
+            ("APPDIR", "/tmp/.mount_X/"),
+            (
+                "PATH",
+                "/tmp/.mount_X/usr/bin:/tmp/.mount_X2/bin:/tmp/.mount_X/bin:/usr/bin:/tmp/.mount_Xextra/bin",
+            ),
+        ]);
+        let sanitized = sanitized_engine_env(vars);
+        assert_eq!(
+            env_value(&sanitized, "PATH").as_deref(),
+            Some("/tmp/.mount_X2/bin:/usr/bin:/tmp/.mount_Xextra/bin")
+        );
+
+        let vars = env(&[
+            ("APPIMAGE", "/opt/fetchly/Fetchly.AppImage"),
+            ("PATH", "/opt/fetchly/bin:/opt/fetchly2/bin:/usr/bin"),
+        ]);
+        let sanitized = sanitized_engine_env(vars);
+        assert_eq!(
+            env_value(&sanitized, "PATH").as_deref(),
+            Some("/opt/fetchly2/bin:/usr/bin")
+        );
+
+        let vars = env(&[
+            ("APPIMAGE", "/opt/fetchly/Fetchly.AppImage"),
+            ("PATH", "/opt/fetchly:/opt/fetchly/app/bin:/usr/local/bin"),
+        ]);
+        let sanitized = sanitized_engine_env(vars);
+        assert_eq!(
+            env_value(&sanitized, "PATH").as_deref(),
+            Some("/usr/local/bin")
+        );
+    }
+
+    #[test]
+    fn sanitized_env_detects_appimage_from_either_marker() {
+        let appdir_only = env(&[
+            ("APPDIR", "/tmp/.mount_OnlyAppDir"),
+            ("PYTHONHOME", "/tmp/.mount_OnlyAppDir/usr"),
+            ("PATH", "/tmp/.mount_OnlyAppDir/usr/bin:/usr/bin"),
+            ("HOME", "/home/user"),
+        ]);
+        let sanitized = sanitized_engine_env(appdir_only);
+        assert!(env_value(&sanitized, "APPDIR").is_none());
+        assert!(env_value(&sanitized, "PYTHONHOME").is_none());
+        assert_eq!(env_value(&sanitized, "PATH").as_deref(), Some("/usr/bin"));
+        assert_eq!(env_value(&sanitized, "HOME").as_deref(), Some("/home/user"));
+
+        let appimage_only = env(&[
+            ("APPIMAGE", "/home/user/Downloads/Fetchly.AppImage"),
+            ("LD_LIBRARY_PATH", "/tmp/custom/lib"),
+            ("PATH", "/home/user/Downloads/bin:/usr/local/bin:/usr/bin"),
+        ]);
+        let sanitized = sanitized_engine_env(appimage_only);
+        assert!(env_value(&sanitized, "APPIMAGE").is_none());
+        assert!(env_value(&sanitized, "LD_LIBRARY_PATH").is_none());
+        assert_eq!(
+            env_value(&sanitized, "PATH").as_deref(),
+            Some("/usr/local/bin:/usr/bin")
+        );
+    }
+
+    #[test]
+    fn sanitized_env_omits_path_when_only_appimage_entries_remain() {
+        let vars = env(&[
+            ("APPDIR", "/tmp/.mount_X"),
+            ("PATH", "/tmp/.mount_X/usr/bin:/tmp/.mount_X/bin"),
+            ("HOME", "/home/user"),
+        ]);
+        let sanitized = sanitized_engine_env(vars);
+        assert_eq!(env_keys(&sanitized), vec!["HOME"]);
+        assert_eq!(env_value(&sanitized, "HOME").as_deref(), Some("/home/user"));
+
+        let vars = env(&[
+            ("APPIMAGE", "/tmp/.mount_Y/Fetchly.AppImage"),
+            ("PATH", "/tmp/.mount_Y/usr/bin"),
+        ]);
+        let sanitized = sanitized_engine_env(vars);
+        assert!(sanitized.is_empty());
+
+        let vars = env(&[("APPDIR", "/tmp/.mount_Z"), ("HOME", "/home/user")]);
+        let sanitized = sanitized_engine_env(vars);
+        assert_eq!(env_keys(&sanitized), vec!["HOME"]);
     }
 }

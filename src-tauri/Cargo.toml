@@ -1,6 +1,6 @@
 [package]
 name = "fetchly"
-version = "1.0.0"
+version = "1.0.1"
 description = "Fetchly core application"
 authors = ["Fetchly contributors"]
 edition = "2024"
@@ -35,6 +35,12 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Official Tauri plugin used only for Linux production builds (serves the
+# embedded Trunk frontend over a 127.0.0.1 HTTP loopback origin so the official
+# YouTube embed receives a real HTTP(S) origin). See `src/loopback.rs`.
+tauri-plugin-localhost = "2"
 
 [dev-dependencies]
 base64 = "0.23"

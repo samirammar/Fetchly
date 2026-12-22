@@ -4,10 +4,104 @@ All notable changes to Fetchly are documented in this file.
 
 Fetchly follows [Semantic Versioning](https://semver.org/) for its application
 and bundle version (`Cargo.toml` packages and `src-tauri/tauri.conf.json`).
-`1.0.0` is the first public release; the repository was developed at
+`1.0.0` is the first public release; `1.0.1` is the patch release fixing two
+Linux packaging defects reported from the published v1.0.0 packages (packages
+and tag pending publication as of 2026-12-22). The repository was developed at
 pre-release version `0.1.0` and advanced to `1.0.0` in T-706.
 
-## 1.0.0 — 2026-12-22 (released)
+## 1.0.1 — 2026-12-22 (patch release prepared; packages pending publication)
+
+> **Release status:** Version `1.0.1` is bumped in all four workspace crates,
+> `Cargo.lock`, and `src-tauri/tauri.conf.json`. **Signed `1.0.1` packages, tag
+> `v1.0.1`, and the updated `latest.json` have not been published yet**; the
+> live release remains [v1.0.0](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0).
+> Package build/publication and packaged retests remain tracked in T-706. The
+> verification below is local/offline unless stated.
+
+### Fixed
+
+- **Linux production embedded YouTube player origin (resolves Open Decision
+  #6):** the published `1.0.0` Linux `.deb`/AppImage served the frontend from
+  `tauri://localhost`, which YouTube rejects with player error 153 (dev
+  playback via `http://localhost:1420` worked). Linux production builds
+  (`cfg!(target_os = "linux") && !tauri::is_dev()`) now serve the embedded
+  Trunk `dist` assets over a real loopback HTTP origin using the official
+  `tauri-plugin-localhost` 2.4.0 dependency (Linux target only).
+  `src-tauri/src/loopback.rs` selects an ephemeral free port strictly on
+  `127.0.0.1`; the plugin binds only that address; and setup declares the real
+  `http://127.0.0.1:<port>/` origin as the runtime `build.frontendDist`
+  (`FrontendDist::Url`) and main window URL (`WebviewUrl::External`). The
+  committed `tauri.conf.json` main window is created in setup (`"create":
+  false`, preserving label `main`, title `Fetchly`, and 800×600 size); dev,
+  Windows, and non-Linux builds keep `WebviewUrl::App("index.html")`. A
+  runtime remote capability `linux-loopback-origin` is scoped to window
+  `main`, `.local(false)`, and the exact loopback origin, mirroring the
+  existing least-privilege permissions from `capabilities/default.json`
+  (including the scoped YouTube-watch-only `opener:allow-open-url`).
+  CSP/devCsp are unchanged; `window.location.origin` is the genuine loopback
+  origin and the player bridge passes it percent-encoded without origin
+  spoofing or bypass. Security caveat: the loopback server is unauthenticated
+  but bound only to `127.0.0.1` and serves only the embedded public frontend
+  assets through Tauri's AssetResolver (no filesystem, download/library data,
+  secrets, or tokens); IPC remains ACL-gated. If no port can be allocated,
+  setup logs a safe warning and falls back to the embedded app URL.
+- **Linux AppImage inherited environment broke external `yt-dlp`/`FFmpeg`:**
+  on `1.0.0` AppImage runs (user-visible “The download engine stopped
+  unexpectedly.”), engine probes and downloads failed as
+  `engine_process_failed` because AppImage `AppRun` exported `APPDIR`,
+  `APPIMAGE`, `OWD`, `LD_LIBRARY_PATH`, `PYTHONHOME` (pointing at
+  `/tmp/.mount.../usr/`), `PYTHONPATH`, `GIO_MODULE_DIR`, and
+  `GSETTINGS_SCHEMA_DIR`, and prepended AppImage mount directories to `PATH`.
+  `src-tauri/src/adapters/process_runner.rs` now spawns external engine child
+  processes with a sanitized environment (`sanitized_engine_env`): when
+  `APPDIR`/`APPIMAGE` are non-empty, those eight runtime variables are stripped
+  and `PATH` entries inside the AppImage mount root(s) are removed using
+  component-wise containment while preserving the order of remaining entries;
+  non-AppImage environments are unchanged and all unrelated variables (`HOME`,
+  `DISPLAY`, `WAYLAND_DISPLAY`, `XDG_*`, `LANG`, etc.) are preserved. This
+  applies to all external `yt-dlp`/`FFmpeg` child processes (engine probes,
+  metadata/search/playlist, downloads); test-only runner environment overrides
+  still take precedence.
+
+### Tests and local verification
+
+- `cargo fmt --check`, native/shared/fake-engine clippy, UI host/WASM clippy,
+  WASM check, and `trunk build` passed offline/headless.
+- Offline test totals: `fetchly-shared` 40, `fetchly` core 477 (320 lib + 157
+  integration), `fetchly-ui` 267, `fetchly-fake-engine` 38. New/updated
+  coverage includes `src-tauri/tests/loopback_config.rs` 6/6 (strict loopback
+  origin, ephemeral port, runtime app URL, create-false window config,
+  capability permission parity, exact-origin URL pattern), the player bridge
+  loopback-origin encoding test, 19 `process_runner` unit tests (AppImage
+  environment stripping/PATH filtering/non-AppImage pass-through),
+  `csp_config` 4/4, and `updater_config` 5/5.
+- A local production-mode debug build (`cargo tauri build --debug --no-bundle
+  --ci`, custom-protocol) under isolated XDG directories served the UI on
+  `127.0.0.1:39841`: `GET /` returned `index.html` with the strict production
+  CSP and hashed CSS/JS references, WASM returned `200 application/wasm`, and
+  the WebView maintained loopback connections. Captured AppImage environment
+  made `yt-dlp --version` and `ffmpeg -version` exit 1; with the sanitized
+  environment both exited 0. `cargo check -p fetchly --features
+  tauri/custom-protocol` passed, and Tauri config schema validation reported
+  0 errors.
+- **Remaining manual QA (NOT RUN):** build/publish signed `1.0.1` packages and
+  updated `latest.json`; retest embedded YouTube playback in the packaged Linux
+  WebView and a real AppImage download with system `yt-dlp`/`FFmpeg`;
+  clean-machine Windows/Ubuntu install/launch/playback/download/uninstall QA;
+  real installed-app update from `1.0.0` to `1.0.1`; Windows Authenticode
+  signing decision/SmartScreen; and Windows WebView2 playback verification.
+  Open Decision #6 is resolved by this implementation; no packaged `1.0.1`
+  pass is claimed.
+
+## 1.0.0 — 2026-12-22 (released; historical record)
+
+> **Historical v1.0.0 record (superseded for Linux by 1.0.1):** v1.0.0 remains
+> published, and its asset sizes/SHA-256 below remain historical release
+> evidence. Its Linux `.deb`/AppImage have the two defects fixed in `1.0.1`
+> above (production `tauri://localhost` origin error 153 and AppImage engine
+> environment inheritance) and are superseded for Linux once `1.0.1` packages
+> are published. The published `1.0.0` Windows installers remain the current
+> published Windows build pending `1.0.1` publication.
 
 > **Release status:** **Published** on 2026-12-22 as
 > [GitHub Release v1.0.0](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0)
@@ -27,9 +121,10 @@ pre-release version `0.1.0` and advanced to `1.0.0` in T-706.
 > `0.1.0` Fedora bundles from T-704 remain stale verification builds and are
 > not release artifacts. **Still pending manual QA:** clean-machine Windows/
 > Ubuntu installed-package QA, real installed-app update from an older signed
-> version, Windows Authenticode signing decision (published Windows installers
-> are unsigned; SmartScreen warning applies), and Open Decision #6 (Linux
-> production embedded-player origin error 153). See
+> version, and Windows Authenticode signing decision (published Windows
+> installers are unsigned; SmartScreen warning applies). Open Decision #6
+> (Linux production embedded-player origin error 153) was resolved in the
+> `1.0.1` patch above (packaged retest pending). See
 > [docs/release-notes-1.0.md](docs/release-notes-1.0.md) for exact artifact
 > sizes/SHA-256, verification evidence, and the remaining checklist, and
 > [docs/updater.md](docs/updater.md) for updater/signing details.
@@ -153,13 +248,22 @@ pre-release version `0.1.0` and advanced to `1.0.0` in T-706.
   `yt-dlp`. Fetchly does not install/update them, and does not separately
   detect/display the `yt-dlp` JS-runtime warning. See
   [docs/engine-setup.md](docs/engine-setup.md).
-- **Production Linux embedded-player origin (Open Decision #6):** packaged
-  Linux builds use `tauri://localhost`, which YouTube rejects with error 153;
-  dev playback via `http://localhost:1420` works. Fetchly shows an
-  understandable error state with **Open on YouTube** and does not spoof the
-  origin. The production origin strategy remains open and must be resolved or
-  explicitly accepted before T-706/G7 sign-off. Windows WebView2 embedded
-  playback (`http://tauri.localhost` expected) is unverified.
+- **Production Linux embedded-player origin (Open Decision #6; fixed in
+  1.0.1):** packaged `1.0.0` Linux builds use `tauri://localhost`, which
+  YouTube rejects with error 153; dev playback via `http://localhost:1420`
+  works. Fetchly shows an understandable error state with **Open on YouTube**
+  and does not spoof the origin. Resolved in `1.0.1` by serving the embedded UI
+  from a genuine loopback HTTP origin (see above); packaged Linux playback
+  retest on `1.0.1` remains pending. Windows WebView2 embedded playback
+  (`http://tauri.localhost` expected) is unverified.
+- **Linux AppImage engine environment defect (fixed in 1.0.1):** packaged
+  `1.0.0` AppImage `AppRun` exported `APPDIR`/`PYTHONHOME`/`LD_LIBRARY_PATH`
+  and related runtime values to child processes, breaking external
+  Python-based `yt-dlp` and system `FFmpeg` probes/downloads (user-visible
+  “The download engine stopped unexpectedly.” / `engine_process_failed`).
+  Resolved in `1.0.1` by sanitizing the environment of external engine child
+  processes (`process_runner::sanitized_engine_env`); packaged AppImage retest
+  on `1.0.1` remains pending.
 - **Windows packages published but unsigned Authenticode and not clean-machine
   verified:** `bundle.windows` config and documentation are complete (WebView2
   `downloadBootstrapper` silent, NSIS per-user English/Arabic, WiX per-machine
@@ -186,10 +290,12 @@ pre-release version `0.1.0` and advanced to `1.0.0` in T-706.
   codec/seek/fullscreen behavior on installed packages remain manual release QA.
 - **Updater published; installed-app update from an older version still manual
   QA:** the signed `v1.0.0` release and live `latest.json` are published and the
-  release workflow ran successfully, but only `v1.0.0` exists, so a real
+  release workflow ran successfully, but only `v1.0.0` is published as of
+  2026-12-22 (`1.0.1` patch packages are pending publication), so a real
   installed-app update from an older packaged signed version on Windows/Ubuntu
-  22.04 remains **NOT RUN**. Updates require explicit approval, only update
-  Fetchly itself (not `yt-dlp`/`FFmpeg`), and use GitHub Releases over HTTPS.
+  22.04 remains **NOT RUN** (the `1.0.0` → `1.0.1` path becomes testable after
+  `1.0.1` publication). Updates require explicit approval and only update
+  Fetchly itself (not `yt-dlp`/`FFmpeg`), using GitHub Releases over HTTPS.
 - **Not included in 1.0 (out of scope / backlog):** macOS packaging/signing
   (T-802), in-app engine installation/update (T-803), MP3 conversion and
   metadata tags (T-804), subtitle downloads (T-805), live-stream downloads,

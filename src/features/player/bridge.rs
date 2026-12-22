@@ -47,10 +47,12 @@ pub fn is_valid_video_id(video_id: &str) -> bool {
 
 /// How the current page origin is passed to the official player.
 ///
-/// YouTube expects an HTTP(S) `origin` query parameter. Custom-scheme origins
-/// such as Tauri's production `tauri://localhost` (Linux) are omitted from the
-/// URL; the bridge still validates incoming messages by origin and source and
-/// never spoofs an origin.
+/// YouTube expects an HTTP(S) `origin` query parameter. Development
+/// (`http://localhost:1420`), Windows production (`http://tauri.localhost`),
+/// and Linux production loopback HTTP (`http://127.0.0.1:<port>`) are real
+/// HTTP origins and are forwarded as-is; custom-scheme origins such as
+/// `tauri://localhost` are omitted from the URL. The bridge still validates
+/// incoming messages by origin and source and never spoofs an origin.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OriginPolicy {
     /// Origin of the host page as reported by the webview.
@@ -901,6 +903,20 @@ mod tests {
             "https://www.youtube.com/embed/jNQXAC9IVRw?enablejsapi=1&playsinline=1&rel=0&widgetid=fetchly-player&origin=http%3A%2F%2Flocalhost%3A1420"
         );
         assert_eq!(policy.iframe_origin_param.as_deref(), Some(DEV_ORIGIN));
+    }
+
+    #[test]
+    fn linux_loopback_http_origin_is_passed_to_the_embed_and_url_encoded() {
+        const LOOPBACK_ORIGIN: &str = "http://127.0.0.1:43123";
+        let policy = OriginPolicy::for_origin(LOOPBACK_ORIGIN);
+        let url = embed_url(VIDEO_ID, &policy).expect("valid video id");
+
+        assert_eq!(
+            url,
+            "https://www.youtube.com/embed/jNQXAC9IVRw?enablejsapi=1&playsinline=1&rel=0&widgetid=fetchly-player&origin=http%3A%2F%2F127.0.0.1%3A43123"
+        );
+        assert_eq!(policy.iframe_origin_param.as_deref(), Some(LOOPBACK_ORIGIN));
+        assert_eq!(policy.page_origin, LOOPBACK_ORIGIN);
     }
 
     #[test]

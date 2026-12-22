@@ -5,15 +5,23 @@ AppImage), what the packages install, the runtime dependencies they expect,
 and what was verified in the release-packaging environment.
 
 Supported v1.0 Linux target: **Ubuntu 22.04+** and equivalent Debian-family or
-Fedora-style desktop distributions with WebKitGTK 4.1 and GTK 3. The T-704
-verification run below was executed on the Fedora 44 headless authoring host,
-not on a clean Ubuntu VM. The final `1.0.0` `.deb` and AppImage were later built
-on GitHub Actions `ubuntu-22.04` (glibc 2.35 baseline) by release workflow run
-`50962508337` and published at <https://github.com/samirammar/Fetchly/releases/tag/v1.0.0>
-(sizes/SHA-256 below and in [release-notes-1.0.md](release-notes-1.0.md)).
+Fedora-style desktop distributions with WebKitGTK 4.1 and GTK 3. **Current
+version: `1.0.1` (2026-12-22) — signed packages are pending build/publication.**
+The `1.0.1` patch fixes two defects reported from the published Linux `1.0.0`
+package: Linux production embedded-player origin error 153 (now served from a
+real loopback HTTP origin via the official `tauri-plugin-localhost` 2.4.0,
+resolving Open Decision #6) and the AppImage inherited environment breaking
+external `yt-dlp`/`FFmpeg` (sanitized external-engine child environment). The
+previously published `1.0.0` Linux `.deb`/AppImage (built on GitHub Actions
+`ubuntu-22.04` / glibc 2.35 baseline by release workflow run `50962508337` and
+published at <https://github.com/samirammar/Fetchly/releases/tag/v1.0.0>) are
+**historical/superseded for Linux** pending `1.0.1` publication; their
+sizes/SHA-256 remain in §5 as release evidence. The T-704 verification run was
+executed on the Fedora 44 headless authoring host, not on a clean Ubuntu VM.
 Clean-machine Ubuntu 22.04/24.04 installation and GUI checks are still **NOT
-RUN** manual release QA tracked in [qa-matrix.md](qa-matrix.md) (T-706 blocked,
-Gate G7 open).
+RUN** manual release QA tracked in [qa-matrix.md](qa-matrix.md) (T-706 resumed,
+Gate G7 open). See [release-notes-1.0.md](release-notes-1.0.md) for the
+`1.0.1` patch notes and remaining QA.
 
 ## 1. Bundle configuration
 
@@ -23,7 +31,7 @@ metadata:
 | Field | Value | Purpose |
 |---|---|---|
 | `productName` | `Fetchly` | Window/desktop name, package filename prefix, and Linux resource directory name (`/usr/lib/Fetchly`). |
-| `version` | `1.0.0` | Release version (bumped from `0.1.0` in T-706). |
+| `version` | `1.0.1` | Current release version (bumped from `0.1.0` → `1.0.0` in T-706; `1.0.1` patch 2026-12-22, packages pending publication). |
 | `identifier` | `com.samirammar.fetchly` | Stable app data/log directory and package identity. |
 | `bundle.targets` | `"all"` | Shared configuration for Linux, Windows (NSIS/MSI), and other Tauri bundle targets. On Linux, pass `--bundles deb` or `--bundles appimage` because the full set also includes RPM and Pacman targets that require host tools (`rpmbuild`, `makepkg`). |
 | `bundle.category` | `Video` | Freedesktop desktop categories `AudioVideo;Video;` and macOS video category. |
@@ -76,6 +84,74 @@ Ubuntu 24.04 renamed some Debian packages with the `t64` suffix (for example
 22.04-era dependency names declared by Tauri. If a future distribution changes
 the names without compatibility provides, update `bundle.linux.deb.depends` or
 the Tauri version in a follow-up.
+
+### Linux production loopback HTTP origin (1.0.1)
+
+The `1.0.0` Linux packages served the embedded frontend from
+`tauri://localhost`, which YouTube's official embed rejects with player error
+153 (dev `http://localhost:1420` worked; Windows production
+`http://tauri.localhost` is HTTP). For Linux production builds
+(`cfg!(target_os = "linux") && !tauri::is_dev()`), `1.0.1` serves the embedded
+Trunk `dist` assets over a real loopback HTTP origin and passes that genuine
+origin through the player bridge (no origin spoofing or bypass; CSP/devCsp are
+unchanged):
+
+- **Dependency:** `[target.'cfg(target_os = "linux")'.dependencies]
+  tauri-plugin-localhost = "2"` in `src-tauri/Cargo.toml` (resolved 2.4.0;
+  Linux target only).
+- **Origin/port selection (`src-tauri/src/loopback.rs`):** probes an ephemeral
+  free port by binding `TcpListener` to `127.0.0.1:0` (never `0.0.0.0` or a
+  LAN-reachable host), drops the probe, and uses the strict origin
+  `http://127.0.0.1:<port>/`. If allocation fails, setup logs a safe warning
+  and falls back to the embedded app URL.
+- **Plugin/window wiring (`src-tauri/src/lib.rs`):** the localhost plugin is
+  registered only on Linux production with `.host("127.0.0.1")` and the chosen
+  port. `src-tauri/tauri.conf.json` main window now has `"create": false`
+  (preserving default label `main`, title `Fetchly`, 800×600 dimensions) and is
+  created in setup after logging/state initialization: Linux production uses
+  `WebviewUrl::External(http://127.0.0.1:<port>/)`; dev
+  (`http://localhost:1420`), Windows (`http://tauri.localhost`), and other
+  platforms keep `WebviewUrl::App("index.html")`. Committed
+  `build.frontendDist` stays `../dist`; runtime setup sets
+  `config.build.frontendDist = FrontendDist::Url(origin)` via
+  `Context::config_mut` so Tauri treats exactly the real HTTP origin as the app
+  URL.
+- **Capability:** runtime remote capability `linux-loopback-origin` is scoped
+  to window `main`, `.local(false)`, and the exact origin URL
+  (`http://127.0.0.1:<port>`), mirroring every least-privilege permission from
+  `src-tauri/capabilities/default.json` (`core:default`, `dialog:allow-open`,
+  five notification permissions, and scoped `opener:allow-open-url` for
+  canonical YouTube watch URLs only). No broad filesystem/shell/HTTP
+  permissions are added.
+- **Security caveat:** `tauri-plugin-localhost` is an unauthenticated loopback
+  HTTP server. It binds only `127.0.0.1` and serves only the embedded public
+  frontend assets through Tauri's AssetResolver (no filesystem, download/library
+  data, secrets, credentials, tokens, or extra endpoints). A local process can
+  fetch the same static bundle already shipped in the app; IPC remains
+  ACL-gated/protected by Tauri.
+
+### External engine environment sanitization (AppImage, 1.0.1)
+
+On the `1.0.0` Linux AppImage, the AppImage `AppRun` exported runtime variables
+(`APPDIR`, `APPIMAGE`, `OWD`, `LD_LIBRARY_PATH`, `PYTHONHOME` pointing at
+`/tmp/.mount.../usr/`, `PYTHONPATH`, `GIO_MODULE_DIR`, `GSETTINGS_SCHEMA_DIR`)
+and prepended AppImage mount directories to `PATH`. External Python-based
+`yt-dlp` and system `FFmpeg` inherited them and failed to start (user-visible
+“The download engine stopped unexpectedly.” / `engine_process_failed`).
+`1.0.1` adds pure `sanitized_engine_env(vars)` in
+`src-tauri/src/adapters/process_runner.rs`, used by `run_production` for every
+external engine child via `.env_clear().envs(sanitized_engine_env(...))`:
+
+- If neither `APPDIR` nor `APPIMAGE` is non-empty, the environment is returned
+  unchanged.
+- When an AppImage is detected, those eight variables are stripped and `PATH`
+  entries equal to or lexically inside the AppImage mount root(s) are removed
+  with component-wise path containment while preserving order of other entries
+  (dropping `PATH` only if empty). Unrelated variables (`HOME`, `DISPLAY`,
+  `WAYLAND_DISPLAY`, `XDG_*`, `LANG`, etc.) are preserved.
+- Applies to all external `yt-dlp`/`FFmpeg` child processes (engine probes,
+  metadata/search/playlist, downloads); test-only runner environment overrides
+  still take precedence. External engines remain unbundled.
 
 ## 2. Build prerequisites (Ubuntu 22.04+)
 
@@ -130,13 +206,20 @@ cargo tauri build --bundles deb,appimage
 the release binary with the workspace release profile (LTO, strip, abort). On a
 cold build this can take several minutes.
 
-Artifacts for version `1.0.0` on x86_64 (source builds; the published binaries
-were built on GitHub Actions `ubuntu-22.04` by release workflow run `50962508337`
-and are attached to the [v1.0.0 GitHub Release](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0) —
-see §5):
+Current version `1.0.1` on x86_64 (signed `1.0.1` packages are **pending
+build/publication**; source builds produce the expected paths below, and no
+`1.0.1` sizes/SHA-256 are fabricated):
 
-- `target/release/bundle/deb/Fetchly_1.0.0_amd64.deb` (published: 8,976,754 B)
-- `target/release/bundle/appimage/Fetchly_1.0.0_amd64.AppImage` (published: 87,022,072 B)
+- `target/release/bundle/deb/Fetchly_1.0.1_amd64.deb`
+- `target/release/bundle/appimage/Fetchly_1.0.1_amd64.AppImage`
+
+The previously published `1.0.0` binaries (historical/superseded for Linux)
+were built on GitHub Actions `ubuntu-22.04` by release workflow run `50962508337`
+and attached to the [v1.0.0 GitHub Release](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0)
+(see §5): the `1.0.0` paths were `target/release/bundle/deb/Fetchly_1.0.0_amd64.deb`
+(8,976,754 B) and `target/release/bundle/appimage/Fetchly_1.0.0_amd64.AppImage`
+(87,022,072 B). The `1.0.1` release workflow build should use the same Ubuntu
+22.04 (glibc 2.35) baseline.
 
 Do not run plain `cargo tauri build` on a host without RPM/Pacman tooling: with
 `bundle.targets: "all"` Tauri's Linux target expansion also selects `rpm` and
@@ -149,7 +232,7 @@ restricting the Windows target list for T-703; Linux builds select formats with
 ### Debian package (`.deb`)
 
 ```bash
-sudo apt install ./target/release/bundle/deb/Fetchly_1.0.0_amd64.deb
+sudo apt install ./target/release/bundle/deb/Fetchly_1.0.1_amd64.deb
 fetchly                  # or launch Fetchly from the desktop menu
 sudo apt remove fetchly  # uninstall (keeps user data under ~/.local/share)
 ```
@@ -173,9 +256,13 @@ installed separately and configured in Settings or placed on `PATH`.
 ### AppImage
 
 ```bash
-chmod +x target/release/bundle/appimage/Fetchly_1.0.0_amd64.AppImage
-./target/release/bundle/appimage/Fetchly_1.0.0_amd64.AppImage
+chmod +x target/release/bundle/appimage/Fetchly_1.0.1_amd64.AppImage
+./target/release/bundle/appimage/Fetchly_1.0.1_amd64.AppImage
 ```
+
+(Use `Fetchly_1.0.0_...` filenames for the historical published `1.0.0`
+packages; Linux `1.0.0` packages are superseded by the pending `1.0.1`
+fixes.)
 
 The AppImage contains the binary, desktop entry, icon, and the same bundled
 `docs/` and `THIRD_PARTY_LICENSES.md`/`LICENSE` resources under
@@ -185,6 +272,18 @@ The AppImage contains the binary, desktop entry, icon, and the same bundled
 Runtime caveats:
 
 - The AppImage does **not** bundle the external engines `yt-dlp`/`FFmpeg`/Deno.
+- **External engine environment (`1.0.1` fix):** `1.0.0` AppImage `AppRun`
+  exported `APPDIR`, `APPIMAGE`, `OWD`, `LD_LIBRARY_PATH`, `PYTHONHOME`,
+  `PYTHONPATH`, `GIO_MODULE_DIR`, `GSETTINGS_SCHEMA_DIR`, and mount `PATH`
+  entries, causing external `yt-dlp`/`FFmpeg` to fail (user-visible “The
+  download engine stopped unexpectedly.”). `1.0.1` sanitizes these for external
+  engine child processes and preserves unrelated environment; see the
+  subsection in §1.
+- **Production origin (`1.0.1` fix):** the Linux production app serves embedded
+  frontend assets over `http://127.0.0.1:<ephemeral port>/` through
+  `tauri-plugin-localhost` instead of `tauri://localhost` (which YouTube
+  rejected with error 153). See the loopback subsection in §1; the server is
+  internal to the app runtime and adds no tray/background mode.
 - `bundleMediaFramework` is left disabled (Fetchly streams local media through
   its own `fetchly-media://` protocol and WebKitGTK, not the `asset://`
   GStreamer plugin). The linuxdeploy GTK plugin bundles GTK 3, WebKitGTK 4.1
@@ -206,7 +305,40 @@ Runtime caveats:
   run with `--appimage-extract-and-run` or extract the AppImage manually.
 - AppImages are not signed in v1.0.
 
-## 5. Verification in the T-704 environment
+## 5. Verification in the T-704 environment (historical) and `1.0.1` patch verification
+
+### `1.0.1` patch verification (2026-12-22, local/headless)
+
+- **Version consistency:** `1.0.1` in all four workspace crates, `Cargo.lock`,
+  and `src-tauri/tauri.conf.json`.
+- **Offline tests/builds:** `fetchly-shared` 40; `fetchly` core 477 (320 lib +
+  157 integration); `fetchly-ui` 267; `fetchly-fake-engine` 38. New/updated
+  coverage: `src-tauri/tests/loopback_config.rs` 6/6 (strict loopback origin,
+  ephemeral port, runtime app URL declaration, window `create: false` config,
+  capability permission parity, exact-origin URL pattern), `src-tauri/tests/csp_config.rs`
+  4/4, `src-tauri/tests/updater_config.rs` 5/5, 19 `process_runner` unit tests,
+  and the player-bridge test for the loopback origin. `cargo fmt --check`,
+  native/shared/fake-engine clippy, UI host/WASM clippy, WASM check, `trunk
+  build`, `cargo check -p fetchly --features tauri/custom-protocol`, and Tauri
+  config schema validation (0 errors) passed.
+- **Local production-mode debug server smoke:** `cargo tauri build --debug
+  --no-bundle --ci` (custom-protocol) under isolated XDG directories listened
+  on `127.0.0.1:39841`; `GET /` returned `index.html` with the strict
+  production CSP (`'self'`, `frame-src https://www.youtube.com`, `connect-src
+  'self' ipc: http://ipc.localhost`) and hashed CSS/JS references; WASM
+  returned `200 application/wasm`; the WebView maintained loopback connections.
+- **AppImage environment reproduction:** using the captured AppImage runtime
+  environment, `yt-dlp --version` and `ffmpeg -version` both exited 1; with
+  `sanitized_engine_env` applied both exited 0 (`yt-dlp 2026.12.12`, `ffmpeg
+  8.1.3`). The environment sanitization tests cover AppImage markers,
+  component-wise `PATH` filtering, trailing slashes, empty `PATH`, non-AppImage
+  pass-through, and preservation of unrelated variables.
+- **NOT RUN:** signed `1.0.1` package build/publication by the release workflow
+  (no `1.0.1` artifacts or SHA-256 yet), clean-machine install/launch, real
+  packaged WebKitGTK embedded playback retest, real AppImage download with
+  system `yt-dlp`/`FFmpeg`, and installed updater e2e `1.0.0` → `1.0.1`.
+
+### T-704 environment and `0.1.0` verification (historical)
 
 **Environment:** Fedora Linux 44 (Workstation, x86_64, headless), `rustc`/`cargo`
 1.98.1, Trunk 0.22.2, `tauri-cli` 2.13.1, WebKitGTK 4.1 2.54.3, GTK 3.24.52,
@@ -230,7 +362,14 @@ using Tauri's embedded linuxdeploy GTK plugin). Host glibc is 2.43.
 | `cargo tauri build --bundles deb --ci` | **PASS** — cold release build (LTO) 10m 50s, including `trunk build`; deb bundling succeeded | `target/release/bundle/deb/Fetchly_0.1.0_amd64.deb` — **7,872,572 bytes (7.51 MiB)**, SHA-256 `13d26f3a009e3e1a2b99db68f21a5bc068a8291ed929ee00e043283cf1bff12d` |
 | `cargo tauri build --bundles appimage --ci` | **PASS** — release rebuild 3m 52s; downloaded AppRun, linuxdeploy, and linuxdeploy-plugin-appimage into `~/.cache/tauri`; AppImage creation succeeded | `target/release/bundle/appimage/Fetchly_0.1.0_amd64.AppImage` — **109,660,664 bytes (104.58 MiB)**, SHA-256 `b9ed2e8f5d13f0baf4c4a6d820ccafe50ae979bef82c7d93599ef9efb2579330` |
 
-#### Final 1.0.0 release artifacts (GitHub Actions, 2026-12-22)
+#### Final 1.0.0 release artifacts (GitHub Actions, 2026-12-22 — historical; Linux superseded by 1.0.1)
+
+> **Historical Linux 1.0.0 artifacts:** these published sizes/SHA-256 remain
+> release evidence, but the Linux `1.0.0` `.deb`/AppImage contain the two
+> defects fixed in `1.0.1` (production `tauri://localhost` origin error 153 and
+> AppImage external-engine environment inheritance) and are superseded for
+> Linux once `1.0.1` packages are published. `1.0.1` artifact names/checksums
+> are pending actual build/publication (not fabricated).
 
 Built and published by `.github/workflows/release.yml` run `50962508337`
 (**success**; Linux job `Signed Linux packages (Ubuntu 22.04)` success
@@ -307,24 +446,36 @@ install/GUI smoke tests remain **NOT RUN**.
 
 ## 6. Manual clean-machine checklist (T-706 / release QA)
 
-Clean-machine verification of the published
+Clean-machine verification of the **pending `v1.0.1` Linux artifacts**
+(`Fetchly_1.0.1_amd64.deb`, `Fetchly_1.0.1_amd64.AppImage`) is required once
+built/published and must be recorded in [qa-matrix.md](qa-matrix.md) before
+T-706/G7 sign-off. The published
 [`v1.0.0` Linux artifacts](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0)
-(`Fetchly_1.0.0_amd64.deb`, `Fetchly_1.0.0_amd64.AppImage`) was not possible in
-the headless authoring environment and must be recorded in
-[qa-matrix.md](qa-matrix.md) before T-706/G7 sign-off:
+(`Fetchly_1.0.0_amd64.deb`, `Fetchly_1.0.0_amd64.AppImage`) are
+historical/superseded for Linux by the `1.0.1` fixes (origin error 153 and
+AppImage engine environment). None of this clean-machine verification was
+possible in the headless authoring environment (**NOT RUN**):
 
-1. Download and verify the `.deb`/AppImage (SHA-256 in the release notes), then
-   install the `.deb` or run the AppImage on a clean Ubuntu 22.04 and 24.04
-   VM/container with a desktop session; verify apt resolves every dependency
-   and `fetchly` launches from the menu.
-2. Confirm About shows `Fetchly 1.0.0`, the engine
-   cards show Missing on a fresh profile, and all five documentation buttons
-   open the bundled files without the repository present.
+1. Download and verify the `1.0.1` `.deb`/AppImage (record SHA-256 only from the
+   actual published artifacts/release notes), then install the `.deb` or run
+   the AppImage on a clean Ubuntu 22.04 and 24.04 VM/container with a desktop
+   session; verify apt resolves every dependency and `fetchly` launches from
+   the menu.
+2. Confirm About shows `Fetchly 1.0.1`, the engine cards show Missing on a fresh
+   profile, and all five documentation buttons open the bundled files without
+   the repository present.
 3. Install `yt-dlp` and `FFmpeg` (see [engine-setup.md](engine-setup.md)),
-   refresh engine status, play a short public video via the official embed
-   (note Open Decision #6 production Linux error 153), download a short video
-   at 360p, play the downloaded file in Library with audio/video and seeking,
-   and verify no `.part` files remain.
+   refresh engine status, play a short public video via the official embed and
+   verify it loads in the real WebKitGTK build over the loopback HTTP origin
+   (no error 153; inspect `http://127.0.0.1:<port>` behavior if possible),
+   download a short video at 360p — including from the AppImage with system
+   `yt-dlp`/`FFmpeg` to verify engine environment sanitization — play the
+   downloaded file in Library with audio/video and seeking, and verify no
+   `.part` files remain.
 4. Verify **Open on YouTube**, **Open logs folder**, notifications, folder
    picker, file-manager reveal, and RTL/Arabic rendering on real WebKitGTK.
-5. Uninstall and confirm no system files are left behind (user data may stay).
+5. Verify **About → Updates** from an installed signed `1.0.0` build offers
+   signed `1.0.1` (`latest.json`), requires explicit confirmation, installs and
+   restarts on `1.0.1`, and rejects a tampered manifest/package; record the
+   installed-app update e2e result (currently **NOT RUN**).
+6. Uninstall and confirm no system files are left behind (user data may stay).

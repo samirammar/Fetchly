@@ -57,6 +57,7 @@ and pinned in `Cargo.lock`.
 | `tauri-plugin-notification` | 2.8.1 | Apache-2.0 OR MIT | Optional desktop notifications |
 | `tauri-plugin-opener` | 2.7.3 | Apache-2.0 OR MIT | Opening validated YouTube links, folders, logs, and local docs |
 | `tauri-plugin-updater` | 2.14.1 | Apache-2.0 OR MIT | Signed, approval-gated app updates through core Rust commands (no JS updater capability) |
+| `tauri-plugin-localhost` | 2.4.0 | Apache-2.0 OR MIT | Linux production loopback HTTP origin serving embedded frontend assets (`[target.'cfg(target_os = "linux")'.dependencies]`, added in `1.0.1`; not built on Windows) |
 | `leptos` | 0.8.23 | MIT | UI framework (client-side rendering to WASM) |
 | `sqlx` | 0.8.6 | MIT OR Apache-2.0 | SQLite access, migrations, and queries |
 | `tokio` | 1.55.0 | MIT | Async runtime and child-process management |
@@ -80,12 +81,14 @@ and pinned in `Cargo.lock`.
 
 ## Notable transitive dependencies
 
-`Cargo.lock` currently resolves **637 package entries**: the 4 Fetchly workspace
-packages plus **633 registry package entries** (including multiple versions of
-some crates; 586 unique package names across all target platforms — Linux and
-Windows). The audit was refreshed on 2026-12-22 after adding
+`Cargo.lock` currently resolves **642 package entries**: the 4 Fetchly workspace
+packages plus **638 registry package entries** (including multiple versions of
+some crates; **591 unique package names** across all target platforms — Linux
+and Windows). The audit was refreshed on 2026-12-22 after T-801 added
 `tauri-plugin-updater` 2.14.1 (and dev-only `base64` 0.23.1/`minisign-verify`
-0.3.2) in T-801. Most crates are dual-licensed **MIT OR Apache-2.0** or
+0.3.2), and again for the `1.0.1` patch adding `tauri-plugin-localhost` 2.4.0
+with its transitive `tiny_http`/`ascii`/`chunked_transfer`/`httpdate` chain
+(Linux target only). Most crates are dual-licensed **MIT OR Apache-2.0** or
 **MIT/Apache-2.0**; others include MIT-only, Apache-2.0, BSD-2/3-Clause, ISC,
 Zlib, 0BSD, CC0-1.0, Unlicense, Unicode-3.0, and a small number of MPL-2.0
 crates. Notable components include:
@@ -106,6 +109,7 @@ crates. Notable components include:
 | `adler2`, `libloading`, `subtle`, `base16` | per `Cargo.lock` | 0BSD OR MIT OR Apache-2.0; ISC; BSD-3-Clause; CC0-1.0 | Transitive utility dependencies |
 | `minisign-verify`, `semver`, `base64` | 0.3.2 / 1.0.28 / 0.23.1 | MIT; MIT OR Apache-2.0; MIT OR Apache-2.0 | Updater signature verification, version comparison, and encoding (`tauri-plugin-updater`) |
 | `reqwest`, `rustls`, `zip`, `tar`, `flate2`, `infer`, `percent-encoding`, `futures-util`, `http` | per `Cargo.lock` | MIT OR Apache-2.0; Apache-2.0 OR ISC OR MIT (rustls); MIT (zip/infer); MIT OR Apache-2.0 (others) | Updater HTTP/TLS download, archive extraction, and verification chain added with `tauri-plugin-updater` |
+| `tauri-plugin-localhost`, `tiny_http`, `ascii`, `chunked_transfer`, `httpdate` | 2.4.0 / 0.12.0 / 1.1.0 / 1.5.0 / 1.0.4 | Apache-2.0 OR MIT (`tauri-plugin-localhost`, `ascii`); MIT OR Apache-2.0 (`tiny_http`, `chunked_transfer`, `httpdate`) | Linux-only loopback HTTP server chain added with `tauri-plugin-localhost` in `1.0.1` for the production embedded-player origin |
 
 Fetchly does not vendor or copy full license texts in this file. To review the
 exact terms, consult the `LICENSE*`/`COPYING*` files in each crate's source

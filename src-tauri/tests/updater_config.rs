@@ -180,7 +180,7 @@ fn updater_config_is_signed_https_and_requires_signed_versions() {
         Value::Bool(true),
         "bundle.createUpdaterArtifacts must be enabled for signed updater artifacts"
     );
-    assert_eq!(config["version"], "1.0.0");
+    assert_eq!(config["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(config["identifier"], "com.samirammar.fetchly");
     assert_eq!(config["productName"], "Fetchly");
     // Existing T-703/T-704/T-706 packaging settings must remain intact.

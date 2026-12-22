@@ -44,7 +44,7 @@ user-installed (backlog T-803).
 | Capabilities | No `updater:` permission is added to `src-tauri/capabilities/default.json`; the UI communicates only through the core commands |
 | UI store | `src/state/update.rs`: `Idle → Checking → UpToDate / Available → Installing → Installed / Error`; one non-blocking startup check per app session; duplicate checks/installs guarded by state + request generations; no auto-install |
 | About UI | Updates section on `#/about`: current version, check status, available version, sanitized selectable release notes, date; **Download & install** opens a confirmation modal with version/notes and **Install update** / **Cancel** |
-| Release workflow | `.github/workflows/release.yml`: `v*` tag push or manual `workflow_dispatch` with a tag input; Ubuntu 22.04 signed deb/AppImage job followed by Windows signed NSIS/MSI job; publishes assets + `.sig` files + `latest.json` to the GitHub Release. Ran successfully as run `50962508337` and published `v1.0.0` (2026-12-22). |
+| Release workflow | `.github/workflows/release.yml`: `v*` tag push or manual `workflow_dispatch` with a tag input; Ubuntu 22.04 signed deb/AppImage job followed by Windows signed NSIS/MSI job; publishes assets + `.sig` files + `latest.json` to the GitHub Release. Ran successfully as run `50962508337` and published `v1.0.0` (2026-12-22). The `v1.0.1` patch version is prepared; its tag/packages/updated `latest.json` are pending build/publication. |
 
 ### Safety rules in the core
 
@@ -196,7 +196,8 @@ or publish a release with the configured secrets could publish an update.
      each platform's artifact is signed and its trusted comment carries the
      signed version, which the app checks against the announced version
      (`requireSignedVersion`). Protect the repository/release/tag permissions.
-   - **Published status (2026-12-22):** `.github/workflows/release.yml` ran
+   - **Published status (`v1.0.0` historical evidence, 2026-12-22):**
+     `.github/workflows/release.yml` ran
      **successfully** as run `50962508337` (manual `workflow_dispatch` on
      `main` `7a119fe`, tag input `v1.0.0`) and published GitHub Release
      <https://github.com/samirammar/Fetchly/releases/tag/v1.0.0>
@@ -214,6 +215,15 @@ or publish a release with the configured secrets could publish an update.
      were built on `windows-latest` and remain **unsigned Authenticode**.
      **Manual installed-app update e2e and clean-machine QA remain NOT RUN**
      (see below); do not claim those passed.
+   - **Current version `1.0.1` (2026-12-22; packages pending publication):**
+     `1.0.1` is a Linux packaging-fix patch (loopback HTTP origin for the
+     production embed resolving Open Decision #6; AppImage external-engine
+     environment sanitization). It is bumped in the workspace crates,
+     `Cargo.lock`, and `src-tauri/tauri.conf.json`, but **no `v1.0.1` tag,
+     signed artifacts, release workflow run, or updated `latest.json` have been
+     published yet**; the live manifest still reports `version: "1.0.0"`. Once
+     published through this workflow, `1.0.1` becomes the newer signed release
+     for the installed-app update e2e from `1.0.0` (not yet run).
 
 ### Manual end-to-end update test (to run at release time)
 
@@ -240,9 +250,13 @@ newer release) on a real Windows or Ubuntu 22.04+ machine:
 As of 2026-12-22 the signed GitHub Release workflow has run successfully and
 published `v1.0.0` with a live verified `latest.json`; however, the
 installed-app end-to-end update test above remains **NOT RUN** because only
-`v1.0.0` exists (there is no older signed installed release to update from, and
-no later signed release has been published). Clean-machine Windows/Ubuntu
-manual QA also remains NOT RUN (T-706 still blocked; Gate G7 open). Automated
+`v1.0.0` is published (there is no older signed installed release to update
+from, and no newer signed release has been published yet). The `1.0.1` patch
+version is prepared with Linux loopback-origin and AppImage environment fixes,
+but its packages/tag/`latest.json` are pending publication; once published,
+`1.0.1` provides the newer signed release for the `1.0.0` → `1.0.1` installed
+update e2e (still NOT RUN until executed). Clean-machine Windows/Ubuntu manual
+QA also remains NOT RUN (T-706 resumed/in progress; Gate G7 open). Automated
 offline tests cover the logic, config, release workflow, and signature
 rejection below.
 
@@ -348,6 +362,15 @@ cargo tauri info
 # config.schema.json and plugin Config deserialization (covered by updater_config)
 ```
 
+**`1.0.1` patch verification (2026-12-22, local/offline; update code unchanged):**
+`fetchly-shared` 40; `fetchly` core 477 (320 lib + 157 integration); `fetchly-ui`
+267; `fetchly-fake-engine` 38; `updater_config` 5/5 still passes (signed-version
+and invalid-signature checks unchanged), `loopback_config` 6/6, `csp_config`
+4/4, `process_runner` 19 unit tests; fmt/clippy native+UI/WASM, WASM check,
+`trunk build`, `cargo check -p fetchly --features tauri/custom-protocol`, and
+Tauri config schema validation (0 errors) passed. No `1.0.1` packages/tag/
+manifest are published yet; installed updater e2e remains NOT RUN.
+
 ## Troubleshooting
 
 - **Release workflow fails with `failed to decode secret key: incorrect updater
@@ -376,4 +399,7 @@ cargo tauri info
   warning may appear because the Windows packages are not code-signed yet.
 - **No update shown** — the running version is equal to or newer than the
   release, the endpoint has no newer release, or release was not published as
-  the latest GitHub Release. Equal/older versions are ignored.
+  the latest GitHub Release. Equal/older versions are ignored. As of
+  2026-12-22 the live manifest is still `1.0.0`, so the prepared `1.0.1` patch
+  will not be offered until its signed release + `latest.json` are published
+  (no `1.0.1` publication is claimed).
