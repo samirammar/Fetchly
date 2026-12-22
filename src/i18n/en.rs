@@ -882,6 +882,50 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         AboutDocOpened => "Opened in your default viewer.",
         AboutDocUnavailable => "This document isn't available in this build yet.",
         AboutDocOpenFailedTitle => "Couldn't open the document",
+
+        // About updates (T-801).
+        AboutUpdateSectionTitle => "Updates",
+        AboutUpdateSectionDescription => {
+            "Check GitHub Releases for a newer Fetchly version. Updates are never downloaded or installed without your approval."
+        }
+        AboutUpdatePrivacyNote => {
+            "Update checks contact GitHub Releases over HTTPS only. Fetchly sends no telemetry or personal data."
+        }
+        AboutUpdateCurrentVersionLabel => "Current version",
+        AboutUpdateAvailableVersionLabel => "Available version",
+        AboutUpdateInstalledVersionLabel => "Installed version",
+        AboutUpdatePublishedLabel => "Published",
+        AboutUpdateCheckButton => "Check for updates",
+        AboutUpdateChecking => "Checking for updates…",
+        AboutUpdateIdle => "Not checked yet.",
+        AboutUpdateUpToDate => "You're up to date.",
+        AboutUpdateAvailableTitle => "A new version is available.",
+        AboutUpdateReleaseNotesLabel => "Release notes",
+        AboutUpdateNoNotes => "No release notes were provided for this update.",
+        AboutUpdateDownloadInstall => "Download & install",
+        AboutUpdateInstalling => "Downloading and installing the update…",
+        AboutUpdateInstalledTitle => "Update installed",
+        AboutUpdateInstalledNote => "Restart Fetchly to finish updating to the new version.",
+        AboutUpdateDialogTitle => "Install update?",
+        AboutUpdateDialogDescription => {
+            "Review the release notes below. Fetchly downloads and verifies the signed package and installs it only after you confirm."
+        }
+        AboutUpdateDialogConfirm => "Install update",
+        AboutUpdateErrorCheckTitle => "Couldn't check for updates",
+        AboutUpdateErrorNetworkCheck => {
+            "Couldn't reach GitHub Releases to check for updates. Check your internet connection and try again."
+        }
+        AboutUpdateErrorCheckGeneric => "Fetchly couldn't check for updates. Try again later.",
+        AboutUpdateErrorInstallTitle => "Couldn't install the update",
+        AboutUpdateErrorNetworkInstall => {
+            "The update download was interrupted. Check your internet connection and try again."
+        }
+        AboutUpdateErrorChanged => {
+            "The available update changed before installation. Check for updates and approve the new version."
+        }
+        AboutUpdateErrorInstallGeneric => {
+            "The update couldn't be verified or installed. Fetchly didn't apply it; try again later."
+        }
     }
 }
 

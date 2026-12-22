@@ -6,11 +6,12 @@
 
 #![allow(dead_code)]
 
-use fetchly_shared::Language;
+use fetchly_shared::{ApiError, ErrorCode, Language, UpdateInfo};
 
 use crate::features::player::shortcuts::{PLAYER_SHORTCUTS, PlayerShortcutInfo, ShortcutScope};
 use crate::i18n::{MessageKey, t};
 use crate::ipc::DocumentationId;
+use crate::state::update::{UpdateErrorPhase, UpdateStatus};
 
 /// Localized presentation of one T-603 player keyboard shortcut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,6 +161,75 @@ pub const fn open_action_error_title(is_logs: bool) -> MessageKey {
     }
 }
 
+/// Phase of the update confirmation modal for the current store status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateDialogPhase {
+    /// Waiting for explicit user confirmation.
+    Confirm,
+    /// Approved install is in flight (close/cancel must be blocked).
+    Installing,
+    /// Update installed; show restart notice.
+    Installed,
+    /// Approved install failed; allow explicit Retry or Close.
+    Error,
+}
+
+/// Maps the current update status and modal target to the dialog phase.
+///
+/// Returns `None` when the status no longer matches the modal target (for
+/// example the available version changed or a check error occurred), so the
+/// UI can render a stale/close-only state instead of stale release notes.
+pub fn update_dialog_phase(
+    status: &UpdateStatus,
+    target: &UpdateInfo,
+) -> Option<UpdateDialogPhase> {
+    match status {
+        UpdateStatus::Available(info) if info.version == target.version => {
+            Some(UpdateDialogPhase::Confirm)
+        }
+        UpdateStatus::Installing(info) if info.version == target.version => {
+            Some(UpdateDialogPhase::Installing)
+        }
+        UpdateStatus::Installed(result) if result.version == target.version => {
+            Some(UpdateDialogPhase::Installed)
+        }
+        UpdateStatus::Error {
+            phase: UpdateErrorPhase::Install,
+            attempted: Some(info),
+            ..
+        } if info.version == target.version => Some(UpdateDialogPhase::Error),
+        _ => None,
+    }
+}
+
+/// Localized title key for an update check/install error phase.
+pub const fn update_error_title_key(phase: UpdateErrorPhase) -> MessageKey {
+    match phase {
+        UpdateErrorPhase::Check => MessageKey::AboutUpdateErrorCheckTitle,
+        UpdateErrorPhase::Install => MessageKey::AboutUpdateErrorInstallTitle,
+    }
+}
+
+/// Localized safe message key for a phase's core error code.
+///
+/// Raw `ApiError.details` and backend/network messages are never displayed.
+pub const fn update_error_message_key(error: &ApiError, phase: UpdateErrorPhase) -> MessageKey {
+    match phase {
+        UpdateErrorPhase::Check => {
+            if matches!(error.code, ErrorCode::Network) {
+                MessageKey::AboutUpdateErrorNetworkCheck
+            } else {
+                MessageKey::AboutUpdateErrorCheckGeneric
+            }
+        }
+        UpdateErrorPhase::Install => match error.code {
+            ErrorCode::Network => MessageKey::AboutUpdateErrorNetworkInstall,
+            ErrorCode::InvalidInput => MessageKey::AboutUpdateErrorChanged,
+            _ => MessageKey::AboutUpdateErrorInstallGeneric,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use fetchly_shared::Language;
@@ -280,6 +350,134 @@ mod tests {
                 doc_description_in(Language::En, doc_id),
                 doc_description_in(Language::Ar, doc_id)
             );
+        }
+    }
+
+    #[test]
+    fn update_error_copy_is_localized_phase_aware_and_never_uses_raw_details() {
+        let cases = [
+            (
+                ErrorCode::Network,
+                UpdateErrorPhase::Check,
+                MessageKey::AboutUpdateErrorCheckTitle,
+                MessageKey::AboutUpdateErrorNetworkCheck,
+            ),
+            (
+                ErrorCode::Internal,
+                UpdateErrorPhase::Check,
+                MessageKey::AboutUpdateErrorCheckTitle,
+                MessageKey::AboutUpdateErrorCheckGeneric,
+            ),
+            (
+                ErrorCode::Network,
+                UpdateErrorPhase::Install,
+                MessageKey::AboutUpdateErrorInstallTitle,
+                MessageKey::AboutUpdateErrorNetworkInstall,
+            ),
+            (
+                ErrorCode::InvalidInput,
+                UpdateErrorPhase::Install,
+                MessageKey::AboutUpdateErrorInstallTitle,
+                MessageKey::AboutUpdateErrorChanged,
+            ),
+            (
+                ErrorCode::Internal,
+                UpdateErrorPhase::Install,
+                MessageKey::AboutUpdateErrorInstallTitle,
+                MessageKey::AboutUpdateErrorInstallGeneric,
+            ),
+        ];
+        for (code, phase, title, message) in cases {
+            let mut error = ApiError::new(code);
+            error.details = Some("raw backend detail /secret".into());
+            assert_eq!(update_error_title_key(phase), title);
+            assert_eq!(update_error_message_key(&error, phase), message);
+            for language in [Language::En, Language::Ar] {
+                let title_text = t(language, title);
+                let message_text = t(language, message);
+                assert!(!title_text.trim().is_empty());
+                assert!(!message_text.trim().is_empty());
+                assert!(!message_text.contains("/secret"));
+                assert!(!message_text.contains("raw backend"));
+                if language == Language::Ar {
+                    assert!(contains_arabic(title_text));
+                    assert!(contains_arabic(message_text));
+                } else {
+                    assert!(!contains_arabic(title_text));
+                    assert!(!contains_arabic(message_text));
+                }
+            }
+            assert_ne!(
+                t(Language::En, message),
+                t(Language::Ar, message),
+                "update error message must be translated"
+            );
+        }
+    }
+
+    #[test]
+    fn update_dialog_phase_only_matches_the_current_approved_version() {
+        let target = UpdateInfo {
+            current_version: "1.0.0".into(),
+            version: "1.1.0".into(),
+            notes: Some("Notes".into()),
+            published_at: None,
+        };
+        let other = UpdateInfo {
+            version: "1.2.0".into(),
+            ..target.clone()
+        };
+        assert_eq!(
+            update_dialog_phase(&UpdateStatus::Available(target.clone()), &target),
+            Some(UpdateDialogPhase::Confirm)
+        );
+        assert_eq!(
+            update_dialog_phase(&UpdateStatus::Available(other.clone()), &target),
+            None
+        );
+        assert_eq!(
+            update_dialog_phase(&UpdateStatus::Installing(target.clone()), &target),
+            Some(UpdateDialogPhase::Installing)
+        );
+        assert_eq!(
+            update_dialog_phase(
+                &UpdateStatus::Installed(fetchly_shared::UpdateInstallResult {
+                    version: "1.1.0".into(),
+                    installed: true,
+                    restart_required: true,
+                }),
+                &target
+            ),
+            Some(UpdateDialogPhase::Installed)
+        );
+        assert_eq!(
+            update_dialog_phase(
+                &UpdateStatus::Error {
+                    phase: UpdateErrorPhase::Install,
+                    error: ApiError::new(ErrorCode::Network),
+                    attempted: Some(target.clone()),
+                },
+                &target
+            ),
+            Some(UpdateDialogPhase::Error)
+        );
+        assert_eq!(
+            update_dialog_phase(
+                &UpdateStatus::Error {
+                    phase: UpdateErrorPhase::Check,
+                    error: ApiError::new(ErrorCode::Network),
+                    attempted: Some(target.clone()),
+                },
+                &target
+            ),
+            None
+        );
+        for status in [
+            UpdateStatus::Idle,
+            UpdateStatus::Checking,
+            UpdateStatus::UpToDate,
+        ] {
+            assert_eq!(update_dialog_phase(&status, &target), None);
         }
     }
 

@@ -832,6 +832,50 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         AboutDocOpened => "تم الفتح في العارض الافتراضي.",
         AboutDocUnavailable => "هذه المستند غير متاح في هذا الإصدار بعد.",
         AboutDocOpenFailedTitle => "تعذّر فتح المستند",
+
+        // About updates (T-801).
+        AboutUpdateSectionTitle => "التحديثات",
+        AboutUpdateSectionDescription => {
+            "تحقّق من GitHub Releases لمعرفة ما إذا كان هناك إصدار أحدث من Fetchly. لا يتم تنزيل التحديثات أو تثبيتها أبدًا دون موافقتك."
+        }
+        AboutUpdatePrivacyNote => {
+            "تتصل عمليات فحص التحديثات بـ GitHub Releases عبر HTTPS فقط. لا يرسل Fetchly أي بيانات قياس عن بُعد أو بيانات شخصية."
+        }
+        AboutUpdateCurrentVersionLabel => "الإصدار الحالي",
+        AboutUpdateAvailableVersionLabel => "الإصدار المتاح",
+        AboutUpdateInstalledVersionLabel => "الإصدار المثبّت",
+        AboutUpdatePublishedLabel => "تاريخ النشر",
+        AboutUpdateCheckButton => "التحقق من وجود تحديثات",
+        AboutUpdateChecking => "جارٍ التحقق من وجود تحديثات...",
+        AboutUpdateIdle => "لم يتم التحقق بعد.",
+        AboutUpdateUpToDate => "لديك أحدث إصدار.",
+        AboutUpdateAvailableTitle => "يتوفر إصدار جديد.",
+        AboutUpdateReleaseNotesLabel => "ملاحظات الإصدار",
+        AboutUpdateNoNotes => "لم يتم تقديم ملاحظات إصدار لهذا التحديث.",
+        AboutUpdateDownloadInstall => "تنزيل التحديث وتثبيته",
+        AboutUpdateInstalling => "جارٍ تنزيل التحديث وتثبيته...",
+        AboutUpdateInstalledTitle => "تم تثبيت التحديث",
+        AboutUpdateInstalledNote => "أعد تشغيل Fetchly لإكمال التحديث إلى الإصدار الجديد.",
+        AboutUpdateDialogTitle => "تثبيت التحديث؟",
+        AboutUpdateDialogDescription => {
+            "راجع ملاحظات الإصدار أدناه. يقوم Fetchly بتنزيل الحزمة الموقّعة والتحقق منها وتثبيتها فقط بعد تأكيدك."
+        }
+        AboutUpdateDialogConfirm => "تثبيت التحديث",
+        AboutUpdateErrorCheckTitle => "تعذّر التحقق من وجود تحديثات",
+        AboutUpdateErrorNetworkCheck => {
+            "تعذّر الوصول إلى GitHub Releases للتحقق من التحديثات. تحقق من اتصالك بالإنترنت وحاول مرة أخرى."
+        }
+        AboutUpdateErrorCheckGeneric => "تعذّر على Fetchly التحقق من التحديثات. حاول مرة أخرى لاحقًا.",
+        AboutUpdateErrorInstallTitle => "تعذّر تثبيت التحديث",
+        AboutUpdateErrorNetworkInstall => {
+            "انقطع تنزيل التحديث. تحقق من اتصالك بالإنترنت وحاول مرة أخرى."
+        }
+        AboutUpdateErrorChanged => {
+            "تغيّر التحديث المتاح قبل التثبيت. تحقق من التحديثات ووافق على الإصدار الجديد."
+        }
+        AboutUpdateErrorInstallGeneric => {
+            "تعذّر التحقق من التحديث أو تثبيته. لم يطبّق Fetchly التحديث؛ حاول مرة أخرى لاحقًا."
+        }
     }
 }
 

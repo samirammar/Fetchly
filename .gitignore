@@ -1,2 +1,8 @@
 /dist/
 /target/
+
+# Never commit updater signing keys or passwords (stored outside the repo).
+updater.key
+updater.key.pub
+updater.password
+*.key

@@ -16,9 +16,12 @@ pre-release version `0.1.0` and advanced to `1.0.0` in T-706.
 > environment has no Windows build host/VM, no Ubuntu 22.04 (glibc 2.35)
 > baseline environment, and no GitHub remote/token. The ignored `target/`
 > `0.1.0` Linux bundles from T-704 are stale verification builds and are not
-> release artifacts. See [docs/release-notes-1.0.md](docs/release-notes-1.0.md)
+> release artifacts. The signed updater feature (T-801) and its release
+> workflow are implemented and offline-tested, but no signed release artifacts
+> or update manifest have been published/run yet. See
+> [docs/release-notes-1.0.md](docs/release-notes-1.0.md)
 > for the exact blockers, verification summary, and remaining release
-> checklist.
+> checklist, and [docs/updater.md](docs/updater.md) for updater/signing details.
 
 ### Added
 
@@ -84,13 +87,28 @@ pre-release version `0.1.0` and advanced to `1.0.0` in T-706.
   started/completed/failed/retry notices, one aggregated playlist summary per
   cycle, dedupe/terminal suppression, notification setting that suppresses OS
   notifications only, and safe validated tap navigation.
+- **Signed, approval-gated app updates (T-801):** `tauri-plugin-updater` with a
+  dedicated minisign signing key (public key embedded in `tauri.conf.json`,
+  private key kept outside the repo), `requireSignedVersion`, an HTTPS GitHub
+  Releases `latest.json` endpoint
+  (`https://github.com/samirammar/Fetchly/releases/latest/download/latest.json`),
+  a non-blocking startup check plus manual **Check for updates** in About,
+  sanitized/bounded release notes, and an explicit confirmation modal
+  (**Install update** / **Cancel**; Cancel/Escape/backdrop never install;
+  pending disables close). Core `update_check`/`update_install(expectedVersion)`
+  commands call the plugin Rust API (no JavaScript updater permissions) and
+  reject version mismatches, invalid signatures, and raw errors; invalid
+  signatures are rejected before installation. `.github/workflows/release.yml`
+  builds signed Ubuntu 22.04 `.deb`/AppImage and Windows NSIS/MSI artifacts plus
+  `latest.json` on `v*` tags using repository signing secrets; not yet run.
 - **About, diagnostics, logging, and privacy:** app/engine/system versions,
-  sanitized copyable diagnostics report (bounded, scrubs paths/usernames/URLs/
-  tokens), **Open logs folder**, allowlisted local documentation (user guide,
-  usage policy, engine setup, keyboard shortcuts, third-party licenses, MIT
-  license), and rolling local logs (3 × 1 MiB) with sanitized fields; no raw
-  stderr in the UI, no paths from UI to core, no telemetry, and no automatic
-  update checks.
+  update status/release notes, sanitized copyable diagnostics report (bounded,
+  scrubs paths/usernames/URLs/tokens), **Open logs folder**, allowlisted local
+  documentation (user guide, usage policy, engine setup, keyboard shortcuts,
+  third-party licenses, MIT license), and rolling local logs (3 × 1 MiB) with
+  sanitized fields; no raw stderr in the UI, no paths from UI to core, no
+  telemetry; update checks contact only GitHub Releases over HTTPS and never
+  install without approval.
 - **Unified error handling:** context-aware stderr/exit/IO/process classifier
   mapping to 29 stable `ErrorCode` values with stable EN/AR message and
   suggested-action keys; safe errors with retryability metadata and no raw
@@ -110,7 +128,9 @@ pre-release version `0.1.0` and advanced to `1.0.0` in T-706.
   ([docs/keyboard-shortcuts.md](docs/keyboard-shortcuts.md)), Linux packaging
   guide ([docs/linux-packaging.md](docs/linux-packaging.md)), Windows
   packaging guide ([docs/windows-packaging.md](docs/windows-packaging.md)),
-  MIT [LICENSE](LICENSE), and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+  updater and signing guide ([docs/updater.md](docs/updater.md)), signed
+  release workflow (`.github/workflows/release.yml`), MIT
+  [LICENSE](LICENSE), and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 ### Known limitations and out of scope in 1.0
 
@@ -145,12 +165,18 @@ pre-release version `0.1.0` and advanced to `1.0.0` in T-706.
   headless Chrome CDP mock smokes); real Tauri/WebView playback, native
   pickers, clipboard, file-manager reveal/delete, OS notifications, and local
   codec/seek/fullscreen behavior remain manual release QA.
-- **Not included in 1.0 (out of scope / backlog):** in-app automatic updates
-  (T-801), macOS packaging/signing (T-802), in-app engine installation/update
-  (T-803), MP3 conversion and metadata tags (T-804), subtitle downloads
-  (T-805), live-stream downloads, private/members-only/age/geo-restricted
-  content, DRM/paywall/login/cookie bypass, custom filename templates, proxies,
-  accounts/cloud sync, other platforms, and telemetry.
+- **Updater pending signed release/manual verification:** the updater is
+  implemented and offline-tested, but no signed `latest.json`/artifacts have
+  been published, `.github/workflows/release.yml` has not run, and a real
+  installed-app update from an older packaged version on Windows/Ubuntu 22.04
+  remains manual release QA. Updates require explicit approval, only update
+  Fetchly itself (not `yt-dlp`/`FFmpeg`), and use GitHub Releases over HTTPS.
+- **Not included in 1.0 (out of scope / backlog):** macOS packaging/signing
+  (T-802), in-app engine installation/update (T-803), MP3 conversion and
+  metadata tags (T-804), subtitle downloads (T-805), live-stream downloads,
+  private/members-only/age/geo-restricted content, DRM/paywall/login/cookie
+  bypass, custom filename templates, proxies, accounts/cloud sync, other
+  platforms, silent updates without approval, and telemetry.
 - **Product limits:** queued jobs from a previous session do not auto-start;
   all-skipped playlist starts have no persistent group card after restart;
   playlists are capped at the first 1,000 entries; search returns up to 10

@@ -67,7 +67,7 @@ The left sidebar (right side in Arabic RTL layout) has seven pages:
 | **Downloads** (`#/downloads`) | Follow progress and control single/playlist download jobs |
 | **Library** (`#/library`) | Browse completed downloads and play/open/delete local files |
 | **Settings** (`#/settings`) | Configure folders, quality, concurrency, notifications, engines, language, theme |
-| **About** (`#/about`) | Versions, engine status, diagnostics, logs, shortcuts, local docs |
+| **About** (`#/about`) | Versions, engine status, updates, diagnostics, logs, shortcuts, local docs |
 
 Navigation is instant and reload-free. The app also accepts hash links such
 as `#/watch/<videoId>?list=<playlistId>` and `#/playlist/<playlistId>`; an
@@ -531,6 +531,22 @@ The **About** page (`#/about`) contains:
   warnings, and setup guidance. Refresh is done from Settings.
 - **System:** operating system, OS version (when reported, e.g. Linux kernel
   release), architecture, and WebView version (or **Not reported**).
+- **Updates:** shows the current version and checks GitHub Releases over HTTPS
+  once non-blockingly at startup (and when you click **Check for updates**).
+  When a newer version exists, Fetchly shows the available version, publication
+  date if provided, and release notes. **Download & install** opens a
+  confirmation dialog with the version and release notes; nothing is downloaded
+  or installed until you press **Install update**. **Cancel**, `Escape`, or
+  clicking the backdrop closes the dialog without installing, and while an
+  install is in progress the controls are disabled and the dialog cannot be
+  dismissed. After installation, restart Fetchly to run the new version (on
+  Windows the updater launches the installer and the app exits; on Linux the
+  AppImage is replaced in place or the `.deb` is installed through the system
+  package manager, which may ask for authentication). Updates are verified
+  against Fetchly's embedded signing key before installation; invalid or
+  tampered packages are rejected. Errors show safe messages with Retry and never
+  raw URLs or backend details. Update checks contact only GitHub Releases; see
+  [docs/updater.md](updater.md).
 - **Diagnostics:**
   - A selectable, read-only **Diagnostics report** in plain text, at most 4,096
     characters. It includes app/engine/OS/WebView details only. Paths,
@@ -656,9 +672,10 @@ shortcuts.
 Fetchly is designed to keep your data on your computer:
 
 - **No accounts, no telemetry, no analytics, no crash reporting, no cloud
-  sync, no remote logging, no automatic update checks.** Nothing is sent to
-  the Fetchly project. The sidebar note summarizes this: “Local-only YouTube
-  player and downloader. No telemetry, no accounts.”
+  sync, no remote logging, and no silent updates.** The sidebar note summarizes
+  this: “Local-only YouTube player and downloader. No telemetry, no accounts.”
+  Update checks contact GitHub Releases only (see Network below); nothing is
+  installed without your explicit approval.
 - **Local database:** settings, playlist metadata, download jobs, tracked
   temporary artifacts/output plans, and the library index are stored in
   `fetchly.db` under the Tauri app data directory (for example
@@ -679,10 +696,13 @@ Fetchly is designed to keep your data on your computer:
 - **Diagnostics report:** generated locally from app/engine/OS/WebView info
   with paths/usernames/URLs/secrets scrubbed; only copied to your clipboard
   when you click **Copy diagnostics**. Fetchly never uploads it.
-- **Network:** only YouTube (official embedded player and `i.ytimg.com`
-  thumbnails displayed in the Watch UI), `yt-dlp` requests to YouTube when you
-  search/open/download, and the browser opened by **Open on YouTube**. The
-  local media protocol serves library files only inside the app.
+- **Network:** YouTube (official embedded player and `i.ytimg.com` thumbnails
+  displayed in the Watch UI), `yt-dlp` requests to YouTube when you
+  search/open/download, the browser opened by **Open on YouTube**, and the
+  built-in updater's HTTPS requests to GitHub Releases (`latest.json` on
+  startup/manual check, and a signed package download only after you confirm).
+  No telemetry or personal data is sent. The local media protocol serves
+  library files only inside the app.
 - **File safety:** Fetchly validates output paths stay inside the download
   root and never overwrites existing files; cancel/failure cleanup only
   removes files owned by that download job. Deleting a library file requires
@@ -742,6 +762,16 @@ Common cases:
 | **File missing** in local player | The file disappeared after opening the player; return to the library and remove the record or restore the file. |
 | **Delete** seems to do nothing / fails | Check permissions on the file and folder; missing files can only be removed from the library record, not deleted again. |
 | **Open folder** fails | The OS file manager/opener refused; check permissions or open the download folder manually. |
+
+### Updates
+
+| Message / symptom | What to do |
+|---|---|
+| **Couldn't check for updates** | Fetchly couldn't reach GitHub Releases (offline, blocked, or no release published yet). Check your connection and click **Retry** / **Check for updates** in About. |
+| **Couldn't install the update** | The download was interrupted, the update changed, or the package failed verification/installation. Fetchly does not apply unverified packages; check your connection, retry from About, and allow the installer/authentication prompt on Linux `.deb` installs. |
+| **You're up to date** | The running version is equal to or newer than the latest published release, or no newer release is available yet. |
+| No update appears after a release | Confirm the release is published as the latest GitHub Release and its `latest.json` contains a signed entry for your platform (Linux AppImage/`.deb` or Windows NSIS/MSI). |
+| Update installed but version unchanged | Restart Fetchly after installation. On Windows finish the launched installer and relaunch; on Linux restart the app. |
 
 ### Player and UI
 
@@ -817,10 +847,17 @@ intentional, deferred, or pending manual verification:
   OS support; Fetchly has no background/tray mode, so notifications only occur
   while the app is running. Some Linux desktop environments may not report
   notification clicks.
+- **Built-in updates require signed published releases.** Update checks contact
+  GitHub Releases only and require explicit confirmation before downloading or
+  installing a signed package. No signed releases are published yet, and the
+  installed-app end-to-end update check (from an older packaged version on
+  Windows 10/11 and Ubuntu 22.04+) is still manual release QA; see
+  [docs/updater.md](updater.md). The updater does not update `yt-dlp`/`FFmpeg`.
 - **Scope exclusions:** no live-stream downloads, no private/members-only or
   age/geo-restricted content, no DRM/paywall/login/cookie bypass, no MP3
   conversion, no subtitle downloads, no custom filename templates, no proxies,
-  no accounts/cloud sync, no macOS build, and no automatic app updates in v1.
+  no accounts/cloud sync, no macOS build, and no silent updates without user
+  approval.
 - **Packaged docs:** the five About documentation buttons resolve local files
   from trusted roots. Packaged installers must bundle these documents as app
   resources (tracked by the release packaging tasks); when a document is

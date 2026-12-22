@@ -68,21 +68,28 @@ Built with **Tauri 2** (Rust core) + **Leptos 0.8** (CSR Rust/WASM) + **Trunk**
   Changes apply live after saving.
 - **About & Diagnostics:** app/engine/system versions, sanitized copyable
   diagnostics report (no paths, usernames, URLs, titles, or tokens), **Open
-  logs folder**, keyboard shortcut list, and allowlisted local documentation
+  logs folder**, keyboard shortcut list, allowlisted local documentation
   buttons (user guide, usage policy, third-party licenses, engine setup,
-  keyboard shortcuts).
+  keyboard shortcuts), and an **Updates** section.
+- **Signed, approval-gated updater:** checks GitHub Releases
+  (`latest.json`) once non-blockingly at startup and manually from About,
+  shows release notes, and downloads/installs a signed update only after an
+  explicit confirmation modal (**Install update**); no silent downloads or
+  installs, no telemetry, and signature/signed-version verification through
+  `tauri-plugin-updater`. See [docs/updater.md](docs/updater.md).
 - **Notifications:** in-app toasts for started/completed/failed and one
   aggregated playlist summary (no per-item or progress spam), plus optional OS
   desktop notifications when enabled and permitted.
 - **Privacy:** local-only SQLite storage, rotating sanitized local logs, no
-  accounts, no telemetry, no cloud sync, no remote logging, and no automatic
-  update checks.
+  accounts, no telemetry, no cloud sync, no remote logging. Update checks
+  contact only GitHub Releases over HTTPS and nothing is installed without your
+  approval.
 
 **Out of scope / rejected in v1:** live-stream downloads, private/members-only
 or age/geo-restricted content, DRM/paywall/login/cookie bypass, MP3 conversion,
 subtitle downloads, custom filename templates, proxies, accounts/cloud sync,
-non-YouTube platforms, macOS, and automatic app updates (backlog). See
-[docs/usage-policy.md](docs/usage-policy.md).
+non-YouTube platforms, macOS, and silent/automatic updates without user
+approval. See [docs/usage-policy.md](docs/usage-policy.md).
 
 ## Prerequisites
 
@@ -412,6 +419,16 @@ they rely only on local fixtures and the fake engine. If a step fails, the
 captured logs and environment diagnostics are uploaded as the
 `ci-failure-logs` artifact.
 
+[`.github/workflows/release.yml`](.github/workflows/release.yml) is a separate
+tag-triggered (`v*`) / manual release workflow. It builds signed updater
+artifacts on Ubuntu 22.04 (`.deb` + AppImage) and Windows (NSIS + MSI), uploads
+the signed artifacts, their `.sig` files, and the `latest.json` manifest
+(containing the signatures) to the GitHub Release, and
+requires the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (never stored in the repo). The workflow
+has not been run yet; signing key policy, release steps, and limits are in
+[docs/updater.md](docs/updater.md).
+
 ## Local logs and privacy
 
 Fetchly writes **local-only** rolling logs under the app logs directory
@@ -424,10 +441,12 @@ behavior, and local diagnostics collection are documented in
 copy a sanitized diagnostics report.
 
 All app data stays local: SQLite (`fetchly.db` under the app data directory)
-stores settings, playlist metadata, download jobs, and the library index. The
-only network traffic comes from YouTube via the official embedded player /
-thumbnail images and `yt-dlp` requests when you search, browse, or download, or
-from the browser when you choose **Open on YouTube**.
+stores settings, playlist metadata, download jobs, and the library index. Network
+traffic comes from YouTube via the official embedded player / thumbnail images
+and `yt-dlp` requests when you search, browse, or download, from the browser
+when you choose **Open on YouTube**, and from the built-in updater when it checks
+GitHub Releases over HTTPS on startup/manual request or downloads a signed
+update after you explicitly approve it. No telemetry is sent.
 
 ## Known limitations
 
@@ -471,9 +490,15 @@ from the browser when you choose **Open on YouTube**.
 - **yt-dlp JS runtime:** recent `yt-dlp` warns when no supported JavaScript
   runtime is found; install Deno on `PATH` for full format availability.
   Fetchly does not separately detect/display this warning.
-- **No live downloads, MP3, subtitles, proxies, accounts, macOS, or auto-update
-  in v1.** No bypass of DRM, paywalls, logins, cookies, or age/geo/sign-in
-  restrictions.
+- **Built-in updates need signed published releases:** the updater checks
+  GitHub Releases and requires explicit approval plus valid signature and
+  signed-version verification before installing. No signed releases exist yet,
+  the `.github/workflows/release.yml` workflow has not been run, and the real
+  installed-app update end-to-end test on Windows/Ubuntu 22.04 remains manual
+  release QA. External `yt-dlp`/`FFmpeg` are not updated by the app. See
+  [docs/updater.md](docs/updater.md).
+- **No live downloads, MP3, subtitles, proxies, accounts, or macOS in v1.** No
+  bypass of DRM, paywalls, logins, cookies, or age/geo/sign-in restrictions.
 - **Persistence nuances:** queued jobs from a previous session do not
   auto-start after relaunch (pause and resume them); an all-skipped playlist
   start has no persistent group card after restart; playlist downloads are
@@ -497,7 +522,10 @@ For full details and the current execution status, see
   release checklist (platform packaging/QA blockers)
 - [docs/user-guide.md](docs/user-guide.md) — step-by-step usage: search, watch,
   single/playlist download, queue, library, settings, About/diagnostics,
-  notifications, privacy, troubleshooting, known issues
+  updates, notifications, privacy, troubleshooting, known issues
+- [docs/updater.md](docs/updater.md) — signed updater architecture, signing
+  key policy and GitHub secrets, release workflow, approval flow, limitations,
+  and manual update-test checklist
 - [docs/engine-setup.md](docs/engine-setup.md) — installing and configuring
   `yt-dlp` and `FFmpeg` (plus optional Deno) on Windows and Ubuntu/Linux
 - [docs/usage-policy.md](docs/usage-policy.md) — public-content-only policy,

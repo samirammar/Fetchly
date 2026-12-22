@@ -21,6 +21,7 @@ use crate::app::commands::diagnostics as diagnostics_commands;
 use crate::app::commands::downloads as downloads_commands;
 use crate::app::commands::library as library_commands;
 use crate::app::commands::system as system_commands;
+use crate::app::commands::updater as updater_commands;
 use crate::app::commands::youtube as youtube_commands;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -28,7 +29,8 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init());
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build());
     let app = media_protocol::register_media_protocol(builder)
         .setup(|app| {
             // T-606: initialize local rolling logs as early as possible. Failures
@@ -62,6 +64,8 @@ pub fn run() {
             diagnostics_commands::diagnostics_info,
             diagnostics_commands::open_logs_folder,
             diagnostics_commands::open_document,
+            updater_commands::update_check,
+            updater_commands::update_install,
             youtube_commands::parse_youtube_url,
             youtube_commands::youtube_video_info,
             youtube_commands::youtube_playlist_info,

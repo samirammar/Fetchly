@@ -22,6 +22,7 @@ pub mod events;
 pub mod library;
 pub mod media;
 pub mod settings;
+pub mod update;
 
 pub use app::AppInfo;
 pub use diagnostics::{DiagnosticsEngine, DiagnosticsInfo};
@@ -42,3 +43,4 @@ pub use media::{
 pub use settings::{
     AppSettings, EngineInfo, EngineState, EngineStatus, Language, SettingsPatch, Theme,
 };
+pub use update::{MAX_UPDATE_NOTES_CHARS, UpdateInfo, UpdateInstallResult};

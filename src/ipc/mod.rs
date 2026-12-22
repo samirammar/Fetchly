@@ -20,7 +20,7 @@ use fetchly_shared::media::{is_valid_playlist_id, is_valid_video_id};
 use fetchly_shared::{
     ApiError, AppInfo, AppSettings, DiagnosticsInfo, DownloadJob, DownloadStatus, EngineStatus,
     ErrorCode, ParsedYouTubeUrl, PlaylistInfo, PlaylistSummary, SearchResult, SettingsPatch,
-    VideoInfo,
+    UpdateInfo, UpdateInstallResult, VideoInfo,
 };
 
 pub mod downloads;
@@ -47,6 +47,11 @@ pub const COMMAND_OPEN_LOGS_FOLDER: &str = "open_logs_folder";
 /// Tauri command name for opening an allowlisted local document
 /// (`open_document`).
 pub const COMMAND_OPEN_DOCUMENT: &str = "open_document";
+/// Tauri command name for checking for updates (`update_check`, T-801).
+pub const COMMAND_UPDATE_CHECK: &str = "update_check";
+/// Tauri command name for installing a user-approved update
+/// (`update_install`, T-801).
+pub const COMMAND_UPDATE_INSTALL: &str = "update_install";
 /// Tauri command name for `parse_youtube_url`.
 pub const COMMAND_PARSE_YOUTUBE_URL: &str = "parse_youtube_url";
 /// Tauri command name for `youtube_video_info`.
@@ -213,6 +218,14 @@ impl DocumentationId {
 /// Builds the argument object for `open_document` (`{ "docId": "..." }`).
 pub fn open_document_args(doc_id: DocumentationId) -> serde_json::Value {
     serde_json::json!({ "docId": doc_id.as_str() })
+}
+
+/// Builds the argument object for `update_install`
+/// (`{ "expectedVersion": "..." }`). Only the exact version the user approved
+/// is ever sent; URLs, paths, signatures, and raw updater options are never
+/// accepted by this IPC wrapper.
+pub fn update_install_args(expected_version: &str) -> serde_json::Value {
+    serde_json::json!({ "expectedVersion": expected_version })
 }
 
 /// Decodes an `ApiError` JSON value, rebuilding the message/action keys from
@@ -860,6 +873,27 @@ pub async fn open_document(doc_id: DocumentationId) -> Result<(), ApiError> {
     invoke_unit(COMMAND_OPEN_DOCUMENT, Some(open_document_args(doc_id))).await
 }
 
+/// Invokes `update_check` to ask the configured GitHub Releases endpoint
+/// whether a newer signed Fetchly release is available.
+///
+/// Returns `Ok(None)` when up to date. This only checks metadata and never
+/// downloads or installs anything.
+pub async fn update_check() -> Result<Option<UpdateInfo>, ApiError> {
+    invoke_json(COMMAND_UPDATE_CHECK, None).await
+}
+
+/// Invokes `update_install` with the exact version the user explicitly
+/// approved in the About confirmation dialog. The core re-checks availability,
+/// requires a version match, and the updater plugin verifies the signature
+/// before installing.
+pub async fn update_install(expected_version: &str) -> Result<UpdateInstallResult, ApiError> {
+    invoke_json(
+        COMMAND_UPDATE_INSTALL,
+        Some(update_install_args(expected_version)),
+    )
+    .await
+}
+
 /// Invokes `parse_youtube_url` to classify and normalize a pasted YouTube URL.
 pub async fn parse_youtube_url(url: &str) -> Result<ParsedYouTubeUrl, ApiError> {
     invoke_json(COMMAND_PARSE_YOUTUBE_URL, Some(parse_youtube_url_args(url))).await
@@ -1183,6 +1217,20 @@ mod tests {
             assert!(!serialized.contains("raw"));
             assert!(!serialized.contains("TypeError"));
             assert!(!serialized.contains("notARealCode"));
+        }
+    }
+
+    #[test]
+    fn updater_command_names_and_args_match_core_contract() {
+        assert_eq!(COMMAND_UPDATE_CHECK, "update_check");
+        assert_eq!(COMMAND_UPDATE_INSTALL, "update_install");
+        let args = update_install_args("1.1.0");
+        assert_eq!(args, serde_json::json!({ "expectedVersion": "1.1.0" }));
+        let object = args.as_object().expect("update args object");
+        assert_eq!(object.len(), 1, "only expectedVersion may be sent");
+        let serialized = args.to_string();
+        for forbidden in ["http", "/", "signature", "download", "expected_version"] {
+            assert!(!serialized.contains(forbidden), "leaked {forbidden}");
         }
     }
 

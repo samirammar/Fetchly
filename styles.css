@@ -5227,13 +5227,172 @@ details summary {
   gap: var(--space-2);
 }
 
+/* --------------------------------------------------------------------------
+   About updates (T-801)
+   -------------------------------------------------------------------------- */
+
+.about-update-section {
+  min-inline-size: 0;
+}
+
+.about-update-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-inline-size: 0;
+}
+
+.about-update-details {
+  min-inline-size: 0;
+}
+
+.about-update-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.about-update-status-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.about-update-status .about-status {
+  flex: 1 1 16rem;
+  min-inline-size: 0;
+}
+
+.about-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.about-update-notes-block,
+.about-update-dialog-notes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.about-update-notes-title {
+  margin: 0;
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+
+.about-update-notes {
+  margin: 0;
+  padding: var(--space-3);
+  max-inline-size: 100%;
+  max-block-size: 16rem;
+  overflow: auto;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--code-bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  text-align: start;
+}
+
+.about-update-notes-empty {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.about-update-error {
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--danger-border);
+  border-radius: var(--radius-sm);
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+.about-update-error-title {
+  margin: 0;
+  font-size: var(--text-base);
+  overflow-wrap: anywhere;
+}
+
+.about-update-error-message {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.about-update-installed-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.about-update-privacy {
+  margin: 0;
+}
+
+.about-update-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+.about-update-dialog-description {
+  margin: 0;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.about-update-dialog-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  min-inline-size: 0;
+}
+
+.about-update-dialog-version,
+.about-update-dialog-date {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.about-update-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
 @media (max-width: 620px) {
   .about-detail-label {
     min-inline-size: 0;
   }
 
   .about-diagnostics-actions .btn,
-  .about-diagnostics-actions .about-action-button {
+  .about-diagnostics-actions .about-action-button,
+  .about-update-actions .btn,
+  .about-update-dialog-actions .btn {
     flex: 1 1 auto;
   }
 

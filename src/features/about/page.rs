@@ -18,31 +18,42 @@
 //! - Documentation buttons send only allowlisted [`DocumentationId`] values to
 //!   `open_document`. Missing documents (`notFound`) show a graceful notice and
 //!   never cause an error banner.
+//! - Updates (T-801): the shared update store performs one non-blocking
+//!   metadata check on startup; this page shows the status/current version and
+//!   offers a manual check. "Download & install" only opens a confirmation
+//!   modal with release notes; `update_install(expectedVersion)` is called only
+//!   after explicit approval, Cancel/Escape/backdrop never install, and while
+//!   installing close attempts are ignored and controls are disabled.
 //!
-//! No telemetry, network request, automatic data submission, update check, or
-//! in-app log viewer is involved. The page uses localized copy via
-//! `language_signal`, RTL-safe logical CSS, and no inline styles.
+//! No telemetry, automatic data submission, or in-app log viewer is involved,
+//! and updates are never downloaded or installed without explicit approval. The
+//! page uses localized copy via `language_signal`, RTL-safe logical CSS, and
+//! no inline styles.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use fetchly_shared::{
-    ApiError, AppInfo, DiagnosticsInfo, EngineInfo, EngineStatus, ErrorCode, Language,
+    ApiError, AppInfo, DiagnosticsInfo, EngineInfo, EngineStatus, ErrorCode, Language, UpdateInfo,
 };
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
 use crate::app::router::Route;
 use crate::components::{
-    ErrorBanner, Icon, IconName, Skeleton, SkeletonVariant, Spinner, SpinnerSize,
+    ErrorBanner, Icon, IconName, Modal, Skeleton, SkeletonVariant, Spinner, SpinnerSize,
 };
 use crate::features::settings::form::{EngineCardView, engine_cards_view_in};
 use crate::i18n::{MessageKey, error_action, error_message, t};
 use crate::ipc::{self, DocumentationId};
 use crate::state::settings::language_signal;
+use crate::state::update::{UpdateErrorPhase, UpdateStatus, use_update_store};
 
 use super::clipboard::copy_text_to_clipboard;
-use super::logic::{DOC_LINKS, copy_status_key, open_action_error_title, shortcut_rows_in};
+use super::logic::{
+    DOC_LINKS, UpdateDialogPhase, copy_status_key, open_action_error_title, shortcut_rows_in,
+    update_dialog_phase, update_error_message_key, update_error_title_key,
+};
 
 /// Dictionary key for the diagnostics load error title.
 pub const ABOUT_DIAGNOSTICS_ERROR_TITLE: MessageKey = MessageKey::AboutDiagnosticsLoadErrorTitle;
@@ -271,6 +282,328 @@ fn render_system_section(info: &DiagnosticsInfo, language: Language) -> AnyView 
     .into_any()
 }
 
+fn render_update_notes_block(notes: Option<&str>, language: Language) -> AnyView {
+    let Some(notes) = notes.map(str::trim).filter(|notes| !notes.is_empty()) else {
+        return view! {
+            <p class="about-update-notes-empty" data-update-notes-empty="true">
+                {t(language, MessageKey::AboutUpdateNoNotes)}
+            </p>
+        }
+        .into_any();
+    };
+    let notes = notes.to_owned();
+    view! {
+        <pre
+            class="about-update-notes"
+            tabindex="0"
+            aria-label=t(language, MessageKey::AboutUpdateReleaseNotesLabel)
+            data-update-notes="true"
+        >
+            {notes}
+        </pre>
+    }
+    .into_any()
+}
+
+fn display_current_version(
+    load_state: &DiagnosticsLoadState,
+    status: &UpdateStatus,
+    language: Language,
+) -> String {
+    if let Some(version) = status
+        .current_version()
+        .map(str::trim)
+        .filter(|version| !version.is_empty())
+    {
+        return version.to_owned();
+    }
+    if let DiagnosticsLoadState::Ready(info) = load_state {
+        let version = info.app.version.trim();
+        if !version.is_empty() {
+            return version.to_owned();
+        }
+    }
+    t(language, MessageKey::AboutSystemUnknown).to_owned()
+}
+
+fn render_update_dialog_meta(
+    target: &UpdateInfo,
+    language: Language,
+    version_label: MessageKey,
+) -> AnyView {
+    let version = target.version.clone();
+    let published = target.published_at.clone();
+    view! {
+        <div class="about-update-dialog-meta">
+            <p class="about-update-dialog-version">
+                <span>{t(language, version_label)}</span>
+                <code class="about-code" data-update-dialog-version="true">{version}</code>
+            </p>
+            {published.map(|date| {
+                view! {
+                    <p class="about-update-dialog-date">
+                        <span>{t(language, MessageKey::AboutUpdatePublishedLabel)}</span>
+                        <code class="about-code">{date}</code>
+                    </p>
+                }
+            })}
+        </div>
+    }
+    .into_any()
+}
+
+fn render_update_notes_section(
+    notes: Option<&str>,
+    language: Language,
+    class: &'static str,
+) -> AnyView {
+    view! {
+        <div class=class>
+            <h3 class="about-update-notes-title">
+                {t(language, MessageKey::AboutUpdateReleaseNotesLabel)}
+            </h3>
+            {render_update_notes_block(notes, language)}
+        </div>
+    }
+    .into_any()
+}
+
+fn render_update_section(
+    status: &UpdateStatus,
+    current_version: &str,
+    language: Language,
+    check_updates: UnsyncCallback<()>,
+    open_update_modal: UnsyncCallback<UpdateInfo>,
+) -> AnyView {
+    let current_version = current_version.to_owned();
+    let (version_label, version_value, published_at) = match status {
+        UpdateStatus::Available(info) | UpdateStatus::Installing(info) => (
+            Some(MessageKey::AboutUpdateAvailableVersionLabel),
+            Some(info.version.clone()),
+            info.published_at.clone(),
+        ),
+        UpdateStatus::Installed(result) => (
+            Some(MessageKey::AboutUpdateInstalledVersionLabel),
+            Some(result.version.clone()),
+            None,
+        ),
+        _ => (None, None, None),
+    };
+    let version_row = match (version_label, version_value) {
+        (Some(label), Some(version)) => Some(view! {
+            <div class="about-detail-row">
+                <dt class="about-detail-label">{t(language, label)}</dt>
+                <dd class="about-detail-value" data-update-available-version="true">
+                    <code class="about-code">{version}</code>
+                </dd>
+            </div>
+        }),
+        _ => None,
+    };
+    let published_row = published_at.map(|date| {
+        view! {
+            <div class="about-detail-row">
+                <dt class="about-detail-label">
+                    {t(language, MessageKey::AboutUpdatePublishedLabel)}
+                </dt>
+                <dd class="about-detail-value" data-update-published-at="true">
+                    <code class="about-code">{date}</code>
+                </dd>
+            </div>
+        }
+    });
+
+    let status_block = match status {
+        UpdateStatus::Idle => view! {
+            <div class="about-update-status" role="status" aria-live="polite" data-update-result="idle">
+                <p class="about-update-status-text">{t(language, MessageKey::AboutUpdateIdle)}</p>
+            </div>
+            <div class="about-update-actions">
+                <button
+                    type="button"
+                    class="btn btn-primary about-action-button"
+                    data-action="check-updates"
+                    on:click=move |_| check_updates.run(())
+                >
+                    {t(language, MessageKey::AboutUpdateCheckButton)}
+                </button>
+            </div>
+        }
+        .into_any(),
+        UpdateStatus::Checking => view! {
+            <div
+                class="about-update-status"
+                role="status"
+                aria-live="polite"
+                aria-busy="true"
+                data-update-result="checking"
+            >
+                <Spinner
+                    size=SpinnerSize::Small
+                    label=Signal::derive(move || {
+                        t(language, MessageKey::AboutUpdateChecking).to_string()
+                    })
+                />
+                <p class="about-update-status-text">
+                    {t(language, MessageKey::AboutUpdateChecking)}
+                </p>
+            </div>
+            <div class="about-update-actions">
+                <button
+                    type="button"
+                    class="btn btn-secondary about-action-button"
+                    data-action="check-updates"
+                    disabled=true
+                    aria-busy="true"
+                >
+                    {t(language, MessageKey::AboutUpdateCheckButton)}
+                </button>
+            </div>
+        }
+        .into_any(),
+        UpdateStatus::UpToDate => view! {
+            <div class="about-update-status" role="status" aria-live="polite" data-update-result="up-to-date">
+                <p class="about-status about-status-success">
+                    {t(language, MessageKey::AboutUpdateUpToDate)}
+                </p>
+            </div>
+            <div class="about-update-actions">
+                <button
+                    type="button"
+                    class="btn btn-secondary about-action-button"
+                    data-action="check-updates"
+                    on:click=move |_| check_updates.run(())
+                >
+                    {t(language, MessageKey::AboutUpdateCheckButton)}
+                </button>
+            </div>
+        }
+        .into_any(),
+        UpdateStatus::Available(info) => {
+            let open_info = info.clone();
+            view! {
+                <div class="about-update-status" role="status" aria-live="polite" data-update-result="available">
+                    <p class="about-status about-status-success">
+                        {t(language, MessageKey::AboutUpdateAvailableTitle)}
+                    </p>
+                </div>
+                {render_update_notes_section(
+                    info.notes.as_deref(),
+                    language,
+                    "about-update-notes-block",
+                )}
+                <div class="about-update-actions">
+                    <button
+                        type="button"
+                        class="btn btn-secondary about-action-button"
+                        data-action="check-updates"
+                        on:click=move |_| check_updates.run(())
+                    >
+                        {t(language, MessageKey::AboutUpdateCheckButton)}
+                    </button>
+                    <button
+                        type="button"
+                        class="btn btn-primary about-action-button"
+                        data-action="open-install-update"
+                        on:click=move |_| open_update_modal.run(open_info.clone())
+                    >
+                        {t(language, MessageKey::AboutUpdateDownloadInstall)}
+                    </button>
+                </div>
+            }
+            .into_any()
+        }
+        UpdateStatus::Installing(info) => view! {
+            <div
+                class="about-update-status"
+                role="status"
+                aria-live="polite"
+                aria-busy="true"
+                data-update-result="installing"
+            >
+                <Spinner
+                    size=SpinnerSize::Small
+                    label=Signal::derive(move || {
+                        t(language, MessageKey::AboutUpdateInstalling).to_string()
+                    })
+                />
+                <p class="about-update-status-text">
+                    {t(language, MessageKey::AboutUpdateInstalling)}
+                </p>
+            </div>
+            {render_update_notes_section(
+                info.notes.as_deref(),
+                language,
+                "about-update-notes-block",
+            )}
+        }
+        .into_any(),
+        UpdateStatus::Installed(_) => view! {
+            <div class="about-update-status" role="status" aria-live="polite" data-update-result="installed">
+                <p class="about-status about-status-success">
+                    {t(language, MessageKey::AboutUpdateInstalledTitle)}
+                </p>
+                <p class="about-update-installed-note">
+                    {t(language, MessageKey::AboutUpdateInstalledNote)}
+                </p>
+            </div>
+        }
+        .into_any(),
+        UpdateStatus::Error { phase, error, .. } => {
+            let title_key = update_error_title_key(*phase);
+            let message_key = update_error_message_key(error, *phase);
+            let phase_attr = match phase {
+                UpdateErrorPhase::Check => "check",
+                UpdateErrorPhase::Install => "install",
+            };
+            view! {
+                <div
+                    class="about-update-status about-update-error"
+                    role="alert"
+                    data-update-result="error"
+                    data-error-phase=phase_attr
+                >
+                    <div class="about-error-head">
+                        <Icon name=IconName::Alert/>
+                        <h3 class="about-update-error-title">{t(language, title_key)}</h3>
+                    </div>
+                    <p class="about-update-error-message">{t(language, message_key)}</p>
+                </div>
+                <div class="about-update-actions">
+                    <button
+                        type="button"
+                        class="btn btn-primary about-action-button"
+                        data-action="retry-update"
+                        on:click=move |_| check_updates.run(())
+                    >
+                        {t(language, MessageKey::CommonRetry)}
+                    </button>
+                </div>
+            }
+            .into_any()
+        }
+    };
+
+    view! {
+        <div class="about-update-body" data-update-status=status.wire_name()>
+            <dl class="about-details about-update-details">
+                <div class="about-detail-row">
+                    <dt class="about-detail-label">
+                        {t(language, MessageKey::AboutUpdateCurrentVersionLabel)}
+                    </dt>
+                    <dd class="about-detail-value" data-update-current-version="true">
+                        <code class="about-code">{current_version}</code>
+                    </dd>
+                </div>
+                {version_row}
+                {published_row}
+            </dl>
+            {status_block}
+        </div>
+    }
+    .into_any()
+}
+
 /// About page (`#/about`).
 #[component]
 pub fn AboutPage() -> impl IntoView {
@@ -280,6 +613,9 @@ pub fn AboutPage() -> impl IntoView {
     let copy_state = RwSignal::new(CopyState::Idle);
     let logs_state = RwSignal::new(LogsPanelState::default());
     let docs_state = RwSignal::new(DocsPanelState::default());
+    let update_store = use_update_store();
+    let update_status = update_store.status();
+    let update_modal_target = RwSignal::new(Option::<UpdateInfo>::None);
     let mounted = Arc::new(AtomicBool::new(true));
 
     on_cleanup({
@@ -391,6 +727,38 @@ pub fn AboutPage() -> impl IntoView {
     });
     let dismiss_docs_error = UnsyncCallback::<()>::new(move |()| {
         docs_state.update(|state| state.error = None);
+    });
+
+    let check_updates = UnsyncCallback::<()>::new(move |()| {
+        if matches!(
+            update_store.status().get_untracked(),
+            UpdateStatus::Installing(_)
+        ) {
+            return;
+        }
+        update_modal_target.set(None);
+        update_store.check();
+    });
+    let open_update_modal = UnsyncCallback::<UpdateInfo>::new(move |info: UpdateInfo| {
+        if matches!(
+            update_store.status().get_untracked(),
+            UpdateStatus::Available(_)
+        ) {
+            update_modal_target.set(Some(info));
+        }
+    });
+    let confirm_update = UnsyncCallback::<()>::new(move |()| {
+        if let Some(target) = update_modal_target.get_untracked() {
+            update_store.install(&target.version);
+        }
+    });
+    let close_update_modal = UnsyncCallback::<()>::new(move |()| {
+        if !matches!(
+            update_store.status().get_untracked(),
+            UpdateStatus::Installing(_)
+        ) {
+            update_modal_target.set(None);
+        }
     });
 
     view! {
@@ -666,6 +1034,40 @@ pub fn AboutPage() -> impl IntoView {
                 }
             }}
 
+            <section
+                class="card about-section about-update-section"
+                aria-labelledby="about-updates-heading"
+                data-update-section="true"
+            >
+                <header class="about-section-head">
+                    <h2 class="about-section-title" id="about-updates-heading">
+                        {move || t(language.get(), MessageKey::AboutUpdateSectionTitle)}
+                    </h2>
+                    <p class="about-section-description">
+                        {move || t(language.get(), MessageKey::AboutUpdateSectionDescription)}
+                    </p>
+                </header>
+                {move || {
+                    let current_language = language.get();
+                    let status = update_status.get();
+                    let current_version = display_current_version(
+                        &load_state.get(),
+                        &status,
+                        current_language,
+                    );
+                    render_update_section(
+                        &status,
+                        &current_version,
+                        current_language,
+                        check_updates,
+                        open_update_modal,
+                    )
+                }}
+                <p class="about-privacy-note about-update-privacy">
+                    {move || t(language.get(), MessageKey::AboutUpdatePrivacyNote)}
+                </p>
+            </section>
+
             <section class="card about-section" aria-labelledby="about-shortcuts-heading">
                 <header class="about-section-head">
                     <h2 class="about-section-title" id="about-shortcuts-heading">
@@ -806,6 +1208,212 @@ pub fn AboutPage() -> impl IntoView {
                         })
                 }}
             </section>
+
+            <Modal
+                open=Signal::derive(move || update_modal_target.get().is_some())
+                title=Signal::derive(move || {
+                    t(language.get(), MessageKey::AboutUpdateDialogTitle).to_string()
+                })
+                on_close=close_update_modal
+            >
+                {move || {
+                    let current_language = language.get();
+                    let Some(target) = update_modal_target.get() else {
+                        return ().into_any();
+                    };
+                    let status = update_status.get();
+                    match update_dialog_phase(&status, &target) {
+                        Some(UpdateDialogPhase::Confirm) => view! {
+                            <div class="about-update-dialog" data-update-dialog-phase="confirm">
+                                <p class="about-update-dialog-description">
+                                    {t(current_language, MessageKey::AboutUpdateDialogDescription)}
+                                </p>
+                                {render_update_dialog_meta(
+                                    &target,
+                                    current_language,
+                                    MessageKey::AboutUpdateAvailableVersionLabel,
+                                )}
+                                {render_update_notes_section(
+                                    target.notes.as_deref(),
+                                    current_language,
+                                    "about-update-dialog-notes",
+                                )}
+                                <div class="about-update-dialog-actions">
+                                    <button
+                                        type="button"
+                                        class="btn btn-secondary"
+                                        data-action="cancel-update"
+                                        on:click=move |_| close_update_modal.run(())
+                                    >
+                                        {t(current_language, MessageKey::CommonCancel)}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="btn btn-primary"
+                                        data-action="confirm-update"
+                                        on:click=move |_| confirm_update.run(())
+                                    >
+                                        {t(current_language, MessageKey::AboutUpdateDialogConfirm)}
+                                    </button>
+                                </div>
+                            </div>
+                        }
+                        .into_any(),
+                        Some(UpdateDialogPhase::Installing) => view! {
+                            <div
+                                class="about-update-dialog"
+                                data-update-dialog-phase="installing"
+                                role="status"
+                                aria-live="polite"
+                                aria-busy="true"
+                            >
+                                <p class="about-update-dialog-description">
+                                    {t(current_language, MessageKey::AboutUpdateDialogDescription)}
+                                </p>
+                                {render_update_dialog_meta(
+                                    &target,
+                                    current_language,
+                                    MessageKey::AboutUpdateAvailableVersionLabel,
+                                )}
+                                {render_update_notes_section(
+                                    target.notes.as_deref(),
+                                    current_language,
+                                    "about-update-dialog-notes",
+                                )}
+                                <div class="about-update-status">
+                                    <Spinner
+                                        size=SpinnerSize::Small
+                                        label=Signal::derive(move || {
+                                            t(current_language, MessageKey::AboutUpdateInstalling)
+                                                .to_string()
+                                        })
+                                    />
+                                    <p class="about-update-status-text">
+                                        {t(current_language, MessageKey::AboutUpdateInstalling)}
+                                    </p>
+                                </div>
+                                <div class="about-update-dialog-actions">
+                                    <button
+                                        type="button"
+                                        class="btn btn-secondary"
+                                        data-action="cancel-update"
+                                        disabled=true
+                                        aria-busy="true"
+                                    >
+                                        {t(current_language, MessageKey::CommonCancel)}
+                                    </button>
+                                </div>
+                            </div>
+                        }
+                        .into_any(),
+                        Some(UpdateDialogPhase::Installed) => view! {
+                            <div
+                                class="about-update-dialog"
+                                data-update-dialog-phase="installed"
+                                role="status"
+                                aria-live="polite"
+                            >
+                                <p class="about-status about-status-success">
+                                    {t(current_language, MessageKey::AboutUpdateInstalledTitle)}
+                                </p>
+                                {render_update_dialog_meta(
+                                    &target,
+                                    current_language,
+                                    MessageKey::AboutUpdateInstalledVersionLabel,
+                                )}
+                                <p class="about-update-installed-note">
+                                    {t(current_language, MessageKey::AboutUpdateInstalledNote)}
+                                </p>
+                                <div class="about-update-dialog-actions">
+                                    <button
+                                        type="button"
+                                        class="btn btn-primary"
+                                        data-action="close-update-dialog"
+                                        on:click=move |_| close_update_modal.run(())
+                                    >
+                                        {t(current_language, MessageKey::CommonClose)}
+                                    </button>
+                                </div>
+                            </div>
+                        }
+                        .into_any(),
+                        Some(UpdateDialogPhase::Error) => {
+                            let (error, phase) = match &status {
+                                UpdateStatus::Error { phase, error, .. } => (error.clone(), *phase),
+                                _ => (
+                                    ApiError::new(ErrorCode::Internal),
+                                    UpdateErrorPhase::Install,
+                                ),
+                            };
+                            let message_key = update_error_message_key(&error, phase);
+                            view! {
+                                <div
+                                    class="about-update-dialog"
+                                    data-update-dialog-phase="error"
+                                    role="alert"
+                                >
+                                    <div class="about-error-head">
+                                        <Icon name=IconName::Alert/>
+                                        <h3 class="about-update-error-title">
+                                            {t(current_language, update_error_title_key(phase))}
+                                        </h3>
+                                    </div>
+                                    <p class="about-update-error-message">
+                                        {t(current_language, message_key)}
+                                    </p>
+                                    {render_update_dialog_meta(
+                                        &target,
+                                        current_language,
+                                        MessageKey::AboutUpdateAvailableVersionLabel,
+                                    )}
+                                    <div class="about-update-dialog-actions">
+                                        <button
+                                            type="button"
+                                            class="btn btn-secondary"
+                                            data-action="close-update-dialog"
+                                            on:click=move |_| close_update_modal.run(())
+                                        >
+                                            {t(current_language, MessageKey::CommonClose)}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="btn btn-primary"
+                                            data-action="retry-install-update"
+                                            on:click=move |_| confirm_update.run(())
+                                        >
+                                            {t(current_language, MessageKey::CommonRetry)}
+                                        </button>
+                                    </div>
+                                </div>
+                            }
+                            .into_any()
+                        }
+                        None => view! {
+                            <div
+                                class="about-update-dialog"
+                                data-update-dialog-phase="stale"
+                                role="status"
+                                aria-live="polite"
+                            >
+                                <p class="about-update-error-message">
+                                    {t(current_language, MessageKey::AboutUpdateErrorChanged)}
+                                </p>
+                                <div class="about-update-dialog-actions">
+                                    <button
+                                        type="button"
+                                        class="btn btn-primary"
+                                        data-action="close-update-dialog"
+                                        on:click=move |_| close_update_modal.run(())
+                                    >
+                                        {t(current_language, MessageKey::CommonClose)}
+                                    </button>
+                                </div>
+                            </div>
+                        }
+                        .into_any(),
+                    }
+                }}
+            </Modal>
         </div>
     }
 }

@@ -26,6 +26,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -77,6 +78,15 @@
         "upgradeCode": "7724b0cd-c870-58ea-a6aa-6e49e0b684da",
         "language": "en-US"
       }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ2MUVFOEIwNzU3QjQ5NUUKUldSZVNYdDFzT2dlMXYxdmUzeU9rUzlMelVEek5adk5FK3kvNFVCOHVZMDhTZkxFU241TWExMmkK",
+      "endpoints": [
+        "https://github.com/samirammar/Fetchly/releases/latest/download/latest.json"
+      ],
+      "requireSignedVersion": true
     }
   }
 }

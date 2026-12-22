@@ -9,7 +9,10 @@ GitHub Release are blocked in the current headless Linux environment (see
 [Known limitations and release blockers](#known-limitations-and-release-blockers)
 and [Remaining release checklist](#remaining-release-checklist-before-publishing)).
 The ignored `target/` `.deb`/AppImage files named `Fetchly_0.1.0_*` are stale
-T-704 verification builds and are **not** release artifacts.
+T-704 verification builds and are **not** release artifacts. The signed updater
+plugin, About update UI, and release workflow (T-801) are implemented and
+covered by offline tests, but no signed GitHub Release has been published or
+run yet; see [docs/updater.md](updater.md).
 
 See also [CHANGELOG.md](../CHANGELOG.md), [README.md](../README.md), and
 [docs/PROGRESS.md](PROGRESS.md).
@@ -45,8 +48,18 @@ See also [CHANGELOG.md](../CHANGELOG.md), [README.md](../README.md), and
   sanitized copyable report and allowlisted local docs, rolling sanitized local
   logs, unified safe error codes/messages, and performance improvements
   (progress coalescing, incremental 50-item lists).
+- **Signed, approval-gated app updates (T-801):** `tauri-plugin-updater` with an
+  embedded minisign public key and signed-version binding, startup/manual update
+  checks against `https://github.com/samirammar/Fetchly/releases/latest/download/latest.json`,
+  an About **Updates** section with release notes, and an explicit confirmation
+  modal before downloading/installing. No silent downloads, installs, or
+  telemetry; invalid signatures are rejected. Release automation is in
+  `.github/workflows/release.yml` (signed Linux `.deb`/AppImage and Windows
+  NSIS/MSI artifacts plus `latest.json`; not yet run) — see
+  [docs/updater.md](updater.md).
 - **Privacy:** local-only SQLite storage and logs; no accounts, telemetry,
-  remote logging, cloud sync, or automatic update checks.
+  remote logging, or cloud sync. Update checks contact only GitHub Releases
+  over HTTPS and nothing is installed without approval.
 
 ## System requirements
 
@@ -187,11 +200,14 @@ an unsigned package as signed. See
    clean-machine install/GUI/core-flow checks are **NOT RUN**. Final `1.0.0`
    `.deb` and AppImage artifacts must be built on Ubuntu 22.04 (or equivalent
    baseline), inspected, checksummed, and smoke tested.
-3. **CI, tag, and GitHub Release not executed.** There is no git remote, no
-   `gh` CLI, and no GitHub token in this environment. The pushed-commit CI run
-   in `.github/workflows/ci.yml`, the `v1.0.0` git tag (not created), and the
-   GitHub Release with verified artifacts and SHA-256 checksums remain to be
-   done.
+3. **CI, tag, and GitHub Release not executed.** The public GitHub repository
+   now exists at `https://github.com/samirammar/Fetchly`, but the `v1.0.0` git
+   tag (not created), the GitHub Release with verified artifacts and SHA-256
+   checksums, and the new signed updater release workflow
+   (`.github/workflows/release.yml`, requiring `TAURI_SIGNING_PRIVATE_KEY` and
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` repository secrets) have not been
+   executed or verified here; the pushed-commit CI run in
+   `.github/workflows/ci.yml` must be confirmed green before release.
 4. **Real desktop/WebView/OS manual QA not run; Linux production embed origin
    open.** All automated tests are offline (fixtures, fake engine, headless
    Chrome CDP mocks). Real Tauri/WebView playback on Windows/Linux, native
@@ -218,12 +234,18 @@ an unsigned package as signed. See
   not deliver notification clicks. Two cosmetic pre-release UI wording spots
   (About license line and completed single-download note) remain; the
   authoritative license is [LICENSE](../LICENSE).
-- **Out of scope / backlog for post-1.0:** automatic app updates (T-801),
-  macOS (T-802), in-app engine installation/updates (T-803), MP3 conversion and
-  metadata tags (T-804), subtitles/sidecar downloads (T-805), live-stream
-  downloads, private/members-only or age/geo-restricted content, DRM/paywall/
-  login/cookie bypass, custom filename templates, proxies, accounts/cloud sync,
-  non-YouTube platforms, and telemetry.
+- **Updates require a published signed release and manual verification.** No
+  signed release manifests/artifacts have been published; the updater release
+  workflow and the real installed-app update test (from an older packaged
+  version on Windows/Ubuntu 22.04) remain pending release/manual QA. Updates
+  require explicit user approval and only update Fetchly itself (not
+  `yt-dlp`/`FFmpeg`).
+- **Out of scope / backlog for post-1.0:** macOS (T-802), in-app engine
+  installation/updates (T-803), MP3 conversion and metadata tags (T-804),
+  subtitles/sidecar downloads (T-805), live-stream downloads, private/
+  members-only or age/geo-restricted content, DRM/paywall/login/cookie bypass,
+  custom filename templates, proxies, accounts/cloud sync, non-YouTube
+  platforms, silent updates without approval, and telemetry.
 
 ## Verification summary
 
@@ -257,6 +279,15 @@ Debian/AppImage rebuild on Ubuntu 22.04, package inspection/checksums for
 `v1.0.0` tag creation, and GitHub Release publication. No packages, checksums,
 tags, releases, or pass results were fabricated.
 
+**T-801 updater addition (after the T-706 snapshot above):** the updater
+plugin/config, About UI, release workflow, and offline tests were added before
+publication. The test counts above are the T-706 snapshot; T-801 adds shared,
+core, and UI tests and an `updater_config` integration test (semver/sanitization,
+confirmation-gated install flow, config/capabilities, release workflow, and
+invalid-signature rejection). The signed release workflow has not been run and
+no installed update has been exercised end-to-end; see
+[docs/updater.md](updater.md).
+
 ## Remaining release checklist before publishing
 
 1. **Windows build + QA + signing decision (Windows x64 host):** follow
@@ -286,10 +317,15 @@ tags, releases, or pass results were fabricated.
    confirm `.github/workflows/ci.yml` is green on that commit (fmt, native and
    WASM clippy, offline tests for shared/fake-engine/core/UI, WASM check, and
    Trunk build). Not possible in this environment (no remote/token).
-5. **Tag and GitHub Release:** create the `v1.0.0` git tag on the verified
-   commit and publish a GitHub Release containing the verified Windows and
-   Ubuntu 22.04-built Linux artifacts with their SHA-256 checksums. Never
-   upload untested or stale `0.1.0` artifacts.
+5. **Tag and GitHub Release:** configure the `TAURI_SIGNING_PRIVATE_KEY` and
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` repository secrets (see
+   [docs/updater.md](updater.md)), create the `v1.0.0` git tag on the verified
+   commit, and publish a GitHub Release containing the verified Windows and
+   Ubuntu 22.04-built Linux artifacts with their SHA-256 checksums plus the
+   signed updater artifacts and `latest.json` signature manifest produced by
+   `.github/workflows/release.yml` (or equivalent signed build). Never upload
+   untested or stale `0.1.0` artifacts, and verify the release workflow output
+   before announcing the update endpoint as live.
 6. **Final smoke from published artifacts:** install/run the downloaded release
    artifacts on clean Windows 10/11 and Ubuntu 22.04/24.04 machines and confirm
    version `1.0.0`, About/diagnostics/docs, missing/present engines, playback,

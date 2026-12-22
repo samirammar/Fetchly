@@ -124,9 +124,10 @@ entries and reject live/unavailable items.
 
 Fetchly is local-first by design:
 
-- **No accounts, telemetry, analytics, crash reporting, cloud sync, remote
-  logging, or update checking.** Nothing is sent to Fetchly's developers or
-  any third party.
+- **No accounts, telemetry, analytics, crash reporting, cloud sync, or remote
+  logging.** Fetchly has no analytics or project-operated server. Update checks
+  contact only GitHub Releases over HTTPS and nothing is downloaded or installed
+  without your explicit approval.
 - **Local data only:** settings, the download queue, playlist metadata, and
   the library index are stored in a local SQLite database (`fetchly.db` under
   the app data directory). Downloaded files are saved to your chosen folder
@@ -139,9 +140,12 @@ Fetchly is local-first by design:
 - **Network traffic** comes only from: (a) the official YouTube embedded
   player and YouTube-hosted `i.ytimg.com` thumbnails displayed by the
   player/watch UI, (b) `yt-dlp` requests to YouTube when you search, open a
-  video/playlist, or start a download, and (c) your default browser when you
-  explicitly choose **Open on YouTube**. Fetchly itself has no analytics or
-  background network service.
+  video/playlist, or start a download, (c) your default browser when you
+  explicitly choose **Open on YouTube**, and (d) the built-in updater's HTTPS
+  requests to GitHub Releases (`latest.json` metadata on startup/manual check,
+  and a signed update package only after you confirm installation). Fetchly
+  itself has no analytics or background network service beyond that update
+  check.
 - **Deleting files is permanent** and requires explicit confirmation in the
   Library. Fetchly never overwrites existing user files; it generates
   conflict-free names like `name (2).mp4`.
@@ -151,6 +155,8 @@ Fetchly is local-first by design:
 Fetchly does not bundle or automatically install `yt-dlp`, `FFmpeg`, or an
 optional JavaScript runtime such as Deno. You install and update them
 yourself from official sources (see [`docs/engine-setup.md`](engine-setup.md)).
+The built-in updater updates only the Fetchly application itself; it does not
+update these external engines. See [`docs/updater.md`](updater.md).
 They remain under their own licenses (yt-dlp: Unlicense; FFmpeg: LGPL/GPL
 depending on build; Deno: MIT) and your use of them is subject to those
 licenses and to YouTube's terms. See
