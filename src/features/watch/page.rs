@@ -95,16 +95,33 @@ pub fn WatchPage() -> impl IntoView {
         move || mounted.store(false, Ordering::Relaxed)
     });
 
-    // T-806: reload the official embed after an authorized YouTube sign-in
-    // completes so the existing iframe picks up the WebView session. Private
-    // content stays view-only; metadata/downloads still fail closed without
-    // any authenticated engine access.
+    // T-806/T-807: reload the official embed and retry private/sign-in metadata
+    // once official YouTube sign-in completes so the existing iframe and
+    // normal download flow use the new authorized session.
     let auth_was_connected = StoredValue::new_local(youtube_auth.connected().get_untracked());
+    let auth_effect_mounted = Arc::clone(&mounted);
     Effect::new(move |_| {
         let connected = youtube_auth.connected().get();
         let was_connected = auth_was_connected.get_value();
         if connected && !was_connected {
             player_reload.update(|token| *token = token.saturating_add(1));
+            let mut request = None;
+            machine.update(|state| {
+                let retry_needed = matches!(
+                    state.state(),
+                    WatchLoadState::Error { error, .. }
+                        if matches!(
+                            error.code,
+                            ErrorCode::VideoPrivate | ErrorCode::YoutubeSignInRequired
+                        )
+                );
+                if retry_needed {
+                    request = state.retry();
+                }
+            });
+            if let Some(request) = request {
+                spawn_video_info_request(request, machine, Arc::clone(&auth_effect_mounted));
+            }
         }
         auth_was_connected.set_value(connected);
     });
@@ -373,7 +390,7 @@ pub fn WatchPage() -> impl IntoView {
                             view! {
                                 <div class="watch-private-auth" data-private-auth="true">
                                     <p class="watch-private-view-only">
-                                        {t(current_language, MessageKey::WatchPrivateViewOnlyNote)}
+                                        {t(current_language, MessageKey::WatchPrivateAccessNote)}
                                     </p>
                                     {move || {
                                         let current_language = language.get();
@@ -639,7 +656,7 @@ pub fn WatchPage() -> impl IntoView {
                                                 ErrorCode::VideoPrivate
                                                     | ErrorCode::YoutubeSignInRequired
                                             ) {
-                                                MessageKey::WatchPrivateViewOnlyNote
+                                                MessageKey::WatchPrivateAccessNote
                                             } else {
                                                 MessageKey::WatchDownloadUnavailableUntilLoaded
                                             };
@@ -698,7 +715,7 @@ pub fn WatchPage() -> impl IntoView {
                                             ErrorCode::VideoPrivate
                                                 | ErrorCode::YoutubeSignInRequired
                                         ) {
-                                            MessageKey::WatchPrivateViewOnlyNote
+                                            MessageKey::WatchPrivateAccessNote
                                         } else {
                                             MessageKey::WatchDownloadUnavailableUntilLoaded
                                         };

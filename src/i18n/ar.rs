@@ -14,7 +14,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         ErrInvalidUrl => "هذا الرابط ليس رابط يوتيوب مدعومًا.",
         ErrNotFound => "لم يتم العثور على هذا العنصر.",
         ErrVideoUnavailable => "هذا الفيديو غير متاح.",
-        ErrVideoPrivate => "هذا الفيديو خاص. سجّل الدخول بحساب YouTube مصرّح له لمشاهدته.",
+        ErrVideoPrivate => "هذا الفيديو خاص. سجّل الدخول بحساب YouTube مصرّح له لمشاهدته أو تنزيله.",
         ErrVideoDeleted => "تم حذف هذا الفيديو.",
         ErrGeoBlocked => "هذا الفيديو غير متاح في منطقتك.",
         ErrLiveUnsupported => "لا يمكن تنزيل البث المباشر في هذا الإصدار.",
@@ -30,7 +30,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         ErrEngineParseError => "تعذّرت قراءة مخرجات المحرك.",
         ErrEngineIoError => "تعذّر بدء تشغيل محرك التنزيل.",
         ErrYoutubeSignInRequired => {
-            "يتطلب YouTube تسجيل الدخول لمشاهدة هذا المحتوى. سجّل الدخول بحساب مصرّح له."
+            "يتطلب YouTube تسجيل الدخول للوصول إلى هذا المحتوى. سجّل الدخول بحساب مصرّح له لمشاهدته أو تنزيله."
         }
         ErrDiskFull => "لا توجد مساحة كافية على القرص.",
         ErrPermissionDenied => "تم رفض الوصول إلى الملف أو المجلد.",
@@ -46,7 +46,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         ActionFixInput => "تحقق من البيانات المُدخلة أو الإعدادات وحاول مرة أخرى.",
         ActionRefresh => "حدّث قائمة التنزيلات وحاول مرة أخرى.",
         ActionTryAnotherVideo => {
-            "جرّب فيديو أو قائمة تشغيل عامة أخرى، أو سجّل الدخول بحساب YouTube مصرّح له لمشاهدة المحتوى الخاص المسموح لك به. تبقى التنزيلات للمحتوى العام فقط؛ ولا يُدعم تجاوز القيود."
+            "جرّب فيديو أو قائمة تشغيل عامة أخرى، أو سجّل الدخول بحساب YouTube مصرّح له لمشاهدة المحتوى الخاص المسموح لك به أو تنزيله. لا يُدعم تجاوز القيود."
         }
         ActionWaitForCompletion => {
             "يمكنك مشاهدة البث المباشر في المشغّل. حاول مرة أخرى بعد انتهاء البث."
@@ -57,7 +57,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
             "افتح الإعدادات لتثبيت yt-dlp أو FFmpeg أو ضبطهما. لتنزيل الفيديو بدون FFmpeg يمكنك أيضًا اختيار صوت فقط (M4A)."
         }
         ActionTryLater => {
-            "سجّل الدخول بحساب YouTube مصرّح له لمشاهدة المحتوى الخاص المسموح لك به، أو حاول مرة أخرى لاحقًا مع محتوى عام. لا يُدعم تجاوز القيود."
+            "سجّل الدخول بحساب YouTube مصرّح له لمشاهدة المحتوى الخاص المسموح لك به أو تنزيله، أو حاول مرة أخرى لاحقًا مع محتوى عام. لا يُدعم تجاوز القيود."
         }
         ActionFreeSpace => "فرّغ مساحة على القرص وحاول مرة أخرى.",
         ActionCheckPermissions => "تحقق من أذونات المجلد وحاول مرة أخرى.",
@@ -91,7 +91,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         ShellBrandHomeAria => "الصفحة الرئيسية لـ Fetchly",
         ShellPrimaryNavAria => "التنقل الرئيسي",
         ShellSidebarNote => {
-            "مشغّل ومحمّل يوتيوب محلي فقط. بلا قياس استخدام. تسجيل الدخول الاختياري إلى YouTube لمشاهدة المحتوى الخاص المصرّح به فقط؛ وتبقى التنزيلات للمحتوى العام."
+            "مشغّل ومحمّل يوتيوب محلي فقط. بلا قياس استخدام. تسجيل الدخول الاختياري إلى YouTube يتيح المحتوى الخاص المصرّح به؛ ولا يتجاوز القيود أبدًا."
         }
         ShellLoadingSettings => "جارٍ تحميل الإعدادات",
         ShellThemeGroupAria => "المظهر",
@@ -183,7 +183,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         SearchErrorGuidanceEngineNotInstalled => "ثبّت yt-dlp أو حدّد مساره في الإعدادات.",
         SearchErrorGuidanceEngineNotExecutable => "تحقق من مسار المحرك في الإعدادات.",
         SearchErrorGuidanceSignIn => {
-            "تسجيل الدخول يتيح فقط مشاهدة المحتوى الخاص المصرّح لك به؛ جرّب بحثًا آخر."
+            "تسجيل الدخول يتيح الوصول إلى المحتوى الخاص المصرّح لك به؛ جرّب بحثًا آخر."
         }
         SearchResultsAria => "نتائج البحث",
         SearchResultWatch => "مشاهدة",
@@ -204,7 +204,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         }
         WatchNoticeScheduled => "لم يبدأ هذا العرض الأول أو الحدث المباشر بعد. عُد عندما يصبح متاحًا.",
         WatchNoticeUnavailable => {
-            "هذا الفيديو خاص أو محذوف أو غير متاح لسبب آخر. إذا كان محتوى خاصًا تمت مشاركته معك، فسجّل الدخول بحساب YouTube مصرّح له لمشاهدته؛ وتبقى التنزيلات للمحتوى العام فقط."
+            "هذا الفيديو خاص أو محذوف أو غير متاح لسبب آخر. إذا كان محتوى خاصًا تمت مشاركته معك، فسجّل الدخول بحساب YouTube مصرّح له لمشاهدته أو تنزيله."
         }
         WatchDownloadDisabledNoFormats => "لم يتم الإبلاغ عن أي صيغ قابلة للتنزيل لهذا الفيديو.",
         WatchDownloadDisabledNotWired => "التنزيل غير متاح لهذا الفيديو حاليًا.",
@@ -620,40 +620,40 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         // YouTube account sign-in (T-806).
         SettingsYouTubeAccountTitle => "حساب YouTube",
         SettingsYouTubeAccountDescription => {
-            "تسجيل دخول رسمي اختياري عبر Google/YouTube لمشاهدة المحتوى الخاص أو غير المدرج المصرّح لك بالوصول إليه. تبقى التنزيلات للمحتوى العام فقط."
+            "تسجيل دخول رسمي اختياري عبر Google/YouTube لمشاهدة المحتوى الخاص أو غير المدرج المصرّح لك بالوصول إليه وتنزيله."
         }
         SettingsYouTubeAccountConnected => "متصل",
         SettingsYouTubeAccountDisconnected => "غير متصل",
         SettingsYouTubeAccountLoading => "جارٍ التحقق من حساب YouTube...",
         SettingsYouTubeAccountConnectedNote => {
-            "يمكنك مشاهدة المحتوى الخاص المشارَك مع هذا الحساب في المشغّل الرسمي. لا يمكن تنزيل المحتوى الخاص."
+            "يمكنك مشاهدة المحتوى الخاص المشارَك مع هذا الحساب وتنزيله باستخدام المشغّل العادي ومسار التنزيل."
         }
         SettingsYouTubeAccountDisconnectedNote => {
-            "سجّل الدخول بحساب Google/YouTube الخاص بك لمشاهدة المحتوى الخاص الذي تملكه أو تمت دعوتك لمشاهدته. لا يرى Fetchly كلمة مرورك أبدًا ولا ينزّل المحتوى الخاص."
+            "سجّل الدخول بحساب Google/YouTube الخاص بك لمشاهدة المحتوى الخاص الذي تملكه أو تمت دعوتك لمشاهدته وتنزيله. لا يرى Fetchly كلمة مرورك أبدًا ولا يستورد كوكيز المتصفحات الخارجية."
         }
         SettingsYouTubeAccountSignIn => "تسجيل الدخول عبر YouTube",
         SettingsYouTubeAccountDisconnect => "فصل الحساب",
         SettingsYouTubeAccountOpened => "أكمل تسجيل الدخول في نافذة YouTube ثم عُد إلى Fetchly.",
         SettingsYouTubeAccountNotCompleted => "لم يكتمل تسجيل الدخول. يمكنك المحاولة مرة أخرى.",
         SettingsYouTubeAccountConnectedNotice => {
-            "تم ربط حساب YouTube. يبقى المحتوى الخاص للمشاهدة فقط وتبقى التنزيلات للمحتوى العام."
+            "تم ربط حساب YouTube. يمكن مشاهدة المحتوى الخاص المصرّح به وتنزيله مثل المحتوى العام."
         }
         SettingsYouTubeAccountDisconnectedNotice => {
             "تم فصل حساب YouTube ومسح بيانات التصفح المحلية."
         }
         SettingsYouTubeAccountActionErrorTitle => "فشل إجراء حساب YouTube",
         SettingsYouTubeAccountPrivacyNote => {
-            "تبقى بيانات الجلسة في تخزين WebView المحلي للتطبيق بأذونات مقيّدة؛ لا يقرأ Fetchly ملفات تعريف الارتباط أو يسجّلها أو يستخرجها. لا يُسمح في نافذة تسجيل الدخول إلا بصفحات Google/YouTube الرسمية عبر HTTPS."
+            "تبقى بيانات الجلسة في تخزين WebView المحلي للتطبيق بأذونات مقيّدة. للتنزيلات المصرّح بها، يمرّر Fetchly جلسة YouTube الخاصة بهذا التطبيق فقط إلى عملية yt-dlp المحلية عبر ملف كوكيز خاص مؤقت يُحذف بعد كل مهمة؛ ولا يستورد كوكيز المتصفحات الخارجية ولا يسجّل البيانات أو يرسلها."
         }
         WatchPrivateSignInHint => {
-            "يبدو أن هذا الفيديو خاص. إذا كان حسابك يملكه أو تمت دعوتك لمشاهدته، فسجّل الدخول عبر YouTube لمشاهدته."
+            "يبدو أن هذا الفيديو خاص. إذا كان حسابك يملكه أو تمت دعوتك لمشاهدته، فسجّل الدخول عبر YouTube لمشاهدته أو تنزيله."
         }
-        WatchPrivateViewOnlyNote => {
-            "المحتوى الخاص والمصادَق عليه للمشاهدة فقط في Fetchly؛ وتبقى التنزيلات للمحتوى العام فقط."
+        WatchPrivateAccessNote => {
+            "يمكن مشاهدة المحتوى الخاص والمصادَق عليه وتنزيله عندما يكون حساب YouTube المسجّل مصرّحًا له بالوصول إليه."
         }
-        WatchPrivateSignInAction => "تسجيل الدخول لمشاهدة الفيديو الخاص",
+        WatchPrivateSignInAction => "تسجيل الدخول لمشاهدة الفيديو الخاص أو تنزيله",
         WatchPrivateSignInConnected => {
-            "تم ربط حساب YouTube. إذا لم يعمل الفيديو بعد، فافتحه على YouTube. يبقى المحتوى الخاص للمشاهدة فقط."
+            "تم ربط حساب YouTube. إذا لم يعمل الفيديو بعد، فافتحه على YouTube. يمكن مشاهدة المحتوى الخاص المصرّح به وتنزيله مثل المحتوى العام."
         }
         WatchPrivateSignInPending => "أكمل تسجيل الدخول في نافذة YouTube ثم عُد إلى Fetchly.",
         WatchPrivateAccountErrorTitle => "فشل تسجيل الدخول عبر YouTube",
@@ -689,7 +689,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
             "لا يمكن تشغيل هذا الفيديو في مشغّل مضمّن لأن المالك عطّل التضمين أو لأن الفيديو غير متاح."
         }
         PlayerErrorEmbeddingDisabledGuidance => {
-            "لا يتجاوز Fetchly قيود التضمين أبدًا. افتح الفيديو على YouTube بدلًا من ذلك؛ ويبقى المحتوى الخاص للمشاهدة فقط."
+            "لا يتجاوز Fetchly قيود التضمين أبدًا. افتح الفيديو على YouTube بدلًا من ذلك."
         }
         PlayerErrorOriginConfigurationTitle => {
             "رفض يوتيوب التضمين لأن أصل التطبيق ليس أصل ويب HTTP(S) مقبولًا (الخطأ 153)."

@@ -8,12 +8,13 @@ use tauri::{AppHandle, Manager, Runtime};
 
 use crate::app::events::{EventEmitter, TauriEventEmitter};
 use crate::app::paths::{AppPaths, PathError};
+use crate::app::youtube_session::TauriYouTubeCookieProvider;
 use crate::database::{DatabaseError, initialize_app_database};
 use crate::repositories::SqliteSettingsRepository;
 use crate::services::{
     DEFAULT_SUMMARY_INTERVAL, DownloadManager, EngineManager, JobEventObserver, LibraryService,
     NotificationService, PlaylistDownloadService, PlaylistSummaryTracker, SettingsError,
-    SettingsService, YouTubeAuthService,
+    SettingsService, YouTubeAuthService, YouTubeSessionService,
 };
 
 /// Display name reported by the `app_info` command.
@@ -57,6 +58,7 @@ pub struct AppState {
     playlist_tracker: Arc<PlaylistSummaryTracker>,
     notifications: NotificationService,
     youtube_auth: YouTubeAuthService,
+    youtube_session: Arc<YouTubeSessionService>,
     events: Arc<dyn EventEmitter>,
     paths: AppPaths,
     app_info: AppInfo,
@@ -77,7 +79,11 @@ impl AppState {
             version: app.package_info().version.to_string(),
             identifier: app.config().identifier.clone(),
         };
-        Self::initialize_with(paths, events, app_info).await
+        let state = Self::initialize_with(paths, events, app_info).await?;
+        state
+            .youtube_session()
+            .install_cookie_provider(Arc::new(TauriYouTubeCookieProvider::new(app.clone())));
+        Ok(state)
     }
 
     /// Initializes state from explicit paths, emitter, and app metadata.
@@ -107,13 +113,15 @@ impl AppState {
         // untouched. Playlist summary events observe manager updates through
         // the tracker hook.
         let observer: Arc<dyn JobEventObserver> = playlist_tracker.clone();
+        let youtube_session = Arc::new(YouTubeSessionService::new(pool.clone()));
         let downloads = DownloadManager::new(
             pool.clone(),
             settings.clone(),
             paths.clone(),
             Arc::clone(&events),
         )
-        .with_job_observer(observer);
+        .with_job_observer(observer)
+        .with_youtube_session(Arc::clone(&youtube_session));
         downloads.reconcile_startup_state().await?;
         let youtube_auth = YouTubeAuthService::new(pool.clone(), Arc::clone(&events));
         Ok(Self {
@@ -124,6 +132,7 @@ impl AppState {
             playlist_tracker,
             notifications: NotificationService::new(),
             youtube_auth,
+            youtube_session,
             events,
             paths,
             app_info,
@@ -165,13 +174,15 @@ impl AppState {
             DEFAULT_SUMMARY_INTERVAL,
         ));
         let observer: Arc<dyn JobEventObserver> = playlist_tracker.clone();
+        let youtube_session = Arc::new(YouTubeSessionService::new(pool.clone()));
         let downloads = DownloadManager::new(
             pool.clone(),
             settings.clone(),
             paths.clone(),
             Arc::clone(&events),
         )
-        .with_job_observer(observer);
+        .with_job_observer(observer)
+        .with_youtube_session(Arc::clone(&youtube_session));
         downloads.reconcile_startup_state().await?;
         let youtube_auth = YouTubeAuthService::new(pool.clone(), Arc::clone(&events));
         Ok(Self {
@@ -182,6 +193,7 @@ impl AppState {
             playlist_tracker,
             notifications: NotificationService::new(),
             youtube_auth,
+            youtube_session,
             events,
             paths,
             app_info,
@@ -225,6 +237,7 @@ impl AppState {
             self.paths.clone(),
             Arc::clone(&self.playlist_tracker),
         )
+        .with_youtube_session(Arc::clone(&self.youtube_session))
     }
 
     /// Shared playlist summary event tracker (T-402).
@@ -240,6 +253,11 @@ impl AppState {
     /// Local YouTube authentication status service (T-806).
     pub fn youtube_auth(&self) -> &YouTubeAuthService {
         &self.youtube_auth
+    }
+
+    /// Local YouTube session cookie handoff service (T-807).
+    pub fn youtube_session(&self) -> &Arc<YouTubeSessionService> {
+        &self.youtube_session
     }
 
     /// Structured event emitter.

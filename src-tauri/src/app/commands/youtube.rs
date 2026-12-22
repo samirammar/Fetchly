@@ -9,13 +9,18 @@
 
 use std::sync::Arc;
 
-use fetchly_shared::{ApiError, ParsedYouTubeUrl, PlaylistInfo, SearchResult, VideoInfo};
+use fetchly_shared::{
+    ApiError, ErrorCode, ParsedYouTubeUrl, PlaylistInfo, SearchResult, VideoInfo,
+};
+use tauri::State;
 
-use crate::adapters::playlist_metadata::PlaylistMetadataAdapter;
+use crate::adapters::playlist_metadata::{PlaylistMetadataAdapter, PlaylistMetadataError};
 use crate::adapters::process_runner::TokioProcessRunner;
 use crate::adapters::search::{DEFAULT_SEARCH_LIMIT, YoutubeSearchAdapter};
-use crate::adapters::youtube_metadata::YoutubeMetadataAdapter;
+use crate::adapters::youtube_metadata::{VideoMetadataError, YoutubeMetadataAdapter};
+use crate::app::state::AppState;
 use crate::domain::youtube_url::parse_youtube_url as parse_url;
+use crate::services::YouTubeSessionService;
 
 /// Tauri command name: classify and normalize a YouTube URL
 /// (`parse_youtube_url`). The UI invokes it with `{ "url": "..." }`.
@@ -54,14 +59,52 @@ pub async fn fetch_youtube_video_info(
     url: &str,
     adapter: &YoutubeMetadataAdapter,
 ) -> Result<VideoInfo, ApiError> {
-    adapter.fetch_video_info(url).await.map_err(ApiError::from)
+    fetch_youtube_video_info_with_session(url, adapter, None).await
+}
+
+/// Fetches video metadata without cookies first so signed-in users keep
+/// normal public behavior even when no JavaScript challenge runtime is
+/// installed. On an auth-only failure (`VideoPrivate` / sign-in required),
+/// retries once with the app's own temporary session cookie jar; the jar is
+/// dropped immediately after the call.
+pub async fn fetch_youtube_video_info_with_session(
+    url: &str,
+    adapter: &YoutubeMetadataAdapter,
+    session: Option<&YouTubeSessionService>,
+) -> Result<VideoInfo, ApiError> {
+    let first = adapter.fetch_video_info_with_session(url, None, None).await;
+    let needs_auth = matches!(
+        &first,
+        Err(VideoMetadataError::EngineFailed {
+            code: ErrorCode::VideoPrivate | ErrorCode::YoutubeSignInRequired,
+            ..
+        })
+    );
+    if !needs_auth {
+        return first.map_err(ApiError::from);
+    }
+    let Some(session) = session else {
+        return first.map_err(ApiError::from);
+    };
+    let Some(cookie_file) = session.prepare_cookie_file().await else {
+        return first.map_err(ApiError::from);
+    };
+    let result = adapter
+        .fetch_video_info_with_session(url, None, Some(cookie_file.path()))
+        .await;
+    drop(cookie_file);
+    result.map_err(ApiError::from)
 }
 
 /// Fetches normalized single-video metadata for a YouTube URL.
 #[tauri::command]
-pub async fn youtube_video_info(url: String) -> Result<VideoInfo, ApiError> {
+pub async fn youtube_video_info(
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<VideoInfo, ApiError> {
     let adapter = default_video_metadata_adapter();
-    fetch_youtube_video_info(&url, &adapter).await
+    fetch_youtube_video_info_with_session(&url, &adapter, Some(state.youtube_session().as_ref()))
+        .await
 }
 
 /// Builds the default playlist metadata adapter (`yt-dlp` from `PATH`).
@@ -77,17 +120,52 @@ pub async fn fetch_youtube_playlist_info(
     url: &str,
     adapter: &PlaylistMetadataAdapter,
 ) -> Result<PlaylistInfo, ApiError> {
-    adapter
-        .fetch_playlist_info(url)
-        .await
-        .map_err(ApiError::from)
+    fetch_youtube_playlist_info_with_session(url, adapter, None).await
+}
+
+/// Fetches playlist metadata without cookies first and retries once with the
+/// app's own temporary session cookie jar only for auth/private playlist
+/// failures; the jar is removed immediately after the engine call.
+pub async fn fetch_youtube_playlist_info_with_session(
+    url: &str,
+    adapter: &PlaylistMetadataAdapter,
+    session: Option<&YouTubeSessionService>,
+) -> Result<PlaylistInfo, ApiError> {
+    let first = adapter
+        .fetch_playlist_info_with_session(url, None, None)
+        .await;
+    let needs_auth = matches!(
+        &first,
+        Err(PlaylistMetadataError::EngineFailed {
+            code: ErrorCode::PlaylistUnavailable | ErrorCode::YoutubeSignInRequired,
+            ..
+        })
+    );
+    if !needs_auth {
+        return first.map_err(ApiError::from);
+    }
+    let Some(session) = session else {
+        return first.map_err(ApiError::from);
+    };
+    let Some(cookie_file) = session.prepare_cookie_file().await else {
+        return first.map_err(ApiError::from);
+    };
+    let result = adapter
+        .fetch_playlist_info_with_session(url, None, Some(cookie_file.path()))
+        .await;
+    drop(cookie_file);
+    result.map_err(ApiError::from)
 }
 
 /// Fetches flat playlist metadata for a YouTube playlist or video-with-list URL.
 #[tauri::command]
-pub async fn youtube_playlist_info(url: String) -> Result<PlaylistInfo, ApiError> {
+pub async fn youtube_playlist_info(
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<PlaylistInfo, ApiError> {
     let adapter = default_playlist_metadata_adapter();
-    fetch_youtube_playlist_info(&url, &adapter).await
+    fetch_youtube_playlist_info_with_session(&url, &adapter, Some(state.youtube_session().as_ref()))
+        .await
 }
 
 /// Builds the default search adapter (`yt-dlp` from `PATH`).

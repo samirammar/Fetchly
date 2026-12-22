@@ -15,7 +15,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         ErrNotFound => "This item wasn't found.",
         ErrVideoUnavailable => "This video is unavailable.",
         ErrVideoPrivate => {
-            "This video is private. Sign in with an authorized YouTube account to view it."
+            "This video is private. Sign in with an authorized YouTube account to view or download it."
         }
         ErrVideoDeleted => "This video was deleted.",
         ErrGeoBlocked => "This video isn't available in your region.",
@@ -32,7 +32,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         ErrEngineParseError => "The engine output couldn't be read.",
         ErrEngineIoError => "The download engine couldn't be started.",
         ErrYoutubeSignInRequired => {
-            "YouTube requires sign-in to view this content. Sign in with an authorized account."
+            "YouTube requires sign-in to access this content. Sign in with an authorized account to view or download it."
         }
         ErrDiskFull => "There isn't enough disk space.",
         ErrPermissionDenied => "Access to the file or folder was denied.",
@@ -48,7 +48,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         ActionFixInput => "Check the entered details or settings and try again.",
         ActionRefresh => "Refresh the download list and try again.",
         ActionTryAnotherVideo => {
-            "Try another public video or playlist, or sign in with an authorized YouTube account to view private content you're allowed to see. Downloads stay public-only; bypassing restrictions isn't supported."
+            "Try another public video or playlist, or sign in with an authorized YouTube account to access private content you're allowed to view or download; bypassing restrictions isn't supported."
         }
         ActionWaitForCompletion => {
             "You can still watch live streams in the player. Try again after the broadcast ends."
@@ -59,7 +59,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
             "Open Settings to install or configure yt-dlp or FFmpeg. For video downloads without FFmpeg, you can also choose Audio only (M4A)."
         }
         ActionTryLater => {
-            "Sign in with an authorized YouTube account to view private content you're allowed to see, or try again later with public content. Bypassing restrictions isn't supported."
+            "Sign in with an authorized YouTube account to access private content you're allowed to view or download, or try again later with public content. Bypassing restrictions isn't supported."
         }
         ActionFreeSpace => "Free up disk space and try again.",
         ActionCheckPermissions => "Check folder permissions and try again.",
@@ -93,7 +93,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         ShellBrandHomeAria => "Fetchly home",
         ShellPrimaryNavAria => "Primary navigation",
         ShellSidebarNote => {
-            "Local-only YouTube player and downloader. No telemetry. Optional YouTube sign-in is for authorized private viewing only; downloads stay public-only."
+            "Local-only YouTube player and downloader. No telemetry. Optional YouTube sign-in enables authorized private content; never bypass restrictions."
         }
         ShellLoadingSettings => "Loading settings",
         ShellThemeGroupAria => "Theme",
@@ -189,7 +189,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         SearchErrorGuidanceEngineNotInstalled => "Install yt-dlp or set its path in Settings.",
         SearchErrorGuidanceEngineNotExecutable => "Check the engine path in Settings.",
         SearchErrorGuidanceSignIn => {
-            "Signing in only enables viewing private content you're authorized to access; try another search."
+            "Signing in enables authorized private content access; try another search."
         }
         SearchResultsAria => "Search results",
         SearchResultWatch => "Watch",
@@ -212,7 +212,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
             "This premiere or live event hasn't started yet. Check back when it's available."
         }
         WatchNoticeUnavailable => {
-            "This video is private, deleted, or otherwise unavailable. If it's private content shared with you, sign in with an authorized YouTube account to view it; downloads stay public-only."
+            "This video is private, deleted, or otherwise unavailable. If it's private content shared with you, sign in with an authorized YouTube account to view or download it."
         }
         WatchDownloadDisabledNoFormats => "No downloadable formats were reported for this video.",
         WatchDownloadDisabledNotWired => "Downloading isn't available for this video right now.",
@@ -656,16 +656,16 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         // YouTube account sign-in (T-806).
         SettingsYouTubeAccountTitle => "YouTube account",
         SettingsYouTubeAccountDescription => {
-            "Optional official Google/YouTube sign-in for viewing private or unlisted content you're authorized to access. Downloads remain public-only."
+            "Optional official Google/YouTube sign-in for viewing and downloading private or unlisted content you're authorized to access."
         }
         SettingsYouTubeAccountConnected => "Connected",
         SettingsYouTubeAccountDisconnected => "Not connected",
         SettingsYouTubeAccountLoading => "Checking YouTube account...",
         SettingsYouTubeAccountConnectedNote => {
-            "You can watch private content shared with this account in the official player. Private content can't be downloaded."
+            "You can view and download private content shared with this account using the normal player and download flow."
         }
         SettingsYouTubeAccountDisconnectedNote => {
-            "Sign in with your own Google/YouTube account to watch private content you own or were invited to view. Fetchly never sees your password and never downloads private content."
+            "Sign in with your own Google/YouTube account to view and download private content you own or were invited to view. Fetchly never sees your password or imports external browser cookies."
         }
         SettingsYouTubeAccountSignIn => "Sign in with YouTube",
         SettingsYouTubeAccountDisconnect => "Disconnect account",
@@ -674,24 +674,24 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         }
         SettingsYouTubeAccountNotCompleted => "Sign-in wasn't completed. You can try again.",
         SettingsYouTubeAccountConnectedNotice => {
-            "YouTube account connected. Private content stays view-only and downloads remain public-only."
+            "YouTube account connected. Authorized private content can be viewed and downloaded like public content."
         }
         SettingsYouTubeAccountDisconnectedNotice => {
             "YouTube account disconnected and local browsing data cleared."
         }
         SettingsYouTubeAccountActionErrorTitle => "YouTube account action failed",
         SettingsYouTubeAccountPrivacyNote => {
-            "Session data stays in this app's local WebView storage with restricted permissions; Fetchly never reads, logs, or extracts cookies. Only official HTTPS Google/YouTube pages are allowed in the sign-in window."
+            "Session data stays in this app's local WebView storage with restricted permissions. For authorized downloads, Fetchly hands only this app's own YouTube session to its local yt-dlp process through a temporary private cookie file deleted after each job; it never imports external browser cookies and never logs or sends credentials."
         }
         WatchPrivateSignInHint => {
-            "This video appears to be private. If your account owns it or was invited to view it, sign in with YouTube to watch it."
+            "This video appears to be private. If your account owns it or was invited to view it, sign in with YouTube to watch or download it."
         }
-        WatchPrivateViewOnlyNote => {
-            "Private and authenticated content is view-only in Fetchly; downloads stay public-only."
+        WatchPrivateAccessNote => {
+            "Private and authenticated content can be viewed and downloaded when your signed-in YouTube account is authorized to access it."
         }
-        WatchPrivateSignInAction => "Sign in to view private video",
+        WatchPrivateSignInAction => "Sign in to view or download private video",
         WatchPrivateSignInConnected => {
-            "YouTube account connected. If the video still doesn't play, open it on YouTube. Private content stays view-only."
+            "YouTube account connected. If the video still doesn't load, open it on YouTube. Authorized private content can be viewed or downloaded like public content."
         }
         WatchPrivateSignInPending => {
             "Finish signing in in the YouTube window, then return to Fetchly."
@@ -731,7 +731,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
             "This video cannot be played in an embedded player because embedding is disabled by the owner or the video is unavailable."
         }
         PlayerErrorEmbeddingDisabledGuidance => {
-            "Fetchly never bypasses embedding restrictions. Open the video on YouTube instead; private content stays view-only."
+            "Fetchly never bypasses embedding restrictions. Open the video on YouTube instead."
         }
         PlayerErrorOriginConfigurationTitle => {
             "YouTube rejected the embed because the app origin is not an acceptable HTTP(S) web origin (error 153)."

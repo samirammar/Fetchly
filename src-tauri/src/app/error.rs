@@ -63,6 +63,13 @@ impl From<VideoMetadataError> for ApiError {
                 );
                 ApiError::new(ErrorCode::EngineParseError)
             }
+            VideoMetadataError::SessionFile(error) => {
+                tracing::warn!(
+                    category = error.category(),
+                    "video metadata session cookie file rejected"
+                );
+                ApiError::new(ErrorCode::Internal)
+            }
         }
     }
 }
@@ -105,6 +112,13 @@ impl From<PlaylistMetadataError> for ApiError {
             PlaylistMetadataError::EmptyPlaylist => {
                 tracing::info!(reason = "empty", "playlist has no entries");
                 ApiError::new(ErrorCode::PlaylistEmpty)
+            }
+            PlaylistMetadataError::SessionFile(error) => {
+                tracing::warn!(
+                    category = error.category(),
+                    "playlist metadata session cookie file rejected"
+                );
+                ApiError::new(ErrorCode::Internal)
             }
         }
     }

@@ -67,6 +67,9 @@ use crate::domain::youtube_url::{YouTubeUrlError, canonical_video_watch_url};
 use crate::errors::classify::{
     StderrContext, classify_engine_failure, classify_stderr, log_classified_failure,
 };
+use crate::services::youtube_session::{
+    SESSION_ENGINE_ARGS, SessionFileError, validate_cookie_file_path,
+};
 
 /// Default deadline for a download invocation (one hour; callers may override).
 pub const DEFAULT_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60 * 60);
@@ -100,6 +103,9 @@ pub struct DownloadRequest {
     pub output_template: String,
     /// Resolved FFmpeg executable path; required for video presets.
     pub ffmpeg_path: Option<PathBuf>,
+    /// Optional core-created temporary Netscape cookie jar for an authorized
+    /// authenticated run (never supplied by the UI; path only, not values).
+    pub cookies_file: Option<PathBuf>,
 }
 
 impl DownloadRequest {
@@ -116,6 +122,7 @@ impl DownloadRequest {
             dest_dir: dest_dir.into(),
             output_template: DEFAULT_OUTPUT_TEMPLATE.to_owned(),
             ffmpeg_path: None,
+            cookies_file: None,
         }
     }
 
@@ -128,6 +135,14 @@ impl DownloadRequest {
     /// Sets the resolved FFmpeg executable path.
     pub fn with_ffmpeg_path(mut self, path: impl Into<PathBuf>) -> Self {
         self.ffmpeg_path = Some(path.into());
+        self
+    }
+
+    /// Sets the core-created temporary session cookie jar for an authorized
+    /// authenticated download. The file must exist as a regular non-symlink
+    /// file and is passed only as `--cookies <path>` (never directly from UI).
+    pub fn with_cookies_file(mut self, path: impl Into<PathBuf>) -> Self {
+        self.cookies_file = Some(path.into());
         self
     }
 }
@@ -275,6 +290,9 @@ pub enum DownloadRequestError {
     /// FFmpeg path is the filesystem root.
     #[error("FFmpeg path must not be the filesystem root")]
     FfmpegPathFilesystemRoot,
+    /// Temporary session cookie file path failed validation.
+    #[error(transparent)]
+    SessionFile(#[from] SessionFileError),
 }
 
 impl DownloadRequestError {
@@ -303,6 +321,7 @@ impl DownloadRequestError {
             | Self::FfmpegPathSurroundingWhitespace
             | Self::FfmpegPathNotAbsolute
             | Self::FfmpegPathFilesystemRoot => "ffmpeg_path",
+            Self::SessionFile(_) => "cookies",
         }
     }
 }
@@ -352,6 +371,7 @@ struct ValidatedDownload {
     dest_dir: PathBuf,
     output_template: String,
     ffmpeg_path: Option<PathBuf>,
+    cookies_file: Option<PathBuf>,
     selector: &'static str,
 }
 
@@ -377,6 +397,12 @@ fn validate_download_request(
         }
         None => None,
     };
+    let cookies_file = request
+        .cookies_file
+        .as_deref()
+        .map(validate_cookie_file_path)
+        .transpose()
+        .map_err(DownloadRequestError::SessionFile)?;
 
     Ok(ValidatedDownload {
         canonical_url,
@@ -384,6 +410,7 @@ fn validate_download_request(
         dest_dir,
         output_template: request.output_template.clone(),
         ffmpeg_path,
+        cookies_file,
         selector: format_selector(request.preset),
     })
 }
@@ -403,6 +430,12 @@ fn build_args(validated: &ValidatedDownload) -> Vec<OsString> {
     .into_iter()
     .map(OsString::from)
     .collect();
+
+    if let Some(cookies_file) = &validated.cookies_file {
+        args.push(OsString::from("--cookies"));
+        args.push(cookies_file.as_os_str().to_os_string());
+        args.extend(SESSION_ENGINE_ARGS.into_iter().map(OsString::from));
+    }
 
     if let Some(ffmpeg_path) = &validated.ffmpeg_path {
         args.push(OsString::from("--ffmpeg-location"));
@@ -1108,6 +1141,7 @@ mod tests {
         AUDIO_M4A_SELECTOR, BEST_VIDEO_SELECTOR, P360_VIDEO_SELECTOR, P480_VIDEO_SELECTOR,
         P720_VIDEO_SELECTOR, P1080_VIDEO_SELECTOR,
     };
+    use crate::services::youtube_session::{SessionCookie, SessionFileError, TemporaryCookieFile};
 
     const PROGRESS_FIXTURE: &str = include_str!("../../../test-assets/fixtures/progress-lines.txt");
     const PROGRESS_EDGE_FIXTURE: &str =
@@ -1256,7 +1290,6 @@ mod tests {
                     "--exec",
                     "--update",
                     "--config-location",
-                    "--cookies",
                     "--cookies-from-browser",
                     "--download-archive",
                     "--external-downloader",
@@ -2086,6 +2119,115 @@ mod tests {
         assert_eq!(
             adapter.download(request()).await,
             Err(DownloadEngineError::PathOutsideRoot)
+        );
+    }
+
+    fn session_cookie(name: &str) -> SessionCookie {
+        SessionCookie {
+            name: name.to_owned(),
+            value: "secret-value".to_owned(),
+            domain: ".youtube.com".to_owned(),
+            include_subdomains: true,
+            path: "/".to_owned(),
+            secure: true,
+            http_only: true,
+            expires_unix: 0,
+        }
+    }
+
+    #[test]
+    fn download_args_include_only_the_explicit_temporary_cookie_file() {
+        let cookie_file = TemporaryCookieFile::create(&[session_cookie("SID")]).unwrap();
+        let request = DownloadRequest::new("jNQXAC9IVRw", FormatPreset::AudioM4a, "/tmp/out")
+            .with_cookies_file(cookie_file.path());
+        let args = args_strings(&request);
+        let position = args
+            .iter()
+            .position(|arg| arg == "--cookies")
+            .expect("--cookies flag");
+        assert_eq!(
+            args[position + 1],
+            cookie_file.path().to_string_lossy().into_owned()
+        );
+        assert_eq!(
+            args.iter()
+                .filter(|arg| arg.as_str() == "--cookies")
+                .count(),
+            1
+        );
+        assert!(!args.iter().any(|arg| arg == "--cookies-from-browser"));
+        assert_eq!(
+            args.last().map(String::as_str),
+            Some("https://www.youtube.com/watch?v=jNQXAC9IVRw")
+        );
+        assert_eq!(
+            args.get(args.len().saturating_sub(2)).map(String::as_str),
+            Some("--")
+        );
+        for (flag, value) in [
+            ("--js-runtimes", "node"),
+            ("--js-runtimes", "bun"),
+            ("--js-runtimes", "deno"),
+            ("--js-runtimes", "quickjs"),
+            ("--remote-components", "ejs:github"),
+        ] {
+            assert!(
+                args.windows(2)
+                    .any(|window| window[0].as_str() == flag && window[1].as_str() == value),
+                "authenticated args missing {flag} {value}"
+            );
+        }
+        assert!(
+            !args.iter().any(|arg| arg.contains("secret-value")),
+            "cookie values must never enter process arguments"
+        );
+
+        let default_args = args_strings(&DownloadRequest::new(
+            "jNQXAC9IVRw",
+            FormatPreset::AudioM4a,
+            "/tmp/out",
+        ));
+        assert!(!default_args.iter().any(|arg| arg == "--cookies"));
+        assert!(
+            !default_args
+                .iter()
+                .any(|arg| arg == "--js-runtimes" || arg == "--remote-components"),
+            "public/no-cookie args must stay free of JS-runtime/solver flags"
+        );
+    }
+
+    #[test]
+    fn download_args_reject_invalid_cookie_file_paths() {
+        let dest = Path::new("/tmp/out");
+        let cases = [
+            (
+                PathBuf::from("relative/cookies.txt"),
+                SessionFileError::NotAbsolute,
+            ),
+            (
+                PathBuf::from("/tmp/nonexistent-fetchly-cookies.txt"),
+                SessionFileError::Missing,
+            ),
+            (std::env::temp_dir(), SessionFileError::NotRegularFile),
+            (PathBuf::from("/"), SessionFileError::FilesystemRoot),
+            (
+                PathBuf::from("/tmp/../cookies.txt"),
+                SessionFileError::ParentTraversal,
+            ),
+        ];
+        for (path, expected) in cases {
+            let request = DownloadRequest::new("jNQXAC9IVRw", FormatPreset::AudioM4a, dest)
+                .with_cookies_file(path);
+            assert_eq!(
+                download_args(&request),
+                Err(DownloadEngineError::InvalidRequest(
+                    DownloadRequestError::SessionFile(expected)
+                ))
+            );
+        }
+        assert_eq!(
+            DownloadRequestError::SessionFile(SessionFileError::Missing).field(),
+            "cookies"
         );
     }
 }

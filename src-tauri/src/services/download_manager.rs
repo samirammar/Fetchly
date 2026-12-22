@@ -77,8 +77,8 @@ use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, watch};
 use uuid::Uuid;
 
 use crate::adapters::download_engine::{
-    DownloadEngineAdapter, DownloadEvent, DownloadObserver, DownloadProgress, DownloadRequest,
-    DownloadRequestError, validate_dest_dir, validate_output_template,
+    DownloadEngineAdapter, DownloadEngineError, DownloadEvent, DownloadObserver, DownloadProgress,
+    DownloadRequest, DownloadRequestError, validate_dest_dir, validate_output_template,
 };
 use crate::adapters::process_runner::{
     CancellationToken, StreamingProcessRunner, TokioProcessRunner,
@@ -103,6 +103,7 @@ use crate::services::library_service;
 use crate::services::output_planner::{self, DuplicateCheck, DuplicateReason, OutputPlannerError};
 use crate::services::playlist_planner;
 use crate::services::settings_service::{SettingsError, SettingsService};
+use crate::services::youtube_session::YouTubeSessionService;
 
 /// Default throttling interval for per-job progress persistence and events
 /// (two updates per second).
@@ -281,6 +282,7 @@ struct ManagerConfig {
     progress_interval: Duration,
     max_retries: u32,
     download_timeout: Duration,
+    youtube_session: Option<Arc<YouTubeSessionService>>,
 }
 
 impl Default for ManagerConfig {
@@ -293,6 +295,7 @@ impl Default for ManagerConfig {
             progress_interval: DEFAULT_PROGRESS_INTERVAL,
             max_retries: DEFAULT_MAX_RETRIES,
             download_timeout: crate::adapters::download_engine::DEFAULT_DOWNLOAD_TIMEOUT,
+            youtube_session: None,
         }
     }
 }
@@ -513,6 +516,15 @@ impl DownloadManager {
     /// Overrides the per-process download timeout.
     pub fn with_download_timeout(mut self, timeout: Duration) -> Self {
         self.config_mut().download_timeout = timeout;
+        self
+    }
+
+    /// Attaches the app-owned YouTube session cookie handoff service (T-807).
+    /// Authorized private/download runs receive a temporary `--cookies` jar
+    /// only while the non-secret connected flag is true; public/no-auth runs
+    /// remain unchanged.
+    pub fn with_youtube_session(mut self, session: Arc<YouTubeSessionService>) -> Self {
+        self.config_mut().youtube_session = Some(session);
         self
     }
 
@@ -1546,9 +1558,36 @@ async fn run_job_engine(
         inner.config.progress_interval,
         Arc::clone(&artifacts),
     ));
-    let result = adapter
-        .download_with_events(request, Some(cancel.clone()), Some(observer))
+    // Try without cookies first so signed-in users keep normal public
+    // downloads even without an authenticated-extraction JavaScript runtime.
+    let mut result = adapter
+        .download_with_events(
+            request.clone(),
+            Some(cancel.clone()),
+            Some(Arc::clone(&observer)),
+        )
         .await;
+    let needs_auth = matches!(
+        &result,
+        Err(DownloadEngineError::EngineFailed {
+            code: ErrorCode::VideoPrivate | ErrorCode::YoutubeSignInRequired,
+            ..
+        })
+    );
+    if needs_auth
+        && let Some(session) = &inner.config.youtube_session
+        && let Some(cookie_file) = session.prepare_cookie_file().await
+    {
+        let retry_request = request.with_cookies_file(cookie_file.path());
+        result = adapter
+            .download_with_events(
+                retry_request,
+                Some(cancel.clone()),
+                Some(Arc::clone(&observer)),
+            )
+            .await;
+        drop(cookie_file);
+    }
     tracker.stop();
     let _ = writer.await;
     let progress = tracker.snapshot();

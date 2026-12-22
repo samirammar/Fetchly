@@ -247,6 +247,7 @@ struct Config {
     continue_download: bool,
     dump_single_json: bool,
     version: bool,
+    cookies_file: Option<PathBuf>,
     url: Option<String>,
 }
 
@@ -269,6 +270,7 @@ impl Config {
         let mut continue_download = false;
         let mut dump_single_json = false;
         let mut version = false;
+        let mut cookies_file: Option<PathBuf> = None;
         let mut url: Option<String> = None;
 
         let mut index = 0;
@@ -297,6 +299,8 @@ impl Config {
                 paths_dir = Some(PathBuf::from(value));
             } else if let Some(value) = arg.strip_prefix("--pid-file=") {
                 pid_file = Some(PathBuf::from(value));
+            } else if let Some(value) = arg.strip_prefix("--cookies=") {
+                cookies_file = Some(PathBuf::from(value));
             } else if let Some(value) = arg.strip_prefix("--print=") {
                 print_filepath |= value.contains("filepath");
             } else {
@@ -331,6 +335,10 @@ impl Config {
                     }
                     "--pid-file" => {
                         pid_file = Some(PathBuf::from(next_value(args, &mut index, "--pid-file")?));
+                    }
+                    "--cookies" => {
+                        cookies_file =
+                            Some(PathBuf::from(next_value(args, &mut index, "--cookies")?));
                     }
                     "--print" => {
                         let value = next_value(args, &mut index, "--print")?;
@@ -399,6 +407,7 @@ impl Config {
             continue_download,
             dump_single_json,
             version,
+            cookies_file,
             url,
         })
     }
@@ -441,6 +450,18 @@ fn main() {
     }
 }
 
+/// Offline stand-in for authorized private content: the `failure` scenario
+/// with the `private` error succeeds only when a non-empty `--cookies` file
+/// exists (mirroring an authenticated engine run). No cookie values are read
+/// or emitted beyond the metadata check.
+fn private_authorized(config: &Config) -> bool {
+    config.cookies_file.as_ref().is_some_and(|path| {
+        fs::metadata(path)
+            .map(|metadata| metadata.is_file() && metadata.len() > 0)
+            .unwrap_or(false)
+    })
+}
+
 fn run(config: &Config) -> io::Result<i32> {
     if config.version {
         emit_line(ENGINE_VERSION)?;
@@ -461,7 +482,10 @@ fn run(config: &Config) -> io::Result<i32> {
         fs::write(pid_file, format!("{}\n", std::process::id()))?;
     }
 
-    if config.scenario == Scenario::Failure {
+    let authorized_private = config.scenario == Scenario::Failure
+        && config.error == ErrorKind::Private
+        && private_authorized(config);
+    if config.scenario == Scenario::Failure && !authorized_private {
         eprint!("{}", config.error.stderr());
         return Ok(1);
     }
@@ -482,7 +506,12 @@ fn run(config: &Config) -> io::Result<i32> {
     }
 
     let cwd = env::current_dir()?;
-    match config.scenario {
+    let effective_scenario = if authorized_private {
+        Scenario::Success
+    } else {
+        config.scenario
+    };
+    match effective_scenario {
         Scenario::Success | Scenario::Slow => {
             let item = single_video_item(config);
             download_item(&item, 1, config, &cwd)?;
@@ -1067,6 +1096,33 @@ mod tests {
         assert!(missing_value.contains("missing value for --scenario"));
         let duration_error = parse(&["--duration-ms=soon"], None).unwrap_err();
         assert!(duration_error.contains("--duration-ms"));
+    }
+
+    #[test]
+    fn parses_cookies_file_and_authorizes_private_fixture_only_when_nonempty() {
+        let path = std::env::temp_dir().join(format!(
+            "fetchly-fake-engine-cookies-{}.txt",
+            std::process::id()
+        ));
+        let _ = fs::remove_file(&path);
+        fs::write(&path, "# Netscape HTTP Cookie File\n").unwrap();
+        let path_text = path.to_string_lossy().into_owned();
+        let config = parse(
+            &[
+                "--scenario",
+                "failure",
+                "--error",
+                "private",
+                "--cookies",
+                &path_text,
+            ],
+            None,
+        )
+        .unwrap();
+        assert_eq!(config.cookies_file.as_deref(), Some(path.as_path()));
+        assert!(private_authorized(&config));
+        fs::remove_file(&path).unwrap();
+        assert!(!private_authorized(&config));
     }
 
     #[test]

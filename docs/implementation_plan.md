@@ -26,15 +26,15 @@
 - YouTube only (videos, Shorts as videos, playlists, search).
 - Viewing through the official embedded player.
 - Public content available without signing in.
-- Authenticated, **view-only** access through official Google/YouTube sign-in to private or unlisted content the signed-in user owns or is explicitly authorized to access (never downloaded).
-- Downloading public content through `yt-dlp` + muxing through `FFmpeg` (two external engines).
+- Authenticated access through official Google/YouTube sign-in to private, unlisted, or account-authorized content the signed-in user owns or is explicitly authorized to access — both viewing and downloading (using only the app's own official session).
+- Downloading public content and authorized authenticated content through `yt-dlp` + muxing through `FFmpeg` (two external engines).
 - Arabic/English UI with RTL, light/dark/system themes.
 - Windows 10/11 and Linux (Ubuntu 22.04+ or equivalent).
 
 ### Out of scope for v1 (deferred or rejected)
-- **Always rejected:** bypassing DRM, protection, paywalls, or access controls; extracting browser cookies/sessions; stolen or unofficial accounts; downloading private/members-only/authenticated-only content; telemetry or sending data anywhere.
+- **Always rejected:** bypassing DRM, protection, paywalls, or access controls; extracting/importing cookies/sessions from external browsers or other apps; stolen or unofficial accounts; downloading content the user is not authorized to access; telemetry or sending data anywhere.
 - **Deferred (Backlog):** other platforms (Facebook/Instagram/TikTok...) — removed from the core plan; automatic app updates (T-801); macOS (T-802); automatic engine installation/updates (T-803); MP3/metadata tags (T-804); subtitles (T-805).
-- **Permanently out of scope for v1:** live stream downloading, members-only/paid/age-restricted/geo-restricted content, downloading private/unlisted content, full-channel downloads, custom filename templates, proxies, cloud sync.
+- **Permanently out of scope for v1:** live stream downloading, members-only/paid/age-restricted/geo-restricted content, full-channel downloads, custom filename templates, proxies, cloud sync.
 
 ### MVP success definition
 A new user can — after installing `yt-dlp` and `FFmpeg` — paste a video or playlist URL or search, watch the video inside the app, download the video or playlist at a chosen quality, follow and control progress, then find the file in the library and play it locally — all with local data only and a polished Arabic UI.
@@ -290,6 +290,7 @@ On startup: running ──► paused (reason: interrupted by app shutdown) — n
 | [T-804](tasks/phase-8-backlog/T-804-audio-mp3-tags.md) | MP3 Conversion & Metadata Tags | T-706 | 4–6 h |
 | [T-805](tasks/phase-8-backlog/T-805-subtitles-download.md) | Subtitle Download & Sidecar Files | T-706 | 3–5 h |
 | [T-806](tasks/phase-8-backlog/T-806-authenticated-viewing.md) | Authenticated YouTube Viewing (View-Only Private Content) | T-104, T-105, T-206, T-405, T-705 | 6–10 h |
+| [T-807](tasks/phase-8-backlog/T-807-private-content-downloads.md) | Authenticated Private Content Downloads | T-806, T-202, T-203, T-302, T-303, T-402 | 6–10 h |
 
 ---
 
@@ -340,7 +341,7 @@ T-301 → T-302 → T-303 → T-304 → T-305 → T-306 → T-307 → T-308 → 
 
 | Area | Control | Task/Reference |
 |---|---|---|
-| No protection bypass | No DRM/paywall/geo/age bypass; official Google/YouTube authentication allowed only for authorized private/unlisted viewing through the official player; downloads/`yt-dlp` remain public-content only; clear message on rejection | T-202, T-405, T-705 |
+| No protection bypass | No DRM/paywall/geo/age/access-control bypass; official Google/YouTube authentication may authorize private/unlisted/account content viewing and downloads for content the user owns or is explicitly authorized to access; only the app's own session may be handed temporarily/securely to its local `yt-dlp` process for authorized jobs; never extract cookie/session data from external browsers/apps; clear message on rejection | T-202, T-405, T-705, T-806+ |
 | Safe external execution | Argument arrays only, no shell, `--ignore-config`, `--` before URLs, `stdin(null)`, timeout and cancellation | T-002, T-301, T-302 |
 | File access | No paths from the UI; path guard; media protocol serves only library records with Range | T-304, T-502, T-505 |
 | Tauri permissions | Least privilege, restricted `capabilities`, opener limited to allowed YouTube links only, dialog for pickers only | T-105, T-206, T-505, T-601 |

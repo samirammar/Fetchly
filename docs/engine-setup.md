@@ -21,7 +21,7 @@ check the official project pages if a package name or option differs.
 > use the official upstream distribution channels; always prefer official
 > sources and verify checksums/signatures where provided.
 
-## Optional: JavaScript runtime for yt-dlp (Deno)
+## JavaScript runtime for yt-dlp (Deno, Node, Bun, or QuickJS)
 
 Recent `yt-dlp` versions warn that no supported JavaScript runtime was found:
 
@@ -31,19 +31,34 @@ is enabled by default. YouTube extraction without a JS runtime has been
 deprecated, and some formats may be missing.
 ```
 
-The downloads still succeeded in the verified development environment, but
-upstream `yt-dlp` is moving toward requiring a JavaScript runtime for full
-YouTube extraction. **Recommendation:** install **Deno** and make sure `deno`
-is on the `PATH` that Fetchly inherits.
+Public videos often still work without a runtime. **Authenticated YouTube
+extraction (private/unlisted content after sign-in) requires both a supported
+JavaScript runtime and `yt-dlp`'s challenge-solver script.** `yt-dlp` 2026.12.12
+separates the solver script from the main binary; without it, signed-in
+extraction fails with `n challenge solving failed` / `No video formats found!`.
 
-Why Deno: `yt-dlp` enables Deno by default. Fetchly invokes `yt-dlp` with
-`--ignore-config` (so your `yt-dlp` configuration file is ignored) and does
-not pass extra JavaScript-runtime flags, so installing Deno on `PATH` is the
-most reliable option. Fetchly does not currently detect or display the JS
-runtime warning separately in Settings/About — you may see it only when
-running `yt-dlp` manually or in its own diagnostic output. Fetchly still
-works without Deno for many public videos, but formats may be missing or
-extraction may fail on some videos.
+Fetchly handles this automatically on authenticated runs only:
+
+- It passes `--js-runtimes node --js-runtimes bun --js-runtimes deno
+  --js-runtimes quickjs`, so any of those runtimes installed on the app's
+  `PATH` can solve challenges. Missing runtimes are ignored by `yt-dlp`.
+- It passes `--remote-components ejs:github`, allowing `yt-dlp` to download
+  its official, version/hash-verified challenge-solver script from
+  [`yt-dlp/ejs` GitHub Releases](https://github.com/yt-dlp/ejs/releases) and
+  cache it in the user's `yt-dlp` cache directory. If `yt-dlp-ejs` is already
+  installed locally, `yt-dlp` uses that instead.
+- Public/no-cookie attempts do not receive session cookies or solver flags,
+  and Fetchly retries without cookies first so signed-in public downloads keep
+  working even when no JavaScript runtime is installed.
+
+**Recommendation:** install **Deno** (or Node/Bun/QuickJS) and make sure it is
+on the `PATH` that Fetchly inherits. Fetchly never installs or updates engines
+or runtimes and does not separately detect/display the JS-runtime warning in
+Settings/About; if private metadata/download fails with “The download engine
+stopped unexpectedly”, verify `yt-dlp --version` and `deno --version` (or
+`node --version`) in a terminal, update `yt-dlp`, ensure the runtime is on the
+app's `PATH`, and confirm GitHub Releases is reachable for the one-time solver
+download. See the troubleshooting table below.
 
 ---
 
@@ -253,9 +268,12 @@ Possible warnings include:
 Fetchly invokes both tools directly as external processes with explicit
 argument lists (never through a shell), passes `--ignore-config` to `yt-dlp`,
 places `--` before URLs, uses short timeouts for metadata probes, supports
-cancellation by terminating the process tree, and never passes cookies,
-session data, login options, or bypass flags. Keep your engines updated from
-their official sources.
+cancellation by terminating the process tree, and for authorized signed-in
+content passes `--cookies <path>` using a temporary user-private (`0600` on
+Unix) cookie jar created by Fetchly from its own WebView session and deleted
+after each engine call. Fetchly never imports external browser cookies and
+never passes login or bypass flags. Keep your engines updated from their
+official sources.
 
 ## Updating the engines
 
@@ -283,7 +301,8 @@ updating `yt-dlp` is usually the first fix.
 | **Not executable** | Selected a folder or wrong file, wrong architecture, permission problem, or a broken installation | Run the tool's version command in a terminal. On Linux ensure `chmod +x`; on Windows choose the `.exe` file; select the actual executable with **Choose file…**. |
 | Version warning says the version check failed or was unrecognized | The tool exists but exits with an error or prints unexpected output | Run `yt-dlp --version` or `ffmpeg -version` manually; reinstall from official sources; choose a different path. |
 | yt-dlp shows an **old version** warning | The installed yt-dlp is dated before 2024-01-01 | Update yt-dlp from official sources, then **Refresh engines**. |
-| `yt-dlp` warns "No supported JavaScript runtime could be found" | Deno (or another supported JS runtime) is not on the app's `PATH` | Install Deno, ensure `deno --version` works, restart Fetchly, then retry. See the JavaScript runtime section above. |
+| `yt-dlp` warns "No supported JavaScript runtime could be found" | Deno/Node/Bun/QuickJS is not on the app's `PATH` | Install Deno (or Node/Bun/QuickJS), ensure `deno --version` / `node --version` works, restart Fetchly, then retry. See the JavaScript runtime section above. |
+| Signed-in/private metadata or download fails with **The download engine stopped unexpectedly** while public videos work | `yt-dlp` authenticated extraction has no supported JavaScript runtime or could not fetch its challenge-solver script | Install Deno (or Node/Bun/QuickJS) on `PATH`, update `yt-dlp`, verify `deno --version` / `node --version`, ensure GitHub Releases is reachable for the one-time `yt-dlp/ejs` solver download, restart Fetchly, then retry. |
 | Video downloads fail with an FFmpeg error, but Audio only (M4A) works | FFmpeg is missing or not executable | Install/configure FFmpeg for video presets, or choose **Audio only (M4A)**. |
 | Search/watch/playlist metadata fails with a yt-dlp error | Missing/bad yt-dlp or a network/YouTube restriction | Check **Engine status**; read the error message and suggested action; update yt-dlp. Private/restricted/live/sign-in-required content cannot be bypassed. |
 | Status card still shows an old version after replacing the binary | Engine status is cached | Click **Refresh engines** in Settings; ensure changes were saved first. |

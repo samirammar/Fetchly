@@ -5401,7 +5401,7 @@ details summary {
   }
 }
 
-/* T-806: YouTube account sign-in (view-only authorized private content). */
+/* T-806/T-807: YouTube account sign-in (authorized private content view/download). */
 .settings-auth-body {
   display: flex;
   flex-direction: column;

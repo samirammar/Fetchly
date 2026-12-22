@@ -13,6 +13,7 @@ pub mod playlist_planner;
 pub mod settings_service;
 pub mod updater;
 pub mod youtube_auth;
+pub mod youtube_session;
 
 pub use download_manager::{
     DEFAULT_PROGRESS_INTERVAL, DownloadManager, DownloadManagerError, JobEventObserver,
@@ -56,3 +57,7 @@ pub use updater::{
     sanitize_release_notes, validate_version,
 };
 pub use youtube_auth::{YouTubeAuthError, YouTubeAuthService};
+pub use youtube_session::{
+    CookieJarError, SessionCookie, SessionFileError, TemporaryCookieFile, YouTubeCookieProvider,
+    YouTubeSessionService, format_netscape_cookie_file, validate_cookie_file_path,
+};

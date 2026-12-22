@@ -39,8 +39,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use fetchly_shared::{
-    AppSettings, DownloadJob, DownloadProgressEvent, DownloadStatus, FormatPreset, PlaylistInfo,
-    PlaylistSummary, PlaylistSummaryEvent,
+    AppSettings, DownloadJob, DownloadProgressEvent, DownloadStatus, ErrorCode, FormatPreset,
+    PlaylistInfo, PlaylistSummary, PlaylistSummaryEvent,
 };
 use sqlx::SqlitePool;
 use tokio::sync::Notify;
@@ -63,6 +63,7 @@ use crate::services::engine_manager::{EngineError, EngineKind, resolve_engine_pa
 use crate::services::output_planner;
 use crate::services::playlist_planner::{self, PlaylistPlanError};
 use crate::services::settings_service::{SettingsError, SettingsService};
+use crate::services::youtube_session::YouTubeSessionService;
 
 /// Default throttle interval for progress-only playlist summary refreshes
 /// (two updates per second, matching T-303's progress throttle).
@@ -191,6 +192,7 @@ pub struct PlaylistDownloadService {
     paths: AppPaths,
     tracker: Arc<PlaylistSummaryTracker>,
     metadata_provider: Option<Arc<dyn PlaylistMetadataProvider>>,
+    youtube_session: Option<Arc<YouTubeSessionService>>,
 }
 
 impl PlaylistDownloadService {
@@ -209,12 +211,20 @@ impl PlaylistDownloadService {
             paths,
             tracker,
             metadata_provider: None,
+            youtube_session: None,
         }
     }
 
     /// Overrides metadata extraction with an injected provider (tests).
     pub fn with_metadata_provider(mut self, provider: Arc<dyn PlaylistMetadataProvider>) -> Self {
         self.metadata_provider = Some(provider);
+        self
+    }
+
+    /// Attaches the app-owned YouTube session cookie handoff service for
+    /// authorized private playlist metadata extraction (T-807).
+    pub fn with_youtube_session(mut self, session: Arc<YouTubeSessionService>) -> Self {
+        self.youtube_session = Some(session);
         self
     }
 
@@ -232,10 +242,26 @@ impl PlaylistDownloadService {
         let binary = resolve_engine_path(EngineKind::YtDlp, settings.yt_dlp_path.as_deref(), None)?;
         let adapter =
             PlaylistMetadataAdapter::new(Arc::new(TokioProcessRunner::new())).with_binary(binary);
-        adapter
-            .fetch_playlist_info(canonical_url)
-            .await
-            .map_err(PlaylistDownloadError::Metadata)
+        let mut result = adapter
+            .fetch_playlist_info_with_session(canonical_url, None, None)
+            .await;
+        let needs_auth = matches!(
+            &result,
+            Err(PlaylistMetadataError::EngineFailed {
+                code: ErrorCode::PlaylistUnavailable | ErrorCode::YoutubeSignInRequired,
+                ..
+            })
+        );
+        if needs_auth
+            && let Some(session) = &self.youtube_session
+            && let Some(cookie_file) = session.prepare_cookie_file().await
+        {
+            result = adapter
+                .fetch_playlist_info_with_session(canonical_url, None, Some(cookie_file.path()))
+                .await;
+            drop(cookie_file);
+        }
+        result.map_err(PlaylistDownloadError::Metadata)
     }
 
     /// Starts a full or partial playlist download and returns the resulting

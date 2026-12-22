@@ -2,12 +2,13 @@
 
 Fetchly is a lightweight, local-first desktop app for **YouTube only**. It
 plays videos through YouTube's official embedded player, supports optional
-official Google/YouTube sign-in to **view** authorized private or unlisted
-content, downloads public single videos or full/partial playlists with
+official Google/YouTube sign-in to view **and download** authorized private or
+unlisted content, downloads public single videos or full/partial playlists with
 externally installed [`yt-dlp`](https://github.com/yt-dlp/yt-dlp) and
 [`FFmpeg`](https://ffmpeg.org/), manages a persistent download queue, and
 keeps a local library of completed downloads with in-app playback. Private and
-authenticated-only content is view-only and is never downloadable.
+authenticated-only content works through the normal quality dialog and queue
+only when your signed-in account is authorized to access it.
 
 Built with **Tauri 2** (Rust core) + **Leptos 0.8** (CSR Rust/WASM) + **Trunk**
 + organized CSS + SQLite (`sqlx`). No Node.js, Vite, React, or Tailwind.
@@ -135,11 +136,11 @@ Download all `1.0.0` assets from
   missing), and an inline local `<video>` player streaming via the custom
   `fetchly-media://` protocol with HTTP Range support and keyboard controls.
 - **Settings:** optional **YouTube account** card (official Google/YouTube
-  sign-in window for authorized private viewing, disconnect clears local
-  browsing data), download folder picker/reset, default quality, concurrency,
-  notifications toggle, external yt-dlp/FFmpeg path overrides with engine
-  status and refresh, language (English/العربية), and theme (System/Light/Dark).
-  Changes apply live after saving.
+  sign-in window for authorized private viewing/downloading, disconnect clears
+  local browsing data), download folder picker/reset, default quality,
+  concurrency, notifications toggle, external yt-dlp/FFmpeg path overrides with
+  engine status and refresh, language (English/العربية), and theme
+  (System/Light/Dark). Changes apply live after saving.
 - **About & Diagnostics:** app/engine/system versions, sanitized copyable
   diagnostics report (no paths, usernames, URLs, titles, or tokens), **Open
   logs folder**, keyboard shortcut list, allowlisted local documentation
@@ -156,19 +157,26 @@ Download all `1.0.0` assets from
   desktop notifications when enabled and permitted.
 - **Privacy:** local-only SQLite storage, rotating sanitized local logs, no
   telemetry, no cloud sync, no remote logging. The optional YouTube sign-in
-  session stays only in the app's restricted local WebView data store; Fetchly
-  never reads, logs, or extracts cookies/tokens, never stores Google passwords,
-  and never sends auth data to project servers. Update checks contact only
-  GitHub Releases over HTTPS and nothing is installed without your approval.
+  session stays only in the app's restricted local WebView data store. For
+  authorized private downloads, Fetchly may hand this app's own session to its
+  local `yt-dlp` process through a temporary `0600` cookie jar that is deleted
+  right after the job; it never imports external browser cookies, never logs
+  credentials/tokens, never stores cookies in SQLite, and never sends auth data
+  to project servers. Public content is tried without cookies first; only when
+  authenticated extraction is required may `yt-dlp` fetch its official
+  hash-verified JavaScript challenge-solver component from `yt-dlp/ejs` GitHub
+  Releases and cache it locally. Update checks contact only GitHub Releases
+  over HTTPS and nothing is installed without your approval.
 
 **Out of scope / rejected in v1:** live-stream downloads, downloading
-private/members-only/authenticated-only or age/geo-restricted content,
-DRM/paywall/login-wall/cookie bypass, MP3 conversion, subtitle downloads,
-custom filename templates, proxies, cloud sync, non-YouTube platforms, macOS,
-and silent/automatic updates without user approval. Optional official
-Google/YouTube sign-in is allowed only for viewing private/unlisted content the
-signed-in user is authorized to access. See
-[docs/usage-policy.md](docs/usage-policy.md).
+content you are not authorized to access or members-only/age/geo-restricted
+content without legitimate entitlement, DRM/paywall/login-wall/cookie bypass,
+MP3 conversion, subtitle downloads, custom filename templates, proxies, cloud
+sync, non-YouTube platforms, macOS, and silent/automatic updates without user
+approval. Optional official Google/YouTube sign-in allows authorized
+private/unlisted content to be viewed and downloaded through the normal flow;
+external browser cookie extraction and `--cookies-from-browser` are never used.
+See [docs/usage-policy.md](docs/usage-policy.md).
 
 ## Prerequisites
 
@@ -195,8 +203,12 @@ Exact versions, install notes, and verification commands are in
 
 - `yt-dlp` (required for search, metadata, and downloads)
 - `FFmpeg` (required for video muxing; audio-only M4A does not need it)
-- Optional **Deno** JavaScript runtime for `yt-dlp` (recommended; newer
-  `yt-dlp` warnings note that a JS runtime is needed for full YouTube support)
+- Supported **JavaScript runtime** for `yt-dlp` (Deno recommended; Node, Bun,
+  and QuickJS are also recognized when on `PATH`). Recent `yt-dlp` uses it
+  (plus its official `yt-dlp/ejs` challenge-solver script) for authenticated
+  private/unlisted extraction; Fetchly enables installed runtimes and permits
+  the official hash-verified solver download from GitHub Releases only on
+  authenticated runs. Public content works without it.
 
 Install them yourself from official sources, make them available on `PATH`, or
 set their executable paths in Fetchly Settings. Fetchly never installs,
@@ -329,7 +341,7 @@ See [docs/linux-packaging.md](docs/linux-packaging.md).
 > bundles remain stale verification artifacts. Clean-machine Ubuntu QA remains
 > **NOT RUN**. See [docs/linux-packaging.md](docs/linux-packaging.md) §5.
 
-`yt-dlp`, `FFmpeg`, and optional Deno are **not bundled** in either package;
+`yt-dlp`, `FFmpeg`, and JavaScript runtimes (Deno/Node/Bun/QuickJS) are **not bundled** in either package;
 install them as described in [docs/engine-setup.md](docs/engine-setup.md) and
 set their paths in Settings or place them on `PATH`.
 
@@ -379,7 +391,7 @@ documentation resources as Linux are used, plus the `bundle.windows` settings:
   already installed; set `NSIS_PATH` to reuse a local NSIS install).
 - WebView2 Evergreen Runtime (standard on Windows 10/11; the installer handles
   a missing runtime as described above).
-- External `yt-dlp`, `FFmpeg`, and optional Deno are **not** build dependencies
+- External `yt-dlp`, `FFmpeg`, and JavaScript runtimes (Deno/Node/Bun/QuickJS) are **not** build dependencies
   and are **not bundled** — install them separately as described in
   [docs/engine-setup.md](docs/engine-setup.md) and place them on `PATH` or set
   their paths in Settings.
@@ -469,7 +481,7 @@ custom `bundle.windows.signCommand`) and verification steps are documented in
    Start Menu/Apps & Features metadata and icon, app version, WebView2
    bootstrapper behavior, and that uninstall preserves user data.
 3. Fresh profile: verify missing-engine cards and clear safe download errors;
-   install `yt-dlp`/`FFmpeg` (optional Deno), refresh engine cards, verify
+   install `yt-dlp`/`FFmpeg` and a JavaScript runtime (Deno/Node/Bun), refresh engine cards, verify
    audio-only M4A works without FFmpeg.
 4. Open `jNQXAC9IVRw` and verify official embedded YouTube playback/controls and
    **Open on YouTube** in WebView2 (record actual origin behavior;
@@ -648,9 +660,15 @@ filesystem/download data or secrets, and IPC remains ACL-gated.
   were built on GitHub Actions `ubuntu-22.04` (glibc 2.35 baseline) in release
   runs `51072104013` and `50962508337`. Clean-machine Ubuntu 22.04/24.04
   install/playback/uninstall QA is still **NOT RUN**.
-- **yt-dlp JS runtime:** recent `yt-dlp` warns when no supported JavaScript
-  runtime is found; install Deno on `PATH` for full format availability.
-  Fetchly does not separately detect/display this warning.
+- **yt-dlp JavaScript runtime / authenticated extraction:** recent `yt-dlp`
+  needs a supported JavaScript runtime plus its official `yt-dlp/ejs` solver
+  script for authenticated (private/unlisted) extraction. Fetchly enables
+  configured Node/Bun/Deno/QuickJS runtimes on `PATH` and permits the official
+  hash-verified solver download from GitHub Releases (cached locally) only on
+  authenticated attempts; it does not bundle/install runtimes or separately
+  detect/display the warning. Install Deno (recommended) or Node/Bun/QuickJS
+  on `PATH` if private metadata/download fails; signed-in public downloads are
+  retried without cookies first and keep working without a runtime.
 - **Built-in updates are published; installed-app update remains manual QA:**
   the signed `v1.0.0` and `v1.0.1` releases and live `latest.json` (now
   announcing `1.0.1`) are published, and the updater requires explicit approval
@@ -661,11 +679,13 @@ filesystem/download data or secrets, and IPC remains ACL-gated.
   External `yt-dlp`/`FFmpeg` are not updated by the app. See
   [docs/updater.md](docs/updater.md).
 - **No live downloads, MP3, subtitles, proxies, or macOS in v1.** Optional
-  official Google/YouTube sign-in is view-only for authorized private/unlisted
-  content; private downloads and any DRM, paywall, login-wall, cookie, or
-  age/geo/sign-in bypass are rejected. Live Google sign-in and private-video
-  playback inside the packaged app remain **NOT RUN** manual QA (Google may
-  reject embedded sign-in in some WebViews; Open on YouTube remains available).
+  official Google/YouTube sign-in enables viewing and downloading authorized
+  private/unlisted content via a temporary local cookie jar for `yt-dlp`; any
+  DRM, paywall, login-wall, external-cookie, or age/geo/sign-in bypass is
+  rejected. Live Google sign-in, real private-content metadata/download, and
+  private-video playback inside the packaged app remain **NOT RUN** manual QA
+  (Google may reject embedded sign-in in some WebViews; Open on YouTube remains
+  available).
 - **Persistence nuances:** queued jobs from a previous session do not
   auto-start after relaunch (pause and resume them); an all-skipped playlist
   start has no persistent group card after restart; playlist downloads are
@@ -698,10 +718,10 @@ For full details and the current execution status, see
   key policy and GitHub secrets, release workflow, approval flow, limitations,
   and manual update-test checklist
 - [docs/engine-setup.md](docs/engine-setup.md) — installing and configuring
-  `yt-dlp` and `FFmpeg` (plus optional Deno) on Windows and Ubuntu/Linux
+  `yt-dlp` and `FFmpeg` (plus a supported JavaScript runtime) on Windows and Ubuntu/Linux
 - [docs/usage-policy.md](docs/usage-policy.md) — public and authorized-content
-  policy, optional view-only private-content sign-in, copyright/YouTube Terms,
-  no-bypass rules, privacy, and no affiliation
+  policy, authorized private/unlisted viewing and downloads, copyright/YouTube
+  Terms, no-bypass rules, privacy, and no affiliation
 - [docs/logging.md](docs/logging.md) — local logging policy, rotation,
   sanitization, and diagnostics
 - [docs/keyboard-shortcuts.md](docs/keyboard-shortcuts.md) — playback and

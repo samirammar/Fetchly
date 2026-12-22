@@ -143,6 +143,7 @@ tests use this env to verify that pause/cancel/shutdown actually terminate the e
 |---|---|
 | `--scenario <name>` | Scenario from the table above (also `--scenario=<name>`). |
 | `--error <kind>` | Error fixture for `failure` and the failing item of `partial-playlist`: `private`, `unavailable`, `deleted`, `sign-in`, `network`, `invalid-url`, `format-unavailable`, `generic` (default `unavailable`; `FETCHLY_FAKE_ENGINE_ERROR` overrides the default when the flag is absent). |
+| `--cookies <path>` | Ordinary yt-dlp-compatible flag accepted for authorized-private offline coverage (T-807). When `--scenario failure --error private` is active and `<path>` is an existing non-empty regular file, the run behaves as authorized: metadata mode emits the normal fixture JSON and download mode behaves like `success`. Otherwise it keeps the normal `failure` behavior (prints the private stderr fixture, exit `1`). The file contents are never read or printed; only existence and size are checked. |
 | `--step-delay-ms <ms>` | Delay between progress lines. Defaults: `success`/`playlist`/`partial-playlist` `0`, `slow` `150`, `cancel` `200` (cancel clamps to at least 1 ms). |
 | `--duration-ms <ms>` | Maximum lifetime of `cancel` before it self-interrupts with exit `130` (default `30000`). |
 | `--output-file <path>` | Explicit final output path for single-video scenarios (`success`, `slow`, `cancel`). Rejected with exit `2` for playlist scenarios. |

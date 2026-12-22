@@ -3,7 +3,10 @@
 //! The service owns only the non-secret connection flag persisted in SQLite
 //! and the sanitized `youtube://auth` event. The actual YouTube login session
 //! lives in the app WebView's browsing data store and is never read, exported,
-//! or logged here. No credentials are ever passed to `yt-dlp`/FFmpeg.
+//! or logged here. Authorized private-content downloads may hand only the
+//! app's own WebView YouTube cookies to the local `yt-dlp` process through
+//! `YouTubeSessionService` and a temporary `0600` cookie jar deleted after
+//! each job (T-807); no credential values are ever logged or stored.
 
 use std::sync::Arc;
 

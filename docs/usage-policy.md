@@ -32,6 +32,8 @@ Fetchly may:
 - Allow users to authenticate with their Google/YouTube accounts.
 - Maintain authenticated sessions for the user's convenience.
 - Use authentication credentials or session data when required by supported features.
+- View and download private or unlisted content the authenticated user owns or is explicitly authorized to access (and where permitted by applicable YouTube terms and law), using the user's official authenticated session.
+- For authorized private-content downloads, pass only the app's own official session to the locally spawned `yt-dlp` child process for that job through a temporary user-private (`0600`) cookie file or equivalent protected local mechanism, deleting it immediately after the job.
 - Allow users to disconnect their accounts and clear locally stored authentication data.
 
 Fetchly must:
@@ -39,7 +41,9 @@ Fetchly must:
 - Never collect or store Google account passwords directly.
 - Never access accounts without the user's authorization.
 - Never use stolen, shared, or unauthorized credentials.
-- Never expose authentication tokens, cookies, or session credentials in logs or diagnostic reports.
+- Never extract or import cookies/sessions from external browsers or other apps.
+- Never download content the authenticated user is not authorized to access.
+- Never place session cookies/tokens in logs, diagnostic reports, UI, SQLite, or process arguments/command lines.
 - Protect locally stored authentication data using appropriate security mechanisms.
 - Never use authentication credentials to bypass DRM, payment restrictions, geographic restrictions, or other platform protections.
 
@@ -58,7 +62,7 @@ Fetchly:
 - Does not block, skip, or modify advertisements, sponsorships, or YouTube's monetization.
 - Does not bypass embedding restrictions.
 - May support authenticated playback where permitted by YouTube and supported by the official player.
-- Allows viewing authorized private/unlisted content after official authentication, but **never downloads private, members-only, or authenticated-only content**; `yt-dlp` remains public-content only and never receives authentication credentials or session data.
+- Allows viewing and downloading authorized private/unlisted content after official authentication, limited to content the signed-in user owns or is explicitly authorized to access; authenticated downloads use only the app's own official session and are subject to YouTube's Terms of Service and applicable law.
 
 If an owner disables embedding or YouTube refuses playback in the app webview, Fetchly explains the error and offers Open on YouTube instead of working around it.
 
@@ -71,12 +75,12 @@ Downloading separately through `yt-dlp` remains subject to YouTube's Terms of Se
 Fetchly is local-first by design:
 
 - **No telemetry or analytics:** Fetchly has no analytics, crash reporting, cloud sync, or remote logging service operated by the project.
-- **Local authentication data:** Account information, authentication tokens, session data, and related credentials are stored locally and protected using appropriate operating system security facilities where available.
+- **Local authentication data:** Account information, authentication tokens, session data, and related credentials are stored locally and protected using appropriate operating system security facilities where available. Session data may be written to a temporary `0600` cookie file solely to hand the app's own session to its locally spawned `yt-dlp` process for an authorized job; it is deleted immediately after that job and is never logged, stored in SQLite, or sent to project servers.
 - **Local application data:** Settings, download queues, playlist metadata, and the library index are stored in a local SQLite database (`fetchly.db` under the app data directory).
 - **Local logs:** Rolling sanitized logs are written under the app logs directory. They must never contain passwords, access tokens, refresh tokens, cookies, session credentials, or authentication headers.
 - **Network traffic:** Network requests may include:
   (a) The official YouTube embedded player and YouTube-hosted thumbnails.
-  (b) YouTube requests made by `yt-dlp` when searching, opening videos/playlists, or downloading.
+  (b) YouTube requests made by `yt-dlp` when searching, opening videos/playlists, or downloading, and—when authenticated private/unlisted extraction requires it—`yt-dlp`'s download of its official, hash-verified `yt-dlp/ejs` JavaScript challenge-solver component from GitHub Releases (cached locally by `yt-dlp`).
   (c) Authentication requests to Google/YouTube services when the user signs in or refreshes an authorized session.
   (d) The user's default browser when explicitly choosing Open on YouTube.
   (e) GitHub Releases HTTPS requests for application updates.
@@ -91,7 +95,7 @@ Deleting downloaded files is permanent and requires explicit confirmation in the
 
 This policy reflects the features implemented in the applicable Fetchly release.
 
-Fetchly supports authenticated access where implemented and where the user has legitimate authorization.
+Fetchly supports authenticated access and downloads where implemented and where the user has legitimate authorization.
 
 Authentication does not override YouTube's access restrictions, copyright requirements, or applicable platform policies.
 

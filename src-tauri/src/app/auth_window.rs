@@ -4,14 +4,16 @@
 //! official HTTPS Google/YouTube login flow. It shares the app's persistent
 //! WebView data directory with the main webview so the official embedded
 //! player can use the resulting authorized YouTube session for private
-//! content the user is allowed to view. Fetchly never reads page DOM, cookies,
-//! tokens, or passwords; completion is detected only from the top-level
-//! navigation URL reaching YouTube after the official account flow.
+//! content the user is allowed to view and download. Fetchly never reads page
+//! DOM, tokens, passwords, or cookies from the sign-in window; completion is
+//! detected only from the top-level navigation URL reaching YouTube after the
+//! official account flow.
 //!
 //! All HTML/JS login traffic stays inside the official Google/YouTube pages
-//! with no Fetchly IPC capability exposed to the auth window. Private and
-//! authenticated-only content remains view-only; no credentials are ever
-//! passed to `yt-dlp`/FFmpeg.
+//! with no Fetchly IPC capability exposed to the auth window. Authorized
+//! private-content downloads may hand only the app's own main-WebView YouTube
+//! cookies to the local `yt-dlp` process through a temporary `0600` cookie jar
+//! deleted after each job (T-807); credential values are never logged.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};

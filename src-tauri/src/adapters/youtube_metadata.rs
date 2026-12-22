@@ -65,6 +65,9 @@ use crate::domain::youtube_url::{YouTubeUrlError, parse_youtube_url};
 use crate::errors::classify::{
     StderrContext, classify_engine_failure, classify_stderr, log_classified_failure,
 };
+use crate::services::youtube_session::{
+    SESSION_ENGINE_ARGS, SessionFileError, validate_cookie_file_path,
+};
 
 /// Default timeout for single-video metadata extraction (shorter than T-203
 /// playlist metadata).
@@ -115,6 +118,9 @@ pub enum VideoMetadataError {
     /// Engine metadata was valid but described a different video ID.
     #[error("the metadata output described a different video")]
     VideoIdMismatch,
+    /// A core-supplied temporary session cookie file path was invalid.
+    #[error(transparent)]
+    SessionFile(#[from] SessionFileError),
 }
 
 /// Builds the exact metadata argument array for a canonical video URL.
@@ -127,6 +133,29 @@ pub fn metadata_args(canonical_url: &str) -> Vec<OsString> {
         .chain(["--", canonical_url])
         .map(OsString::from)
         .collect()
+}
+
+/// Builds the metadata argument array for a canonical video URL with an
+/// optional core-created temporary cookie jar (`--cookies <path>`) used only
+/// for authorized authenticated runs.
+///
+/// The cookie file path is validated (absolute, non-symlink regular file, no
+/// traversal/control characters); cookie values are never accepted here.
+pub fn metadata_args_with_session(
+    canonical_url: &str,
+    cookies_file: Option<&Path>,
+) -> Result<Vec<OsString>, SessionFileError> {
+    let Some(cookies_file) = cookies_file else {
+        return Ok(metadata_args(canonical_url));
+    };
+    let validated = validate_cookie_file_path(cookies_file)?;
+    let mut args: Vec<OsString> = METADATA_FLAGS.into_iter().map(OsString::from).collect();
+    args.push(OsString::from("--cookies"));
+    args.push(validated.into_os_string());
+    args.extend(SESSION_ENGINE_ARGS.into_iter().map(OsString::from));
+    args.push(OsString::from("--"));
+    args.push(OsString::from(canonical_url));
+    Ok(args)
 }
 
 /// Builds the only allowed thumbnail URL for a validated video ID.
@@ -191,14 +220,29 @@ impl YoutubeMetadataAdapter {
         raw_url: &str,
         cancel: Option<CancellationToken>,
     ) -> Result<VideoInfo, VideoMetadataError> {
+        self.fetch_video_info_with_session(raw_url, cancel, None)
+            .await
+    }
+
+    /// Fetches metadata with cooperative cancellation and an optional
+    /// core-created temporary session cookie file for authorized private
+    /// content. Without a cookie file this is identical to the public-only
+    /// path.
+    pub async fn fetch_video_info_with_session(
+        &self,
+        raw_url: &str,
+        cancel: Option<CancellationToken>,
+        cookies_file: Option<&Path>,
+    ) -> Result<VideoInfo, VideoMetadataError> {
         let parsed = parse_youtube_url(raw_url)?;
         let expected_id = parsed.video_id.ok_or(VideoMetadataError::NotAVideo)?;
         let canonical_url = parsed
             .canonical_video_url
             .ok_or(VideoMetadataError::NotAVideo)?;
+        let args = metadata_args_with_session(&canonical_url, cookies_file)?;
 
         let mut request = ProcessRequest::new(&self.binary)
-            .args(metadata_args(&canonical_url))
+            .args(args)
             .timeout(self.timeout);
         if let Some(token) = cancel {
             request = request.cancel_token(token);
@@ -490,6 +534,7 @@ mod tests {
 
     use super::*;
     use crate::adapters::process_runner::{ProcessOutput, ProcessStatus, ProcessStream};
+    use crate::services::youtube_session::{SessionCookie, TemporaryCookieFile};
 
     const PRIMARY_FIXTURE: &[u8] = include_bytes!("../../../test-assets/fixtures/video-info.json");
     const ALT_FIXTURE: &[u8] = include_bytes!("../../../test-assets/fixtures/video-info-alt.json");
@@ -1113,6 +1158,61 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error, VideoMetadataError::VideoIdMismatch);
+    }
+
+    #[test]
+    fn metadata_args_with_session_add_cookie_and_solver_flags_only_when_requested() {
+        let url = "https://www.youtube.com/watch?v=jNQXAC9IVRw";
+        let default_args: Vec<String> = metadata_args(url)
+            .into_iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        let no_cookie_args = metadata_args_with_session(url, None).unwrap();
+        assert_eq!(
+            no_cookie_args,
+            metadata_args(url),
+            "no-session metadata args stay identical"
+        );
+        assert!(!default_args.iter().any(|arg| arg == "--cookies"));
+        assert!(
+            !default_args
+                .iter()
+                .any(|arg| arg == "--js-runtimes" || arg == "--remote-components")
+        );
+
+        let cookie_file = TemporaryCookieFile::create(&[SessionCookie {
+            name: "SID".to_owned(),
+            value: "secret-value".to_owned(),
+            domain: ".youtube.com".to_owned(),
+            include_subdomains: true,
+            path: "/".to_owned(),
+            secure: true,
+            http_only: true,
+            expires_unix: 0,
+        }])
+        .unwrap();
+        let args: Vec<String> = metadata_args_with_session(url, Some(cookie_file.path()))
+            .unwrap()
+            .into_iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&"--cookies".to_owned()));
+        assert!(args.contains(&cookie_file.path().to_string_lossy().into_owned()));
+        for (flag, value) in [
+            ("--js-runtimes", "node"),
+            ("--js-runtimes", "bun"),
+            ("--js-runtimes", "deno"),
+            ("--js-runtimes", "quickjs"),
+            ("--remote-components", "ejs:github"),
+        ] {
+            assert!(
+                args.windows(2)
+                    .any(|w| w[0].as_str() == flag && w[1].as_str() == value)
+            );
+        }
+        assert_eq!(args.get(args.len() - 2).map(String::as_str), Some("--"));
+        assert_eq!(args.last().map(String::as_str), Some(url));
+        assert!(!args.iter().any(|arg| arg.contains("secret-value")));
     }
 
     #[test]
