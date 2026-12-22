@@ -23,12 +23,21 @@ taxonomy, performance, security/CSP).
 > - **PACKAGE BUILD PASS** — Linux package build + static content inspection only
 >   (T-704, see [§8](#8-linux-packaging-verification-t-704)); not a clean-machine install
 >   or GUI check.
+> - **WIN CONFIG PASS** — Windows packaging configuration/documentation validated
+>   statically only (T-703, see [§9](#9-windows-packaging-configuration--verification-status-t-703));
+>   no Windows NSIS/MSI installer was built and no Windows install/launch/runtime test
+>   was performed. Windows runtime statuses remain **WIN NOT RUN**.
 > - **NOT RUN** — explicitly not performed; see notes/blockers for why.
 
 **T-702 verification environment:** Fedora Linux 44 (headless automation environment),
 Rust/Cargo 1.98.1, Node v24.13.0, Google Chrome 158.0.8127.88, `WebKitWebDriver` present,
 `tauri-driver` **not installed**, no Windows host. Real-engine check used `yt-dlp 2026.12.12`
 and `FFmpeg 8.1.3` from `PATH`. No real Tauri/WebView window check was performed.
+
+**T-703 environment note:** Windows packaging configuration/docs were prepared and
+validated on the same headless Linux Fedora 44 host with no Windows host/VM, no MSVC
+Windows toolchain, no NSIS/WiX tooling, and no code-signing certificate; see
+[§9](#9-windows-packaging-configuration--verification-status-t-703).
 
 ---
 
@@ -66,7 +75,7 @@ and `FFmpeg 8.1.3` from `PATH`. No real Tauri/WebView window check was performed
 | S9 | **Error taxonomy & user-facing safe messages** | Unified context-aware classifier maps all 20 sanitized stderr fixtures, exit code 130 → Canceled, IO/process errors safely; `ApiError` JSON unchanged; `ErrorCode` metadata/retryable/action keys stable; EN/AR catalog covers all 29 codes + 12 actions; restricted/private/sign-in copy states unsupported/no bypass; UI never shows raw stderr/paths/details. | `src-tauri/src/errors/classify.rs` unit tests (9); `src-tauri/tests/error_taxonomy.rs` (4: all fixtures per context, sanitized fixtures, API metadata completeness, safe log summaries); `crates/shared/src/error.rs` tests; UI `src/i18n/mod.rs` error tests; `src/features/downloads/format.rs` error copy tests; dialog error-copy tests. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; **GUI NOT RUN** | Real failure UI/notification copy in Tauri WebView + RTL Arabic error rendering remains T-703/T-706 manual. |
 | S10 | **Performance & responsiveness** | Progress coalescing (50 ms) and immediate state/summary ordering; per-job entry signals avoid full-list re-renders; 50-item incremental rendering for Library/playlist panel/group entries; lightweight filtering; documented CDP before/after benchmarks. | T-607 UI store/model tests (progress coalescing/ordering, chunk window math, signal lazy sync); `src/features/downloads/store.rs`, `playlist_group.rs`, `library/filter.rs` tests; docs/performance.md benchmarks; adapted CDP smokes `t607-t306` 46/46, `t607-t308` 13/13, `t607-t602` 50/50. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS**; real low-end device perf **NOT RUN** | Benchmarks are headless Chrome/CDP against mocked IPC on this Linux host; real WebView2/WebKitGTK performance remains manual. |
 | S11 | **Security, CSP, capabilities & path containment** | Production CSP allows only official YouTube frame (`frame-src https://www.youtube.com`), `i.ytimg.com` images, local `fetchly-media` media, self scripts/WASM; no wildcard/unsafe-eval; least-privilege capabilities (`core:default`, dialog open only, five notification permissions, scoped YouTube opener only); no UI paths/raw engine options; local media only library records; planner/preview no side effects. | `src-tauri/tests/csp_config.rs` (4: production CSP, dev CSP, least-privilege capability test, opener URL scope glob); `src-tauri/tests/media_protocol.rs` (13); `src-tauri/tests/library_files.rs` (10); `src-tauri/tests/playlist_planner.rs::playlist_plan_preview_skips_duplicates_existing_items_and_never_modifies_state`; `src-tauri/tests/download_ipc.rs::invalid_start_inputs_and_job_ids_are_rejected_before_side_effects`; `src/ipc/mod.rs::decode_error_json_never_leaks_transport_or_unknown_error_text`. | **WIN NOT RUN** (T-703/T-706) | **AUTO PASS** | Validated statically/unit/integration; real Tauri capability enforcement in packaged builds is part of T-703/T-704 smoke. |
-| S12 | **Packaging install / launch / uninstall** | Build and install Windows/Linux package on a clean environment; launch app; verify version/metadata, missing/present engine handling, playback, short download, library, settings, uninstall/cleanup; record signing/SmartScreen notes. | **T-704:** `.deb` and AppImage built with `cargo tauri build --bundles deb` / `--bundles appimage --ci` and inspected (`ar`/`tar`/`--appimage-extract`/`desktop-file-validate` + bundled-doc resource resolution); exact artifacts/sizes/SHA-256 and findings in §8. Clean-machine install/GUI not automated. | **WIN NOT RUN** — T-703 | **PACKAGE BUILD PASS** — `.deb` + AppImage built and inspected (§8); clean Ubuntu 22.04+ install/launch/core flow **NOT RUN** — T-706/manual | T-704 config verified: package metadata, `.desktop`, icons, bundled About docs at exact `/usr/lib/Fetchly` resource paths, deb dependencies. Fedora 44-built artifacts require glibc 2.39 (Ubuntu 24.04+); rebuild on Ubuntu 22.04 (glibc 2.35) for 22.04-compatible release packages. See §8. |
+| S12 | **Packaging install / launch / uninstall** | Build and install Windows/Linux package on a clean environment; launch app; verify version/metadata, missing/present engine handling, playback, short download, library, settings, uninstall/cleanup; record signing/SmartScreen notes. | **T-704:** `.deb` and AppImage built with `cargo tauri build --bundles deb` / `--bundles appimage --ci` and inspected (`ar`/`tar`/`--appimage-extract`/`desktop-file-validate` + bundled-doc resource resolution); exact artifacts/sizes/SHA-256 and findings in §8. Clean-machine install/GUI not automated. **T-703:** `bundle.windows` config (WebView2 `downloadBootstrapper`, NSIS `currentUser` English/Arabic + icons, WiX `en-US` + pinned upgradeCode) parsed and validated against the Tauri config JSON schema, `cargo check`/`csp_config`/fmt/clippy/core tests, icon/resource checks, `cargo tauri inspect wix-upgrade-code` (§9). No Windows installer built. | **WIN CONFIG PASS** — T-703 config/docs only (§9); NSIS/MSI build, clean install/launch/uninstall **NOT RUN** | **PACKAGE BUILD PASS** — `.deb` + AppImage built and inspected (§8); clean Ubuntu 22.04+ install/launch/core flow **NOT RUN** — T-706/manual | T-704 config verified: package metadata, `.desktop`, icons, bundled About docs at exact `/usr/lib/Fetchly` resource paths, deb dependencies. Fedora 44-built artifacts require glibc 2.39 (Ubuntu 24.04+); rebuild on Ubuntu 22.04 (glibc 2.35) for 22.04-compatible release packages. See §8. T-703 Windows config/docs validated statically; unsigned, no Windows artifacts yet, Windows packages must be built/installed/verified on Windows before publishing 1.0 (see §9). |
 
 ---
 
@@ -161,7 +170,11 @@ YouTube playback and any GUI/WebView interaction.
 2. **Windows QA not executed:** Windows 10/11 build/install, WebView2 playback, Job Object
    process-tree cancellation, Windows path sanitization on NTFS, Windows media protocol
    mapping and OS integrations (notifications, picker, opener, reveal) are all **deferred
-   to T-703/T-706/manual QA**. Windows status in this matrix is `WIN NOT RUN`.
+   to T-703/T-706/manual QA**. Windows status in this matrix is `WIN NOT RUN` (T-703
+   completed only the Windows packaging configuration/documentation static validation,
+   `WIN CONFIG PASS`, and could not build or test installers; see §9). Building NSIS/MSI
+   on a real Windows host and passing the clean-machine checklist is a **release blocker
+   for 1.0**.
 3. **Linux packaged GUI/OS QA not executed:** T-704 built and inspected the Linux `.deb`
    and AppImage in the headless Fedora 44 environment (§8) and verified package metadata,
    desktop entry, icons, and bundled About documentation resources. Clean-machine Ubuntu
@@ -337,3 +350,117 @@ YouTube playback (Open Decision #6 error 153 remains unchanged), short real
 download, local `<video>`/M4A playback/seeking/fullscreen, OS
 notifications/clipboard/pickers/opener/reveal, uninstall cleanup; Windows
 build/install checks remain T-703. No clean-machine or GUI pass is claimed.
+
+---
+
+## 9. Windows Packaging Configuration & Verification Status (T-703)
+
+**Date:** 2026-12-22
+
+**Environment:** same headless Linux host (Fedora 44, x86_64, kernel
+`7.3.6-200.fc44.x86_64`), `rustc`/`cargo` 1.98.1, Trunk 0.22.2, `tauri-cli`
+2.13.1. Installed Rust targets: `wasm32-unknown-unknown`,
+`x86_64-unknown-linux-gnu` (no `x86_64-pc-windows-msvc`). Missing:
+`cargo-xwin`, `makensis`, `light`, `candle`, `wix`, `wine`,
+`x86_64-w64-mingw32-gcc`; no Windows host/VM; no code-signing certificate; no
+GitHub credentials. No system packages/toolchains were installed and no host
+changes were made.
+
+**Configuration (`src-tauri/tauri.conf.json`, shared T-704 metadata preserved):**
+`bundle.windows` adds:
+
+- `webviewInstallMode`: `{ "type": "downloadBootstrapper", "silent": true }` —
+  Tauri installer checks for the Evergreen WebView2 runtime and only downloads
+  and silently runs Microsoft's official bootstrapper when it is missing
+  (internet required during installation only in that case). Chosen over
+  `embedBootstrapper` (~1.8 MB larger) / `offlineInstaller` (~127 MB larger) to
+  keep the installer small while covering Windows 10/11 machines without
+  WebView2.
+- `nsis`: `installMode: "currentUser"` (per-user install under
+  `%LOCALAPPDATA%\Fetchly`, no admin/UAC prompt), `languages: ["English",
+  "Arabic"]` (both valid built-in Tauri/NSIS language names; OS language
+  selected automatically, fallback English), `displayLanguageSelector: false`,
+  `installerIcon`/`uninstallerIcon: "icons/icon.ico"`.
+- `wix`: `language: "en-US"` (single per-machine MSI), `upgradeCode:
+  "7724b0cd-c870-58ea-a6aa-6e49e0b684da"` (Tauri default UUID v5 for
+  `Fetchly.exe.app.x64`, pinned for stable major-upgrade identity; confirmed
+  with `cargo tauri inspect wix-upgrade-code`).
+- **Signing:** no certificate thumbprint, timestamp URL, or `signCommand`
+  configured — packages are **unsigned**; SmartScreen warning must be expected
+  and never described as signed. Signing steps (real certificate on a Windows
+  host, or custom `signCommand`) are documented in `docs/windows-packaging.md`
+  §6.
+- `bundle.targets` remains `"all"`; Windows builds select formats with
+  `cargo tauri build --bundles nsis,msi` on a Windows host. Product name
+  `Fetchly`, version `0.1.0` (T-706 bumps to `1.0.0`), identifier
+  `com.samirammar.fetchly`, publisher/descriptions/copyright/MIT license +
+  `../LICENSE`, CSP/capabilities, and the six bundled About resources
+  (`docs/user-guide.md`, `docs/usage-policy.md`, `docs/engine-setup.md`,
+  `docs/keyboard-shortcuts.md`, `THIRD_PARTY_LICENSES.md`, `LICENSE`) are
+  unchanged; no sidecars (`externalBin` unset) — external `yt-dlp`/`FFmpeg`/
+  optional Deno remain unbundled. Icons validated (`32x32.png`,
+  `128x128.png`, `128x128@2x.png` 256 px, `icon.ico` 6 entries
+  16/24/32/48/64/256 px; `icon.png` 512 px; no icon files changed).
+
+**Static validation evidence (Linux):**
+
+| Check | Result |
+|---|---|
+| JSON parse of `src-tauri/tauri.conf.json` | **PASS** |
+| Tauri CLI 2.13.1 `config.schema.json` validation (Python `jsonschema` Draft 7) | **PASS** — 0 errors; `cargo tauri info` loaded/validated config through the CLI schema validator too |
+| `cargo check -p fetchly --offline` | **PASS** (Tauri build script/`generate_context` parses config) |
+| `cargo test -p fetchly --test csp_config --offline` | **PASS** — 4/4 (CSP/capabilities unchanged) |
+| `cargo fmt --check` | **PASS** |
+| `cargo clippy -p fetchly --all-targets --offline -- -D warnings` | **PASS** |
+| `cargo test -p fetchly --offline` | **PASS** — 445 (299 lib + 146 integration) on clean standalone rerun; an earlier run concurrent with another command hit two timing-sensitive `yt_dlp` timeout-test assertions, which passed 2/2 in isolation (see §9 notes) |
+| `cargo tauri inspect wix-upgrade-code` | **PASS** — default and configured override both `7724b0cd-c870-58ea-a6aa-6e49e0b684da` |
+| Icon/resource/schema review | **PASS** — icons valid; all 6 resource source paths exist; keys checked against `tauri-utils` 2.11.1 `WindowsConfig`/`NsisConfig`/`WixConfig`/`WebviewInstallMode` (all `deny_unknown_fields`) |
+
+Test-timing note: a first full `cargo test -p fetchly --offline` run launched
+concurrently with a lightweight status command failed
+`adapters::yt_dlp::tests::timeout_kills_the_child` and
+`adapters::yt_dlp::tests::timeout_kills_descendant_processes_in_the_group`
+(`started.elapsed() < 5s`); both passed 2/2 in isolation and the standalone full
+rerun passed 445/445. No Rust source changed in T-703; pre-existing timing
+sensitivity, follow-up test hardening outside T-703 scope.
+
+**Expected Windows artifacts (NOT BUILT):** `Fetchly_0.1.0_x64-setup.exe`
+(NSIS) and `Fetchly_0.1.0_x64_en-US.msi` (MSI) under
+`target/release/bundle/{nsis,msi}/` in this workspace (or
+`src-tauri/target/release/bundle/{nsis,msi}/` in a standalone Tauri layout).
+
+**Windows checks NOT RUN (no Windows host/toolchain/VM/certificate; all Windows
+runtime statuses remain `WIN NOT RUN`):**
+
+- NSIS/MSI bundling (`makensis`, `candle`/`light`), artifact generation, size,
+  SHA-256 hashes.
+- Clean Windows 10 (1903+)/Windows 11 install/launch/uninstall for both NSIS
+  per-user and MSI per-machine packages; UAC behavior; Start Menu/app icon,
+  version and Apps & Features metadata; bundled About docs opening; uninstall
+  cleanup (user data remains).
+- WebView2 `downloadBootstrapper` on a machine without runtime (online and
+  offline behavior) and SmartScreen/signature status (unsigned = `NotSigned`).
+- Official embedded YouTube playback on WebView2 and **Open on YouTube**;
+  `http://tauri.localhost` is the expected production origin but is unverified
+  on real Windows (Linux production error 153/Open Decision #6 is
+  Linux-specific). Embed-disabled fallback behavior.
+- Missing-engine UI and present-engine flows on Windows; search; single and
+  playlist downloads; pause/resume/cancel process-tree termination (Windows
+  `taskkill /T /F` path / Job Object note); local playback via
+  `http://fetchly-media.localhost` with Range/seeking/fullscreen; notifications,
+  pickers, clipboard, logs opener, File Explorer reveal/delete; RTL/Arabic and
+  themes; Windows NTFS path sanitization.
+
+**Release blocker / follow-up for T-706:** before publishing v1.0, the Windows
+NSIS/MSI packages **must be built on a real Windows x64 host** (Visual Studio
+C++ Build Tools/MSVC, Rust stable MSVC + wasm target, Trunk, Tauri CLI;
+NSIS/WiX tools auto-downloaded by Tauri) and the clean-machine checklist in
+`docs/windows-packaging.md` §8 must be executed: install/launch/uninstall both
+formats, verify metadata/icons/bundled docs, verify missing/present engines,
+verify WebView2 embed playback and record actual origin behavior, run short
+downloads/local playback/pause-resume-cancel/OS integrations/RTL, decide and
+apply signing (real certificate) or document unsigned SmartScreen warning, then
+record exact artifact names/sizes/SHA-256 and update the Windows columns of this
+matrix. Gate G7 and the `WIN NOT RUN` statuses must remain open until that
+evidence exists; do not publish Windows artifacts or claim Windows support
+verified before then.

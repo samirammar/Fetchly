@@ -60,6 +60,23 @@
           "gstreamer1.0-libav"
         ]
       }
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English", "Arabic"],
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico"
+      },
+      "wix": {
+        "upgradeCode": "7724b0cd-c870-58ea-a6aa-6e49e0b684da",
+        "language": "en-US"
+      }
     }
   }
 }

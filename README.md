@@ -18,8 +18,13 @@ Built with **Tauri 2** (Rust core) + **Leptos 0.8** (CSR Rust/WASM) + **Trunk**
 > 1.0 release) is in progress: Linux `.deb` and AppImage packages build and
 > their contents and bundled documentation resources were inspected in the
 > headless authoring environment (see
-> [docs/linux-packaging.md](docs/linux-packaging.md)); Windows packaging and
-> clean-machine/real desktop manual QA are still pending. See
+> [docs/linux-packaging.md](docs/linux-packaging.md)); the Windows bundle
+> configuration and documentation are in place (see
+> [docs/windows-packaging.md](docs/windows-packaging.md)), but Windows
+> NSIS/MSI packages were **not** built or verified in this headless Linux
+> environment. Building/clean-machine verifying Windows packages and deciding
+> signing/SmartScreen handling, plus clean-machine/real desktop manual QA,
+> remain release blockers for 1.0. See
 > [Known limitations](#known-limitations) and
 > [docs/PROGRESS.md](docs/PROGRESS.md).
 
@@ -87,8 +92,12 @@ non-YouTube platforms, macOS, and automatic app updates (backlog). See
   and runtime packages; the Ubuntu 22.04+ package list and runtime
   dependencies are in [Build and install on Linux](#build-and-install-on-linux)
   and [docs/linux-packaging.md](docs/linux-packaging.md)
-- Windows: WebView2 runtime and MSVC build tools with the Tauri CLI (Windows
-  build verification is still pending — see limitations)
+- Windows: Windows 10 (1903+) or Windows 11 x64 build host with Visual Studio
+  2022 C++ Build Tools (MSVC + Windows SDK), Rust stable MSVC toolchain with
+  the `wasm32-unknown-unknown` target, Trunk 0.22.2, Tauri CLI v2, and WebView2
+  runtime (or let the installer download it) — see
+  [Build and install on Windows](#build-and-install-on-windows). Node.js is not
+  required.
 
 Exact versions, install notes, and verification commands are in
 [docs/dev-environment.md](docs/dev-environment.md).
@@ -155,9 +164,10 @@ cargo tauri build --bundles deb,appimage
 ```
 
 `bundle.targets` remains `"all"` in `src-tauri/tauri.conf.json` so the same
-configuration is used for future Windows packaging. On Linux, select formats
-with `--bundles`: the full Linux `"all"` expansion also includes `rpm` and
-`pacman`, which require `rpmbuild`/`makepkg` on the build host.
+configuration is used for Windows packaging (see
+[Build and install on Windows](#build-and-install-on-windows)). On Linux,
+select formats with `--bundles`: the full Linux `"all"` expansion also includes
+`rpm` and `pacman`, which require `rpmbuild`/`makepkg` on the build host.
 
 Expected artifacts for version `0.1.0` on x86_64:
 
@@ -210,6 +220,145 @@ AppImage): `docs/user-guide.md`, `docs/usage-policy.md`,
 `THIRD_PARTY_LICENSES.md`, and `LICENSE`. These are the exact relative paths
 searched by the About page's `open_document` command; development builds fall
 back to the repository root.
+
+## Build and install on Windows
+
+Windows v1.0 targets **Windows 10 (1903+) and Windows 11 x64**. Fetchly ships
+an NSIS per-user installer and a WiX per-machine MSI built with
+`cargo tauri build` (configuration details, signing notes, and the full
+clean-machine checklist are in
+[docs/windows-packaging.md](docs/windows-packaging.md)). The same
+`src-tauri/tauri.conf.json` metadata, icons, CSP/capabilities, and bundled
+documentation resources as Linux are used, plus the `bundle.windows` settings:
+
+- **WebView2:** `downloadBootstrapper` with `silent: true` — the installer
+  checks for the Evergreen WebView2 runtime first and only downloads/runs
+  Microsoft's bootstrapper when it is missing (internet needed only during
+  installation when WebView2 is absent).
+- **NSIS:** per-user install (`currentUser`, no administrator prompt) under
+  `%LOCALAPPDATA%\Fetchly`; English and Arabic installer languages selected
+  automatically from the OS language (fallback English); Fetchly
+  installer/uninstaller icon.
+- **MSI:** single `en-US` per-machine installer (requires administrator/UAC)
+  under `C:\Program Files\Fetchly`; upgrade identity pinned to
+  `7724b0cd-c870-58ea-a6aa-6e49e0b684da`.
+- **Signing:** no certificate is configured — builds are **unsigned** (see
+  signing/SmartScreen notes below).
+
+**Build prerequisites (Windows x64 host):**
+
+- Windows 10 (1903+) or Windows 11 x64.
+- Visual Studio 2022 Build Tools with the **Desktop development with C++**
+  workload (MSVC v143 + Windows 10/11 SDK).
+- Rust stable MSVC toolchain (`rustup default stable-msvc`) and the
+  `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`).
+- Trunk 0.22.2 and Tauri CLI v2 (`tauri-cli 2.13.1` verified with the shared
+  config); Node.js is **not** required.
+- Internet access on the first build (crates, Trunk's wasm-bindgen tool, and
+  Tauri's automatic download of NSIS 3.13 and WiX 3.14.1 on Windows if not
+  already installed; set `NSIS_PATH` to reuse a local NSIS install).
+- WebView2 Evergreen Runtime (standard on Windows 10/11; the installer handles
+  a missing runtime as described above).
+- External `yt-dlp`, `FFmpeg`, and optional Deno are **not** build dependencies
+  and are **not bundled** — install them separately as described in
+  [docs/engine-setup.md](docs/engine-setup.md) and place them on `PATH` or set
+  their paths in Settings.
+
+Build from the repository root on Windows:
+
+```powershell
+# Both Windows formats (NSIS + MSI)
+cargo tauri build --bundles nsis,msi
+
+# Or one format at a time
+cargo tauri build --bundles nsis
+cargo tauri build --bundles msi
+```
+
+`bundle.targets` remains `"all"` in `src-tauri/tauri.conf.json` so the shared
+config stays cross-platform; on Windows pass `--bundles nsis,msi` to select
+both native installer targets explicitly. Tauri runs `trunk build` and the
+release build (LTO), so a cold build takes several minutes.
+
+Expected artifacts for version `0.1.0` on x64 (not produced in the headless
+Linux authoring environment):
+
+- In this Cargo workspace (target directory at the repository root):
+  - `target/release/bundle/nsis/Fetchly_0.1.0_x64-setup.exe`
+  - `target/release/bundle/msi/Fetchly_0.1.0_x64_en-US.msi`
+- Equivalent path in a standalone `src-tauri`-only Tauri layout:
+  - `src-tauri/target/release/bundle/nsis/Fetchly_0.1.0_x64-setup.exe`
+  - `src-tauri/target/release/bundle/msi/Fetchly_0.1.0_x64_en-US.msi`
+
+**Install and run:**
+
+```powershell
+# NSIS per-user installer (no admin needed; installs to %LOCALAPPDATA%\Fetchly)
+.\target\release\bundle\nsis\Fetchly_0.1.0_x64-setup.exe
+
+# MSI per-machine installer (requires administrator elevation)
+msiexec /i .\target\release\bundle\msi\Fetchly_0.1.0_x64_en-US.msi
+```
+
+Uninstall through **Windows Settings > Apps** (search for Fetchly) or the
+uninstaller installed with the app. Uninstalling removes application files,
+shortcuts, and registry entries; user downloads, the SQLite database
+(`%APPDATA%\com.samirammar.fetchly\fetchly.db`), and local logs
+(`%LOCALAPPDATA%\com.samirammar.fetchly\logs`) remain unless removed manually.
+The default download folder is `<user Downloads>\Fetchly` (changeable in
+Settings).
+
+Windows packages consume the same bundled About documentation resources as
+Linux, installed next to the executable (Tauri's Windows resource directory is
+the executable folder): `docs/user-guide.md`, `docs/usage-policy.md`,
+`docs/engine-setup.md`, `docs/keyboard-shortcuts.md`,
+`THIRD_PARTY_LICENSES.md`, and `LICENSE` — the exact relative paths resolved by
+the About page's `open_document` command.
+
+**Signing and SmartScreen:** no code-signing certificate is configured in this
+repository, so Windows packages are **unsigned** and SmartScreen may show an
+"Unknown publisher" / "Windows protected your PC" warning. Never treat an
+unsigned build as signed. Signing on a Windows host with a real certificate
+(`bundle.windows.certificateThumbprint`, optional `timestampUrl`/`tsp`, or a
+custom `bundle.windows.signCommand`) and verification steps are documented in
+[docs/windows-packaging.md](docs/windows-packaging.md) §6.
+
+**Windows verification checklist (to run on a real Windows host/VM):**
+
+1. Build both installers with `cargo tauri build --bundles nsis,msi` and record
+   artifact names, sizes, and SHA-256 hashes (or `NotSigned`/signature status if
+   signing is enabled).
+2. On a clean Windows 10 (1903+) and Windows 11 x64 VM, install/uninstall both
+   the NSIS per-user installer and MSI per-machine installer; verify launch,
+   Start Menu/Apps & Features metadata and icon, app version, WebView2
+   bootstrapper behavior, and that uninstall preserves user data.
+3. Fresh profile: verify missing-engine cards and clear safe download errors;
+   install `yt-dlp`/`FFmpeg` (optional Deno), refresh engine cards, verify
+   audio-only M4A works without FFmpeg.
+4. Open `jNQXAC9IVRw` and verify official embedded YouTube playback/controls and
+   **Open on YouTube** in WebView2 (record actual origin behavior;
+   `http://tauri.localhost` is expected, and Linux's error 153 is
+   Linux-specific but Windows playback is unverified).
+5. Download a short public video (`jNQXAC9IVRw` 360p) and a short playlist
+   entry; verify progress, files, pause/resume/cancel process cleanup, Library
+   indexing, local playback via `http://fetchly-media.localhost` with
+   seeking/audio/fullscreen, and delete/reveal.
+6. Verify About/bundled docs (no repository present), notifications, pickers,
+   clipboard diagnostics, logs folder opener, EN/AR switch + RTL, themes, and
+   sanitized logs; record all results in
+   [docs/qa-matrix.md](docs/qa-matrix.md) Windows columns.
+
+> **Windows verification status (T-703):** configuration and documentation
+> were validated statically on headless Linux (JSON parse and Tauri config
+> schema validation, `cargo check -p fetchly --offline`, `csp_config` 4/4,
+> `cargo fmt --check`, clippy, core 445 tests, icon/resource checks, and
+> `cargo tauri inspect wix-upgrade-code`). **No Windows NSIS/MSI installer was
+> built, installed, launched, or tested** in this environment: there is no
+> Windows host/VM, MSVC Windows toolchain, NSIS/WiX toolchain, or signing
+> certificate here. Windows build/install/run/sign QA is **NOT RUN** and is a
+> release blocker for 1.0 — build and verify on a Windows x64 host before
+> publishing. See [docs/windows-packaging.md](docs/windows-packaging.md) and
+> [docs/qa-matrix.md](docs/qa-matrix.md) §9.
 
 ## Checks and tests
 
@@ -285,8 +434,10 @@ from the browser when you choose **Open on YouTube**.
   by YouTube with error 153 in packaged Linux builds; dev playback via
   `http://localhost:1420` works, and Fetchly surfaces error 153 with an **Open
   on YouTube** option without bypassing it. The loopback-HTTP origin strategy
-  remains an open decision. Windows WebView2 playback is still pending manual
-  verification.
+  remains an open decision. On Windows, WebView2's production origin is
+  expected to be `http://tauri.localhost` (handled by the player bridge
+  policy), but embedded playback has **not** been verified on real Windows;
+  this is part of Windows release QA.
 - **Manual platform QA is still pending:** automated tests are offline; real
   Windows/Linux WebView playback, native pickers, clipboard, OS file-manager
   actions, OS notifications, and local media decoding/seeking/fullscreen are
@@ -294,9 +445,20 @@ from the browser when you choose **Open on YouTube**.
   and inspected in the headless Fedora 44 build environment (see
   [docs/linux-packaging.md](docs/linux-packaging.md)), but installing on a
   clean Ubuntu 22.04+ machine and running the real GUI/core flow remain manual
-  QA for T-706. Windows packaging (T-703) is still pending, and Windows engine
-  setup steps were documented and reviewed but not executed in the Linux
-  headless authoring environment.
+  QA for T-706. Windows packaging configuration and documentation are in place
+  (T-703, [docs/windows-packaging.md](docs/windows-packaging.md)), but the
+  Windows NSIS/MSI installers were **not built or verified** here because no
+  Windows host/VM, MSVC Windows toolchain, NSIS/WiX toolchain, or signing
+  certificate is available in the headless Linux environment. Windows
+  build/install/launch/uninstall, embedded playback, engine setup, and all
+  `WIN NOT RUN` items in [docs/qa-matrix.md](docs/qa-matrix.md) remain
+  **NOT RUN** and a release blocker for 1.0.
+- **Windows packages are unsigned:** no code-signing certificate is configured,
+  so SmartScreen may warn about an unknown publisher. Signing requires a real
+  code-signing certificate on a Windows build host (or a configured
+  `signCommand`); steps are documented in
+  [docs/windows-packaging.md](docs/windows-packaging.md). Never treat an
+  unsigned package as signed.
 - **Linux release build baseline:** the T-704 verification packages were built
   on Fedora 44 and require glibc 2.39 (Ubuntu 24.04+); rebuild release packages
   on Ubuntu 22.04 (glibc 2.35) or an equivalent oldest supported baseline
@@ -313,9 +475,10 @@ from the browser when you choose **Open on YouTube**.
   limited to the first 1,000 entries; search returns up to 10 results.
 - **Packaged docs:** Linux `.deb` and AppImage packages bundle the About
   documentation resources at the exact paths `open_document` expects; the same
-  `tauri.conf.json` resource map applies to the future Windows package (T-703).
-  If a document is missing, the About page shows a safe notice instead of
-  failing.
+  `tauri.conf.json` resource map is configured for Windows packaging (T-703),
+  where the Tauri resource directory is the executable folder. Verify bundled
+  document opening in the built Windows package during release QA. If a
+  document is missing, the About page shows a safe notice instead of failing.
 
 For full details and the current execution status, see
 [docs/PROGRESS.md](docs/PROGRESS.md).
@@ -341,6 +504,10 @@ For full details and the current execution status, see
 - [docs/linux-packaging.md](docs/linux-packaging.md) — Linux bundle
   configuration, build prerequisites, deb/AppImage runtime dependencies,
   package contents, and verification results
+- [docs/windows-packaging.md](docs/windows-packaging.md) — Windows bundle
+  configuration (WebView2 bootstrapper, NSIS/MSI), build prerequisites and
+  commands, signing/SmartScreen notes, configuration validation results, and
+  the clean Windows verification checklist (Windows packages not yet built)
 - [docs/dev-environment.md](docs/dev-environment.md) — verified development
   toolchain matrix
 - [docs/poc_report.md](docs/poc_report.md) — Phase 0 PoC findings and Gate G0
