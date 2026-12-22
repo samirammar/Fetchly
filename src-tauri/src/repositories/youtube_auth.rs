@@ -1,10 +1,11 @@
-//! Local YouTube authentication status persistence (T-806).
+//! Local YouTube authentication status persistence (T-806, D-071).
 //!
-//! Only the non-secret connection flag and UTC timestamp live in SQLite.
-//! Cookies, tokens, passwords, and account identifiers are never stored here
-//! or logged by this layer.
+//! Only the non-secret connection flag, UTC timestamp, and optional sanitized
+//! account display name live in SQLite. Cookies, tokens, passwords, email
+//! addresses, and other account identifiers are never stored here or logged
+//! by this layer.
 
-use fetchly_shared::MAX_AUTH_TIMESTAMP_LEN;
+use fetchly_shared::{MAX_AUTH_TIMESTAMP_LEN, is_valid_auth_account_name};
 use sqlx::SqlitePool;
 
 use crate::database::DatabaseError;
@@ -18,6 +19,8 @@ pub struct YouTubeAuthRecord {
     pub connected: bool,
     /// UTC ISO-8601 timestamp of the connection, when connected.
     pub connected_at: Option<String>,
+    /// Sanitized display name of the signed-in account, when known.
+    pub account_name: Option<String>,
 }
 
 fn validate_connected_at(value: &str) -> RepositoryResult<()> {
@@ -35,16 +38,26 @@ fn validate_connected_at(value: &str) -> RepositoryResult<()> {
     Ok(())
 }
 
+fn validate_account_name(value: &str) -> RepositoryResult<()> {
+    if !is_valid_auth_account_name(value) {
+        return Err(DatabaseError::InvalidValue {
+            field: "account_name",
+            reason: "must be a sanitized bounded display name",
+        });
+    }
+    Ok(())
+}
+
 /// Reads the persisted YouTube authentication flag. A missing row (for example
 /// a partially migrated test database) is treated as disconnected.
 pub async fn get_youtube_auth(pool: &SqlitePool) -> RepositoryResult<YouTubeAuthRecord> {
-    let row = sqlx::query_as::<_, (i64, Option<String>)>(
-        "SELECT connected, connected_at FROM youtube_auth_state WHERE id = 1",
+    let row = sqlx::query_as::<_, (i64, Option<String>, Option<String>)>(
+        "SELECT connected, connected_at, account_name FROM youtube_auth_state WHERE id = 1",
     )
     .fetch_optional(pool)
     .await?;
 
-    let Some((connected, connected_at)) = row else {
+    let Some((connected, connected_at, account_name)) = row else {
         return Ok(YouTubeAuthRecord::default());
     };
 
@@ -53,6 +66,12 @@ pub async fn get_youtube_auth(pool: &SqlitePool) -> RepositoryResult<YouTubeAuth
             if connected_at.is_some() {
                 return Err(DatabaseError::InvalidStoredValue {
                     column: "connected_at",
+                    value: "present while disconnected".to_owned(),
+                });
+            }
+            if account_name.is_some() {
+                return Err(DatabaseError::InvalidStoredValue {
+                    column: "account_name",
                     value: "present while disconnected".to_owned(),
                 });
             }
@@ -69,9 +88,16 @@ pub async fn get_youtube_auth(pool: &SqlitePool) -> RepositoryResult<YouTubeAuth
                     value: "invalid timestamp".to_owned(),
                 }
             })?;
+            if let Some(name) = account_name.as_deref() {
+                validate_account_name(name).map_err(|_| DatabaseError::InvalidStoredValue {
+                    column: "account_name",
+                    value: "invalid display name".to_owned(),
+                })?;
+            }
             Ok(YouTubeAuthRecord {
                 connected: true,
                 connected_at: Some(connected_at),
+                account_name,
             })
         }
         _ => Err(DatabaseError::InvalidStoredValue {
@@ -84,7 +110,9 @@ pub async fn get_youtube_auth(pool: &SqlitePool) -> RepositoryResult<YouTubeAuth
 /// Persists the YouTube authentication flag and returns the stored record.
 ///
 /// When `connected` is `true`, `connected_at` must be a UTC ISO-8601 timestamp
-/// within [`MAX_AUTH_TIMESTAMP_LEN`] bytes. Disconnecting clears the timestamp.
+/// within [`MAX_AUTH_TIMESTAMP_LEN`] bytes. Any previous display name is
+/// cleared on connect/disconnect; fetch and persist the name separately with
+/// [`set_youtube_auth_account_name`] only while connected.
 pub async fn set_youtube_auth(
     pool: &SqlitePool,
     connected: bool,
@@ -102,11 +130,12 @@ pub async fn set_youtube_auth(
     };
 
     sqlx::query(
-        "INSERT INTO youtube_auth_state (id, connected, connected_at, updated_at) \
-         VALUES (1, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) \
+        "INSERT INTO youtube_auth_state (id, connected, connected_at, account_name, updated_at) \
+         VALUES (1, ?, ?, NULL, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) \
          ON CONFLICT(id) DO UPDATE SET \
              connected = excluded.connected, \
              connected_at = excluded.connected_at, \
+             account_name = NULL, \
              updated_at = excluded.updated_at",
     )
     .bind(i64::from(connected))
@@ -117,7 +146,32 @@ pub async fn set_youtube_auth(
     Ok(YouTubeAuthRecord {
         connected,
         connected_at: stored_timestamp,
+        account_name: None,
     })
+}
+
+/// Updates the stored display name for the connected account.
+///
+/// Validates `account_name` before writing. When disconnected the database is
+/// left unchanged and the current disconnected record is returned.
+pub async fn set_youtube_auth_account_name(
+    pool: &SqlitePool,
+    account_name: Option<&str>,
+) -> RepositoryResult<YouTubeAuthRecord> {
+    if let Some(name) = account_name {
+        validate_account_name(name)?;
+    }
+
+    sqlx::query(
+        "UPDATE youtube_auth_state \
+         SET account_name = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+         WHERE id = 1 AND connected = 1",
+    )
+    .bind(account_name)
+    .execute(pool)
+    .await?;
+
+    get_youtube_auth(pool).await
 }
 
 #[cfg(test)]
@@ -142,15 +196,41 @@ mod tests {
             YouTubeAuthRecord {
                 connected: true,
                 connected_at: Some(timestamp.to_owned()),
+                account_name: None,
             }
         );
         assert_eq!(get_youtube_auth(&pool).await.unwrap(), connected);
+
+        let with_name = set_youtube_auth_account_name(&pool, Some("Sami Creator"))
+            .await
+            .unwrap();
+        assert_eq!(
+            with_name,
+            YouTubeAuthRecord {
+                connected: true,
+                connected_at: Some(timestamp.to_owned()),
+                account_name: Some("Sami Creator".to_owned()),
+            }
+        );
+        assert_eq!(get_youtube_auth(&pool).await.unwrap(), with_name);
 
         let disconnected = set_youtube_auth(&pool, false, Some(timestamp))
             .await
             .unwrap();
         assert_eq!(disconnected, YouTubeAuthRecord::default());
         assert_eq!(get_youtube_auth(&pool).await.unwrap(), disconnected);
+
+        // Names cannot be attached while disconnected.
+        assert_eq!(
+            set_youtube_auth_account_name(&pool, Some("Sami Creator"))
+                .await
+                .unwrap(),
+            YouTubeAuthRecord::default()
+        );
+        assert_eq!(
+            get_youtube_auth(&pool).await.unwrap(),
+            YouTubeAuthRecord::default()
+        );
     }
 
     #[tokio::test]
@@ -170,5 +250,41 @@ mod tests {
             get_youtube_auth(&pool).await.unwrap(),
             YouTubeAuthRecord::default()
         );
+
+        set_youtube_auth(&pool, true, Some("2026-12-22T14:00:00.000Z"))
+            .await
+            .unwrap();
+        for bad_name in ["", " padded", "bad\nname", "bad\u{202E}name"] {
+            let error = set_youtube_auth_account_name(&pool, Some(bad_name))
+                .await
+                .unwrap_err();
+            assert!(matches!(
+                error,
+                DatabaseError::InvalidValue {
+                    field: "account_name",
+                    ..
+                }
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn tampered_account_names_are_rejected_on_read() {
+        let pool = initialize_in_memory().await.unwrap();
+        set_youtube_auth(&pool, true, Some("2026-12-22T14:00:00.000Z"))
+            .await
+            .unwrap();
+        sqlx::query("UPDATE youtube_auth_state SET account_name = 'bad\u{202E}name' WHERE id = 1")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let error = get_youtube_auth(&pool).await.unwrap_err();
+        assert!(matches!(
+            error,
+            DatabaseError::InvalidStoredValue {
+                column: "account_name",
+                ..
+            }
+        ));
     }
 }

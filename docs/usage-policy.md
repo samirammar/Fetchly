@@ -32,7 +32,8 @@ Fetchly may:
 
 - Allow users to authenticate with their Google/YouTube accounts.
 - Maintain authenticated sessions for the user's convenience.
-- Use authentication credentials or session data when required by supported features.
+- Use authentication credentials or session data when required by supported features, including fetching the signed-in account's basic YouTube display name for the in-app account card through one bounded HTTPS request to YouTube using only the app's own session cookies in memory.
+- Store only the sanitized YouTube display name alongside the non-secret connection flag/time in local SQLite; email addresses, channel handles, avatars, cookies, and tokens are never stored or logged.
 - View and download private, unlisted, channel-membership, or YouTube Premium content the authenticated user owns or is explicitly authorized/entitled to access (and where permitted by applicable YouTube terms and law), using the user's official authenticated session.
 - For authorized private-content downloads, pass only the app's own official session to the locally spawned `yt-dlp` child process for that job through a temporary user-private (`0600`) cookie file or equivalent protected local mechanism, deleting it immediately after the job.
 - Allow users to disconnect their accounts and clear locally stored authentication data.
@@ -76,13 +77,13 @@ Downloading separately through `yt-dlp` remains subject to YouTube's Terms of Se
 Fetchly is local-first by design:
 
 - **No telemetry or analytics:** Fetchly has no analytics, crash reporting, cloud sync, or remote logging service operated by the project.
-- **Local authentication data:** Account information, authentication tokens, session data, and related credentials are stored locally and protected using appropriate operating system security facilities where available. Session data may be written to a temporary `0600` cookie file solely to hand the app's own session to its locally spawned `yt-dlp` process for an authorized job; it is deleted immediately after that job and is never logged, stored in SQLite, or sent to project servers.
-- **Local application data:** Settings, download queues, playlist metadata, and the library index are stored in a local SQLite database (`fetchly.db` under the app data directory).
+- **Local authentication data:** Account information, authentication tokens, session data, and related credentials are stored locally and protected using appropriate operating system security facilities where available. The only account profile data stored locally is the sanitized YouTube display name shown in the account card (never email, channel handle, avatar, or account ID). Session data may be written to a temporary `0600` cookie file solely to hand the app's own session to its locally spawned `yt-dlp` process for an authorized job; it is deleted immediately after that job and is never logged, stored in SQLite, or sent to project servers.
+- **Local application data:** Settings, download queues, playlist metadata, the library index, and the non-secret YouTube connection flag/time plus sanitized account display name are stored in a local SQLite database (`fetchly.db` under the app data directory).
 - **Local logs:** Rolling sanitized logs are written under the app logs directory. They must never contain passwords, access tokens, refresh tokens, cookies, session credentials, or authentication headers.
 - **Network traffic:** Network requests may include:
   (a) The official YouTube embedded player and YouTube-hosted thumbnails.
   (b) YouTube requests made by `yt-dlp` when searching, opening videos/playlists, or downloading, and—when authenticated private/unlisted extraction requires it—`yt-dlp`'s download of its official, hash-verified `yt-dlp/ejs` JavaScript challenge-solver component from GitHub Releases (cached locally by `yt-dlp`).
-  (c) Authentication requests to Google/YouTube services when the user signs in or refreshes an authorized session.
+  (c) Authentication requests to Google/YouTube services when the user signs in or refreshes an authorized session, and one authenticated HTTPS request to YouTube's fixed account menu endpoint using the app's own session cookies in memory to read the display name shown in the account card (cookies/response are never logged; redirects are refused and timeout/size are bounded).
   (d) The user's default browser when explicitly choosing Open on YouTube.
   (e) GitHub Releases HTTPS requests for application updates.
 

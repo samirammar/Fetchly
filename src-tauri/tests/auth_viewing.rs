@@ -13,10 +13,13 @@ use sqlx::Row;
 use fetchly_lib::app::auth_window::{
     AuthSessionCleaner, AuthWindowError, prepare_webview_data_dir,
 };
-use fetchly_lib::app::commands::youtube_auth::disconnect_youtube_auth_with;
+use fetchly_lib::app::commands::youtube_auth::{
+    disconnect_youtube_auth_with, youtube_auth_refresh_account_for,
+};
 use fetchly_lib::app::events::{AppEvent, EventEmitter, EventError};
 use fetchly_lib::app::paths::AppPaths;
 use fetchly_lib::app::state::AppState;
+use fetchly_lib::services::{AccountNameFuture, YouTubeAccountNameProvider};
 
 struct TestDir {
     path: PathBuf,
@@ -72,6 +75,14 @@ struct FakeCleaner {
     fail: bool,
 }
 
+struct FakeNameProvider;
+
+impl YouTubeAccountNameProvider for FakeNameProvider {
+    fn fetch_account_name(&self) -> AccountNameFuture<'_> {
+        Box::pin(async { Ok(Some("  Sami \nCreator  ".into())) })
+    }
+}
+
 impl AuthSessionCleaner for FakeCleaner {
     fn clear_local_session(&self) -> Result<(), AuthWindowError> {
         if self.fail {
@@ -105,6 +116,7 @@ fn assert_safe_event(event: &AppEvent) -> &YouTubeAuthStatus {
         "authorization",
         "accounts.google.com",
         "youtube.com/",
+        "email",
     ] {
         assert!(
             !serialized.to_ascii_lowercase().contains(forbidden),
@@ -124,12 +136,18 @@ async fn auth_table_columns(state: &AppState) -> Vec<String> {
         .collect()
 }
 
-async fn auth_row(state: &AppState) -> (i64, Option<String>) {
-    let row = sqlx::query("SELECT connected, connected_at FROM youtube_auth_state WHERE id = 1")
-        .fetch_one(state.pool())
-        .await
-        .unwrap();
-    (row.get("connected"), row.get("connected_at"))
+async fn auth_row(state: &AppState) -> (i64, Option<String>, Option<String>) {
+    let row = sqlx::query(
+        "SELECT connected, connected_at, account_name FROM youtube_auth_state WHERE id = 1",
+    )
+    .fetch_one(state.pool())
+    .await
+    .unwrap();
+    (
+        row.get("connected"),
+        row.get("connected_at"),
+        row.get("account_name"),
+    )
 }
 
 #[tokio::test]
@@ -152,12 +170,19 @@ async fn auth_flag_persists_across_restart_emits_safe_events_and_disconnects() {
     assert!(emitter.take().is_empty());
     assert_eq!(
         auth_table_columns(&state).await,
-        vec!["id", "connected", "connected_at", "updated_at"]
+        vec![
+            "id",
+            "connected",
+            "connected_at",
+            "updated_at",
+            "account_name"
+        ]
     );
-    assert_eq!(auth_row(&state).await, (0, None));
+    assert_eq!(auth_row(&state).await, (0, None, None));
 
     let connected = state.youtube_auth().mark_connected().await.unwrap();
     assert!(connected.connected);
+    assert_eq!(connected.account_name, None);
     assert!(
         connected
             .connected_at
@@ -170,17 +195,33 @@ async fn auth_flag_persists_across_restart_emits_safe_events_and_disconnects() {
     assert_eq!(events[0].name(), "youtube://auth");
     assert_eq!(*assert_safe_event(&events[0]), connected);
 
-    // Re-running startup migrations/reconciliation keeps the flag and emits
-    // no events or automatic sign-in behavior.
+    // D-071: fetch the display name through the injected provider; only the
+    // sanitized name is persisted/emitted.
+    state
+        .youtube_auth()
+        .install_account_name_provider(Arc::new(FakeNameProvider));
+    let with_name = youtube_auth_refresh_account_for(&state).await.unwrap();
+    assert_eq!(with_name.account_name.as_deref(), Some("Sami Creator"));
+    let events = emitter.take();
+    assert_eq!(events.len(), 1);
+    assert_eq!(*assert_safe_event(&events[0]), with_name);
+    assert_eq!(auth_row(&state).await.2.as_deref(), Some("Sami Creator"));
+
+    // Re-running startup migrations/reconciliation keeps the flag and name
+    // and emits no events or automatic sign-in behavior.
     let emitter2 = Arc::new(RecordingEmitter::default());
     let restarted = AppState::initialize_with(paths.clone(), emitter2.clone(), info())
         .await
         .unwrap();
-    assert_eq!(restarted.youtube_auth().status().await.unwrap(), connected);
+    assert_eq!(restarted.youtube_auth().status().await.unwrap(), with_name);
     assert!(emitter2.take().is_empty());
     assert_eq!(
         auth_row(&restarted).await,
-        (1, connected.connected_at.clone())
+        (
+            1,
+            with_name.connected_at.clone(),
+            Some("Sami Creator".into())
+        )
     );
 
     let disconnected =
@@ -188,7 +229,7 @@ async fn auth_flag_persists_across_restart_emits_safe_events_and_disconnects() {
             .await
             .unwrap();
     assert_eq!(disconnected, YouTubeAuthStatus::default());
-    assert_eq!(auth_row(&restarted).await, (0, None));
+    assert_eq!(auth_row(&restarted).await, (0, None, None));
     let events = emitter2.take();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].name(), "youtube://auth");

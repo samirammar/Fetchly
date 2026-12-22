@@ -232,6 +232,7 @@ mod tests {
             status: YouTubeAuthStatus {
                 connected: true,
                 connected_at: Some("2026-12-22T14:00:00.000Z".into()),
+                account_name: Some("Sami Creator".into()),
             },
         }
     }

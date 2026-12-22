@@ -92,9 +92,13 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         // Shell and routing.
         ShellBrandHomeAria => "Fetchly home",
         ShellPrimaryNavAria => "Primary navigation",
-        ShellSidebarNote => {
-            "Local-only YouTube player and downloader. No telemetry. Optional YouTube sign-in enables authorized private content; never bypass restrictions."
+        ShellSidebarAccountConnectedNote => {
+            "You can view and download private, membership, and public content."
         }
+        ShellSidebarAccountSignedOutNote => {
+            "Sign in to view and download private or membership content."
+        }
+        ShellSidebarAccountSignOut => "Sign out",
         ShellLoadingSettings => "Loading settings",
         ShellThemeGroupAria => "Theme",
         ShellThemeSystem => "System",
@@ -681,7 +685,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         }
         SettingsYouTubeAccountActionErrorTitle => "YouTube account action failed",
         SettingsYouTubeAccountPrivacyNote => {
-            "Session data stays in this app's local WebView storage with restricted permissions. For authorized downloads, Fetchly hands only this app's own YouTube session to its local yt-dlp process through a temporary private cookie file deleted after each job; it never imports external browser cookies and never logs or sends credentials."
+            "Session data stays in this app's local WebView storage with restricted permissions. The account card shows the display name YouTube returns for the signed-in account; only that name, the connection status, and the connection time are stored locally in SQLite. For authorized downloads, Fetchly hands only this app's own YouTube session to its local yt-dlp process through a temporary private cookie file deleted after each job; it never imports external browser cookies, never stores or logs email addresses, cookies, or tokens, and never sends them anywhere else."
         }
         WatchPrivateSignInHint => {
             "This video appears to be private. If your account owns it or was invited to view it, sign in with YouTube to watch or download it."
@@ -1261,6 +1265,10 @@ pub(super) fn library_date(year: u32, month: u32, day: u32, time: Option<&str>) 
         Some(time) => format!("{date} · {time} UTC"),
         None => date,
     }
+}
+
+pub(super) fn sidebar_account_connected_since(date: &str) -> String {
+    format!("Signed in since {date}")
 }
 
 pub(super) fn notification_download_started_body(title: &str) -> String {

@@ -129,7 +129,9 @@ pub enum MessageKey {
     UnitHours,
     ShellBrandHomeAria,
     ShellPrimaryNavAria,
-    ShellSidebarNote,
+    ShellSidebarAccountConnectedNote,
+    ShellSidebarAccountSignedOutNote,
+    ShellSidebarAccountSignOut,
     ShellLoadingSettings,
     ShellThemeGroupAria,
     ShellThemeSystem,
@@ -803,7 +805,9 @@ impl MessageKey {
         MessageKey::UnitHours,
         MessageKey::ShellBrandHomeAria,
         MessageKey::ShellPrimaryNavAria,
-        MessageKey::ShellSidebarNote,
+        MessageKey::ShellSidebarAccountConnectedNote,
+        MessageKey::ShellSidebarAccountSignedOutNote,
+        MessageKey::ShellSidebarAccountSignOut,
         MessageKey::ShellLoadingSettings,
         MessageKey::ShellThemeGroupAria,
         MessageKey::ShellThemeSystem,
@@ -1732,6 +1736,7 @@ localized_str!(playlist_preview_quality_line(preset_label: &str));
 localized_str!(playlist_started_status(queued: u32, running: u32, skipped: u32));
 localized_str!(playlist_started_message(jobs: u32, skipped: u32));
 localized_str!(library_date(year: u32, month: u32, day: u32, time: Option<&str>));
+localized_str!(sidebar_account_connected_since(date: &str));
 localized_str!(notification_download_started_body(title: &str));
 localized_str!(notification_download_completed_body(title: &str));
 localized_str!(notification_download_failed_body(title: &str, reason: &str));

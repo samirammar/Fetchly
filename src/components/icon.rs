@@ -29,6 +29,8 @@ pub enum IconName {
     Moon,
     /// Language option.
     Translate,
+    /// Account avatar in the sidebar account card.
+    User,
     /// Error/warning banner.
     Alert,
     /// Dialog close control.
@@ -158,6 +160,11 @@ fn icon_paths(name: IconName) -> AnyView {
             <path d="M11.5 5c-.5 3.7-3.2 6.7-7 8"/>
             <path d="m14 20 4-9 4 9"/>
             <path d="M15.6 17h4.8"/>
+        }
+        .into_any(),
+        IconName::User => view! {
+            <circle cx="12" cy="8" r="4"/>
+            <path d="M4 21c0-4 3.5-6.5 8-6.5s8 2.5 8 6.5"/>
         }
         .into_any(),
         IconName::Alert => view! {

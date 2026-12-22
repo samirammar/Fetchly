@@ -8,6 +8,7 @@ pub mod events;
 pub mod logging;
 pub mod paths;
 pub mod state;
+pub mod youtube_account;
 pub mod youtube_session;
 
 pub use state::{AppInitError, AppState};

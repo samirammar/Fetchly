@@ -94,7 +94,13 @@ The left sidebar (right side in Arabic RTL layout) has seven pages:
 | **Settings** (`#/settings`) | Configure YouTube account sign-in, folders, quality, concurrency, notifications, engines, language, theme |
 | **About** (`#/about`) | Versions, engine status, updates, diagnostics, logs, shortcuts, local docs |
 
-Navigation is instant and reload-free. The app also accepts hash links such
+Navigation is instant and reload-free. At the bottom of the sidebar, a YouTube
+account card shows either **Sign in with YouTube** when disconnected or, when
+signed in, the account's YouTube display name (with a generic "YouTube account"
+fallback if unavailable), connection status/time, and **Sign out**. Only the
+sanitized display name and non-secret connection state are stored locally; no
+Google email, channel handle, avatar, password, cookies, or tokens are
+stored or displayed. The app also accepts hash links such
 as `#/watch/<videoId>?list=<playlistId>` and `#/playlist/<playlistId>`; an
 unknown link falls back to Home. The Watch page also accepts the
 `#/watch?v=<videoId>` alias.
@@ -548,19 +554,26 @@ Saving shows a confirmation notice (and refreshes engine status).
   window; completion is detected only when that window returns to YouTube after
   the Google account flow, and the embed reloads automatically.
 - The account card notes that authorized private/authenticated content can be
-  viewed and downloaded like public content. **Disconnect account** marks the
-  account disconnected and clears the app WebView's local browsing data
-  (session cookies/cache). If clearing fails, a safe error is shown and you can
-  try again.
+  viewed and downloaded like public content. After sign-in, Fetchly fetches the
+  account's YouTube display name using only this app's own session cookies in
+  memory from YouTube's fixed account menu endpoint; the sidebar account card
+  shows that sanitized name (generic fallback if unavailable). **Disconnect
+  account** marks the account disconnected and clears the app WebView's local
+  browsing data (session cookies/cache). If clearing fails, a safe error is
+  shown and you can try again.
 - Fetchly never collects Google passwords and never imports external browser
   cookies. For authorized private downloads, the core reads this app's own
   YouTube WebView session and writes it only to a temporary `0600` cookie jar
   used via `--cookies <path>` for that local `yt-dlp` run, then deletes it
   immediately (including on failures); cookie values are never logged, stored
   in SQLite, displayed, or placed in process arguments. The non-secret connected
-  flag is stored in the local SQLite database; the session itself stays in the
-  WebView's restricted local data directory. If Google blocks embedded sign-in
-  on your platform, use **Open on YouTube**.
+  flag/time and sanitized YouTube display name are stored in the local SQLite
+  database; email addresses, channel handles, cookies, and tokens are never
+  stored there, and the session itself stays in the WebView's restricted local
+  data directory. The display-name request is a single timeout/redirect-bounded
+  HTTPS call to YouTube's own account menu endpoint; its cookies and response
+  are never logged. If Google blocks embedded sign-in on your platform, use
+  **Open on YouTube**.
 
 ### Downloads
 
@@ -753,17 +766,19 @@ Fetchly is designed to keep your data on your computer:
 
 - **No telemetry, no analytics, no crash reporting, no cloud sync, no remote
   logging, and no silent updates.** Optional YouTube sign-in is local and
-  enables authorized private content viewing/downloading; the sidebar note
-  summarizes the local-only privacy model and never-bypass policy. Update
-  checks contact GitHub Releases only (see Network below); nothing is installed
-  without your explicit approval.
+  enables authorized private content viewing/downloading; the sidebar account
+  card shows the signed-in account's YouTube display name plus connection
+  status/time and sign-in/sign-out controls, while the privacy and
+  never-bypass policy remains documented in Settings/About and
+  `docs/usage-policy.md`. Update checks contact GitHub Releases only (see
+  Network below); nothing is installed without your explicit approval.
 - **Local database:** settings, playlist metadata, download jobs, tracked
   temporary artifacts/output plans, the library index, and the non-secret
-  YouTube connection flag/timestamp are stored in `fetchly.db` under the Tauri
-  app data directory (for example
+  YouTube connection flag/timestamp plus sanitized account display name are
+  stored in `fetchly.db` under the Tauri app data directory (for example
   `~/.local/share/com.samirammar.fetchly/fetchly.db` on Linux; on Windows under
-  your app data directory for the same identifier). It contains no cookies,
-  tokens, passwords, or secrets.
+  your app data directory for the same identifier). It contains no email
+  addresses, channel handles, cookies, tokens, passwords, or secrets.
 - **Downloaded files:** saved in your chosen download folder (default
   `<user Downloads>/Fetchly`). Partial files (`.part`, fragments, metadata
   sidecars) are job-owned and cleaned on cancel/failure/retry/completion;
@@ -780,8 +795,11 @@ Fetchly is designed to keep your data on your computer:
   when you click **Copy diagnostics**. Fetchly never uploads it.
 - **Network:** YouTube (official embedded player and `i.ytimg.com` thumbnails
   displayed in the Watch UI), official Google/YouTube authentication pages in
-  the sign-in window when you choose to connect, `yt-dlp` requests to YouTube
-  for public and authorized authenticated content when you search/open/download
+  the sign-in window when you choose to connect, one authenticated HTTPS
+  request to YouTube's account menu endpoint using this app's own session
+  cookies in memory when fetching the account display name, `yt-dlp` requests
+  to YouTube for public and authorized authenticated content when you
+  search/open/download
   (plus, only when authenticated extraction requires it, `yt-dlp`'s download
   of its official hash-verified `yt-dlp/ejs` challenge-solver script from
   GitHub Releases, cached locally by `yt-dlp`), the browser opened by

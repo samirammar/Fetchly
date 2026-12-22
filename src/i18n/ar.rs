@@ -90,9 +90,13 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         // Shell and routing.
         ShellBrandHomeAria => "الصفحة الرئيسية لـ Fetchly",
         ShellPrimaryNavAria => "التنقل الرئيسي",
-        ShellSidebarNote => {
-            "مشغّل ومحمّل يوتيوب محلي فقط. بلا قياس استخدام. تسجيل الدخول الاختياري إلى YouTube يتيح المحتوى الخاص المصرّح به؛ ولا يتجاوز القيود أبدًا."
+        ShellSidebarAccountConnectedNote => {
+            "يمكنك مشاهدة وتنزيل المحتوى الخاص والمحتوى الذي يتطلب انتساب والمحتوى العام."
         }
+        ShellSidebarAccountSignedOutNote => {
+            "سجّل الدخول لمشاهدة وتنزيل المحتوى الخاص أو المحتوى الذي يتطلب انتساب."
+        }
+        ShellSidebarAccountSignOut => "تسجيل الخروج",
         ShellLoadingSettings => "جارٍ تحميل الإعدادات",
         ShellThemeGroupAria => "المظهر",
         ShellThemeSystem => "النظام",
@@ -643,7 +647,7 @@ pub(super) const fn text(key: MessageKey) -> &'static str {
         }
         SettingsYouTubeAccountActionErrorTitle => "فشل إجراء حساب YouTube",
         SettingsYouTubeAccountPrivacyNote => {
-            "تبقى بيانات الجلسة في تخزين WebView المحلي للتطبيق بأذونات مقيّدة. للتنزيلات المصرّح بها، يمرّر Fetchly جلسة YouTube الخاصة بهذا التطبيق فقط إلى عملية yt-dlp المحلية عبر ملف كوكيز خاص مؤقت يُحذف بعد كل مهمة؛ ولا يستورد كوكيز المتصفحات الخارجية ولا يسجّل البيانات أو يرسلها."
+            "تبقى بيانات الجلسة في تخزين WebView المحلي للتطبيق بأذونات مقيّدة. تعرض بطاقة الحساب اسم العرض الذي يعيده YouTube للحساب المسجّل؛ ولا يُخزَّن محليًا في SQLite سوى هذا الاسم وحالة الاتصال ووقت الاتصال. للتنزيلات المصرّح بها، يمرّر Fetchly جلسة YouTube الخاصة بهذا التطبيق فقط إلى عملية yt-dlp المحلية عبر ملف كوكيز خاص مؤقت يُحذف بعد كل مهمة؛ ولا يستورد كوكيز المتصفحات الخارجية ولا يخزّن أو يسجّل عناوين البريد الإلكتروني أو الكوكيز أو الرموز ولا يرسلها إلى أي مكان آخر."
         }
         WatchPrivateSignInHint => {
             "يبدو أن هذا الفيديو خاص. إذا كان حسابك يملكه أو تمت دعوتك لمشاهدته، فسجّل الدخول عبر YouTube لمشاهدته أو تنزيله."
@@ -1206,6 +1210,10 @@ pub(super) fn library_date(year: u32, month: u32, day: u32, time: Option<&str>) 
         Some(time) => format!("{date} · {time} UTC"),
         None => date,
     }
+}
+
+pub(super) fn sidebar_account_connected_since(date: &str) -> String {
+    format!("مسجّل الدخول منذ {date}")
 }
 
 pub(super) fn notification_download_started_body(title: &str) -> String {

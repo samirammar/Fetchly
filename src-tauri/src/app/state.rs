@@ -8,6 +8,7 @@ use tauri::{AppHandle, Manager, Runtime};
 
 use crate::app::events::{EventEmitter, TauriEventEmitter};
 use crate::app::paths::{AppPaths, PathError};
+use crate::app::youtube_account::TauriYouTubeAccountNameProvider;
 use crate::app::youtube_session::TauriYouTubeCookieProvider;
 use crate::database::{DatabaseError, initialize_app_database};
 use crate::repositories::SqliteSettingsRepository;
@@ -83,6 +84,9 @@ impl AppState {
         state
             .youtube_session()
             .install_cookie_provider(Arc::new(TauriYouTubeCookieProvider::new(app.clone())));
+        state.youtube_auth().install_account_name_provider(Arc::new(
+            TauriYouTubeAccountNameProvider::new(app.clone()),
+        ));
         Ok(state)
     }
 

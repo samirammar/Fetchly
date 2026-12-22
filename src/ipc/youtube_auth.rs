@@ -1,19 +1,22 @@
-//! Typed Tauri IPC wrappers and event subscription for YouTube auth (T-806).
+//! Typed Tauri IPC wrappers and event subscription for YouTube auth (T-806,
+//! D-071).
 //!
 //! Commands accept no arguments and return only the non-secret connection
-//! status DTO:
+//! status DTO (including the optional sanitized YouTube display name):
 //!
 //! - `youtube_auth_status`
 //! - `youtube_auth_connect`
 //! - `youtube_auth_disconnect`
+//! - `youtube_auth_refresh_account`
 //!
 //! The single event `youtube://auth` carries the updated status. No tokens,
-//! cookies, passwords, account identifiers, or URLs cross this boundary.
+//! cookies, passwords, email addresses, or URLs cross this boundary.
 
 #![allow(dead_code)]
 
 use fetchly_shared::{
     ApiError, ErrorCode, MAX_AUTH_TIMESTAMP_LEN, YouTubeAuthStateEvent, YouTubeAuthStatus,
+    is_valid_auth_account_name,
 };
 
 use super::invoke_json;
@@ -24,6 +27,8 @@ pub const COMMAND_YOUTUBE_AUTH_STATUS: &str = "youtube_auth_status";
 pub const COMMAND_YOUTUBE_AUTH_CONNECT: &str = "youtube_auth_connect";
 /// Tauri command name: clear local session data and disconnect.
 pub const COMMAND_YOUTUBE_AUTH_DISCONNECT: &str = "youtube_auth_disconnect";
+/// Tauri command name: fetch/persist the signed-in account display name.
+pub const COMMAND_YOUTUBE_AUTH_REFRESH_ACCOUNT: &str = "youtube_auth_refresh_account";
 
 /// Fetches the current persisted YouTube authentication status.
 pub async fn youtube_auth_status() -> Result<YouTubeAuthStatus, ApiError> {
@@ -40,6 +45,11 @@ pub async fn youtube_auth_disconnect() -> Result<YouTubeAuthStatus, ApiError> {
     invoke_json(COMMAND_YOUTUBE_AUTH_DISCONNECT, None).await
 }
 
+/// Fetches the signed-in account display name using the app's own session.
+pub async fn youtube_auth_refresh_account() -> Result<YouTubeAuthStatus, ApiError> {
+    invoke_json(COMMAND_YOUTUBE_AUTH_REFRESH_ACCOUNT, None).await
+}
+
 fn is_safe_timestamp(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= MAX_AUTH_TIMESTAMP_LEN
@@ -51,12 +61,19 @@ fn is_safe_timestamp(value: &str) -> bool {
 /// Pure validation of the auth status wire shape.
 pub fn valid_auth_status(status: &YouTubeAuthStatus) -> bool {
     if status.connected {
-        status
+        if !status
             .connected_at
             .as_deref()
             .is_some_and(is_safe_timestamp)
+        {
+            return false;
+        }
+        status
+            .account_name
+            .as_deref()
+            .is_none_or(is_valid_auth_account_name)
     } else {
-        status.connected_at.is_none()
+        status.connected_at.is_none() && status.account_name.is_none()
     }
 }
 
@@ -221,6 +238,10 @@ mod tests {
         assert_eq!(COMMAND_YOUTUBE_AUTH_STATUS, "youtube_auth_status");
         assert_eq!(COMMAND_YOUTUBE_AUTH_CONNECT, "youtube_auth_connect");
         assert_eq!(COMMAND_YOUTUBE_AUTH_DISCONNECT, "youtube_auth_disconnect");
+        assert_eq!(
+            COMMAND_YOUTUBE_AUTH_REFRESH_ACCOUNT,
+            "youtube_auth_refresh_account"
+        );
         assert_eq!(EVENT_YOUTUBE_AUTH_STATE, "youtube://auth");
     }
 
@@ -229,7 +250,8 @@ mod tests {
         let connected: YouTubeAuthStateEvent = decode_youtube_auth_event(json!({
             "status": {
                 "connected": true,
-                "connectedAt": "2026-12-22T14:00:00.000Z"
+                "connectedAt": "2026-12-22T14:00:00.000Z",
+                "accountName": "Sami Creator"
             }
         }))
         .unwrap();
@@ -238,6 +260,19 @@ mod tests {
             connected.status.connected_at.as_deref(),
             Some("2026-12-22T14:00:00.000Z")
         );
+        assert_eq!(
+            connected.status.account_name.as_deref(),
+            Some("Sami Creator")
+        );
+
+        let without_name = decode_youtube_auth_event(json!({
+            "status": {
+                "connected": true,
+                "connectedAt": "2026-12-22T14:00:00.000Z"
+            }
+        }))
+        .unwrap();
+        assert_eq!(without_name.status.account_name, None);
 
         let disconnected = decode_youtube_auth_event(json!({
             "status": { "connected": false }
@@ -252,8 +287,19 @@ mod tests {
             json!({}),
             json!({ "status": { "connected": true } }),
             json!({ "status": { "connected": false, "connectedAt": "2026-12-22T14:00:00.000Z" } }),
+            json!({ "status": { "connected": false, "accountName": "Sami" } }),
             json!({ "status": { "connected": true, "connectedAt": "bad\ntime" } }),
             json!({ "status": { "connected": true, "connectedAt": "x".repeat(65) } }),
+            json!({ "status": {
+                "connected": true,
+                "connectedAt": "2026-12-22T14:00:00.000Z",
+                "accountName": "bad\u{202E}name"
+            } }),
+            json!({ "status": {
+                "connected": true,
+                "connectedAt": "2026-12-22T14:00:00.000Z",
+                "accountName": "x".repeat(81)
+            } }),
             json!("not-an-object"),
         ] {
             assert!(decode_youtube_auth_event(bad).is_none());

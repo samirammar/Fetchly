@@ -101,11 +101,12 @@ Rules for new log statements:
 - Minimize absolute paths: log a stable category or relative identifier, not
   full user paths. (A few startup/diagnostic APIs expose paths to the UI by
   design; they are not logged.)
-- Never log cookies, tokens, API keys, session data, or stored setting values
-  (the optional YouTube sign-in session stays in the app WebView's local data
-  store; authorized private downloads may hand it to local `yt-dlp` only via a
-  temporary private cookie file that is deleted after the job and never
-  logged).
+- Never log cookies, tokens, API keys, session data, stored setting values,
+  account email addresses, or the YouTube account display name fetched for the
+  sidebar card (the optional YouTube sign-in session stays in the app WebView's
+  local data store; authorized private downloads may hand it to local `yt-dlp`
+  only via a temporary private cookie file that is deleted after the job and
+  never logged; the display-name lookup logs only safe error categories).
 - Never log raw `yt-dlp`/`FFmpeg` stderr in default/info logs. Raw stderr is
   never stored or returned; failures are classified into stable `ErrorCode`
   values and logged via the sanitized T-405 summary. If raw engine detail is

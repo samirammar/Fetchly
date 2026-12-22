@@ -1,14 +1,18 @@
 //! Application shell: top bar, responsive sidebar navigation, theme and
 //! language controls, and the active route outlet.
 
-use fetchly_shared::{Language, Theme};
+use fetchly_shared::{Language, Theme, YouTubeAuthStatus, is_valid_auth_account_name};
 use leptos::prelude::*;
 
 use crate::app::pages::RoutePages;
 use crate::app::router::{CurrentRoute, Route};
-use crate::components::{BrandMark, ErrorBanner, Icon, IconName, Spinner, SpinnerSize};
-use crate::i18n::{MessageKey, t};
+use crate::components::{
+    BrandMark, Button, ButtonSize, ButtonVariant, ErrorBanner, Icon, IconName, Spinner, SpinnerSize,
+};
+use crate::features::library::filter::download_date_label_in;
+use crate::i18n::{MessageKey, error_summary, sidebar_account_connected_since, t};
 use crate::state::settings::{SettingsStore, language_signal};
+use crate::state::youtube_auth::use_youtube_auth_store;
 
 const THEME_OPTIONS: [(Theme, MessageKey, IconName); 3] = [
     (
@@ -29,6 +33,246 @@ fn scroll_to_top() {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn scroll_to_top() {}
+
+/// Localized "signed in since …" label for the sidebar account card.
+///
+/// Returns `None` when the non-secret timestamp is missing or invalid.
+pub fn sidebar_account_connected_since_label(
+    language: Language,
+    connected_at: Option<&str>,
+) -> Option<String> {
+    let raw = connected_at?;
+    let date = download_date_label_in(language, raw)?;
+    Some(sidebar_account_connected_since(language, &date))
+}
+
+/// Title shown in the connected sidebar account card: the sanitized YouTube
+/// display name when present, otherwise the localized generic account label.
+pub fn sidebar_account_title(language: Language, status: &YouTubeAuthStatus) -> String {
+    if status.connected
+        && let Some(name) = status.account_name.as_deref()
+        && is_valid_auth_account_name(name)
+    {
+        return name.to_owned();
+    }
+    t(language, MessageKey::SettingsYouTubeAccountTitle).to_owned()
+}
+
+/// Responsive sidebar account card: shows the signed-in display name or
+/// connection status, non-secret connection time, and sign-in/sign-out actions
+/// instead of the old static sidebar note. No credentials or email addresses
+/// are handled here.
+#[component]
+fn SidebarAccount() -> impl IntoView {
+    let auth = use_youtube_auth_store();
+    let language = language_signal();
+
+    view! {
+        {move || {
+            let current_language = language.get();
+            let title = t(current_language, MessageKey::SettingsYouTubeAccountTitle);
+            if auth.loading().get() {
+                return view! {
+                    <section
+                        class="sidebar-account"
+                        data-youtube-auth="true"
+                        data-account-state="loading"
+                        aria-label=title
+                    >
+                        <div class="sidebar-account-loading" role="status" aria-live="polite">
+                            <Spinner size=SpinnerSize::Small/>
+                            <span>
+                                {t(current_language, MessageKey::SettingsYouTubeAccountLoading)}
+                            </span>
+                        </div>
+                    </section>
+                }
+                    .into_any();
+            }
+
+            let status = auth.status().get();
+            let connected = status.connected;
+            let pending = auth.pending().get();
+            let notice = auth.notice().get();
+            let error = auth.error().get();
+            let connected_since = connected
+                .then(|| {
+                    sidebar_account_connected_since_label(
+                        current_language,
+                        status.connected_at.as_deref(),
+                    )
+                })
+                .flatten();
+            let status_key = if connected {
+                MessageKey::SettingsYouTubeAccountConnected
+            } else {
+                MessageKey::SettingsYouTubeAccountDisconnected
+            };
+
+            if connected {
+                let display_title = sidebar_account_title(current_language, &status);
+                let disconnect = UnsyncCallback::<()>::new(move |()| {
+                    auth.disconnect();
+                });
+                view! {
+                    <section
+                        class="sidebar-account"
+                        data-youtube-auth="true"
+                        data-account-state="connected"
+                        data-connected="true"
+                        aria-label=title
+                    >
+                        <div class="sidebar-account-head">
+                            <span class="sidebar-account-avatar" aria-hidden="true">
+                                <Icon name=IconName::User/>
+                            </span>
+                            <div class="sidebar-account-identity">
+                                <p class="sidebar-account-title">{display_title}</p>
+                                <p class="sidebar-account-status">
+                                    {t(current_language, status_key)}
+                                </p>
+                            </div>
+                        </div>
+                        {connected_since
+                            .map(|label| {
+                                view! { <p class="sidebar-account-meta">{label}</p> }
+                            })}
+                        <p class="sidebar-account-note">
+                            {t(current_language, MessageKey::ShellSidebarAccountConnectedNote)}
+                        </p>
+                        {error
+                            .map(|error| {
+                                let message = error_summary(error.code, current_language);
+                                let dismiss = UnsyncCallback::<()>::new(move |()| {
+                                    auth.dismiss_error();
+                                });
+                                view! {
+                                    <div
+                                        class="sidebar-account-error"
+                                        role="alert"
+                                        data-error-code=error.code.message_key()
+                                    >
+                                        <p class="sidebar-account-error-title">
+                                            {t(
+                                                current_language,
+                                                MessageKey::SettingsYouTubeAccountActionErrorTitle,
+                                            )}
+                                        </p>
+                                        <p class="sidebar-account-error-text">{message}</p>
+                                        <Button
+                                            variant=ButtonVariant::Ghost
+                                            size=ButtonSize::Small
+                                            on_click=dismiss
+                                        >
+                                            {t(current_language, MessageKey::CommonDismiss)}
+                                        </Button>
+                                    </div>
+                                }
+                            })}
+                        <div class="sidebar-account-actions">
+                            <Button
+                                variant=ButtonVariant::Secondary
+                                size=ButtonSize::Small
+                                class="sidebar-account-signout"
+                                disabled=pending
+                                loading=pending
+                                on_click=disconnect
+                            >
+                                {t(current_language, MessageKey::ShellSidebarAccountSignOut)}
+                            </Button>
+                        </div>
+                    </section>
+                }
+                    .into_any()
+            } else {
+                let connect = UnsyncCallback::<()>::new(move |()| {
+                    auth.connect();
+                });
+                let sign_in_notice = notice.filter(|key| {
+                    matches!(
+                        key,
+                        MessageKey::SettingsYouTubeAccountOpened
+                            | MessageKey::SettingsYouTubeAccountNotCompleted
+                    )
+                });
+                view! {
+                    <section
+                        class="sidebar-account"
+                        data-youtube-auth="true"
+                        data-account-state="disconnected"
+                        data-connected="false"
+                        aria-label=title
+                    >
+                        <div class="sidebar-account-head">
+                            <span class="sidebar-account-avatar" aria-hidden="true">
+                                <Icon name=IconName::User/>
+                            </span>
+                            <div class="sidebar-account-identity">
+                                <p class="sidebar-account-title">{title}</p>
+                                <p class="sidebar-account-status">
+                                    {t(current_language, status_key)}
+                                </p>
+                            </div>
+                        </div>
+                        <p class="sidebar-account-note">
+                            {t(current_language, MessageKey::ShellSidebarAccountSignedOutNote)}
+                        </p>
+                        {sign_in_notice
+                            .map(|key| {
+                                view! {
+                                    <p class="sidebar-account-notice" role="status" aria-live="polite">
+                                        {t(current_language, key)}
+                                    </p>
+                                }
+                            })}
+                        {error
+                            .map(|error| {
+                                let message = error_summary(error.code, current_language);
+                                let dismiss = UnsyncCallback::<()>::new(move |()| {
+                                    auth.dismiss_error();
+                                });
+                                view! {
+                                    <div
+                                        class="sidebar-account-error"
+                                        role="alert"
+                                        data-error-code=error.code.message_key()
+                                    >
+                                        <p class="sidebar-account-error-title">
+                                            {t(
+                                                current_language,
+                                                MessageKey::SettingsYouTubeAccountActionErrorTitle,
+                                            )}
+                                        </p>
+                                        <p class="sidebar-account-error-text">{message}</p>
+                                        <Button
+                                            variant=ButtonVariant::Ghost
+                                            size=ButtonSize::Small
+                                            on_click=dismiss
+                                        >
+                                            {t(current_language, MessageKey::CommonDismiss)}
+                                        </Button>
+                                    </div>
+                                }
+                            })}
+                        <div class="sidebar-account-actions">
+                            <Button
+                                variant=ButtonVariant::Primary
+                                size=ButtonSize::Small
+                                class="sidebar-account-signin"
+                                disabled=pending
+                                loading=pending
+                                on_click=connect
+                            >
+                                {t(current_language, MessageKey::SettingsYouTubeAccountSignIn)}
+                            </Button>
+                        </div>
+                    </section>
+                }
+                    .into_any()
+            }
+        }}
+    }
+}
 
 /// Root layout of the application.
 #[component]
@@ -161,9 +405,7 @@ pub fn AppShell() -> impl IntoView {
                             .collect_view()}
                     </ul>
                 </nav>
-                <p class="sidebar-note">
-                    {move || t(language.get(), MessageKey::ShellSidebarNote)}
-                </p>
+                <SidebarAccount/>
             </aside>
 
             <div class="app-main">
@@ -208,5 +450,70 @@ pub fn AppShell() -> impl IntoView {
                 </main>
             </div>
         </div>
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sidebar_account_since_label_localizes_and_validates_timestamp() {
+        assert_eq!(
+            sidebar_account_connected_since_label(Language::En, Some("2026-12-22T14:00:00.000Z"))
+                .as_deref(),
+            Some("Signed in since Dec 22, 2026 · 14:00 UTC")
+        );
+        assert_eq!(
+            sidebar_account_connected_since_label(Language::Ar, Some("2026-12-22T14:00:00.000Z"))
+                .as_deref(),
+            Some("مسجّل الدخول منذ 22 ديسمبر 2026 · 14:00 UTC")
+        );
+        assert_eq!(
+            sidebar_account_connected_since_label(Language::En, None),
+            None
+        );
+        assert_eq!(
+            sidebar_account_connected_since_label(Language::Ar, Some("not-a-date")),
+            None
+        );
+    }
+
+    #[test]
+    fn sidebar_account_title_prefers_valid_display_name_and_falls_back() {
+        let connected_with_name = YouTubeAuthStatus {
+            connected: true,
+            connected_at: Some("2026-12-22T14:00:00.000Z".into()),
+            account_name: Some("Sami Creator".into()),
+        };
+        assert_eq!(
+            sidebar_account_title(Language::En, &connected_with_name),
+            "Sami Creator"
+        );
+        assert_eq!(
+            sidebar_account_title(Language::Ar, &connected_with_name),
+            "Sami Creator"
+        );
+
+        let connected_without_name = YouTubeAuthStatus {
+            account_name: None,
+            ..connected_with_name.clone()
+        };
+        assert_eq!(
+            sidebar_account_title(Language::En, &connected_without_name),
+            "YouTube account"
+        );
+        let connected_with_invalid_name = YouTubeAuthStatus {
+            account_name: Some("bad\u{202E}name".into()),
+            ..connected_with_name
+        };
+        assert_eq!(
+            sidebar_account_title(Language::Ar, &connected_with_invalid_name),
+            "حساب YouTube"
+        );
+        assert_eq!(
+            sidebar_account_title(Language::En, &YouTubeAuthStatus::default()),
+            "YouTube account"
+        );
     }
 }

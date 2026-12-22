@@ -199,6 +199,7 @@ pub fn run() {
             youtube_auth_commands::youtube_auth_status,
             youtube_auth_commands::youtube_auth_connect,
             youtube_auth_commands::youtube_auth_disconnect,
+            youtube_auth_commands::youtube_auth_refresh_account,
             downloads_commands::download_start_single,
             downloads_commands::downloads_list,
             downloads_commands::download_pause,

@@ -137,11 +137,14 @@ Download all `1.0.0` assets from
   missing), and an inline local `<video>` player streaming via the custom
   `fetchly-media://` protocol with HTTP Range support and keyboard controls.
 - **Settings:** optional **YouTube account** card (official Google/YouTube
-  sign-in window for authorized private viewing/downloading, disconnect clears
-  local browsing data), download folder picker/reset, default quality,
-  concurrency, notifications toggle, external yt-dlp/FFmpeg path overrides with
-  engine status and refresh, language (English/العربية), and theme
-  (System/Light/Dark). Changes apply live after saving.
+  sign-in window for authorized private/membership viewing/downloading,
+  disconnect clears local browsing data), sidebar account card with
+  sign-in/sign-out controls, the signed-in account's YouTube display name
+  (generic fallback), and connection time, download folder
+  picker/reset, default quality, concurrency, notifications toggle, external
+  yt-dlp/FFmpeg path overrides with engine status and refresh, language
+  (English/العربية), and theme (System/Light/Dark). Changes apply live after
+  saving.
 - **About & Diagnostics:** app/engine/system versions, sanitized copyable
   diagnostics report (no paths, usernames, URLs, titles, or tokens), **Open
   logs folder**, keyboard shortcut list, allowlisted local documentation
@@ -158,12 +161,16 @@ Download all `1.0.0` assets from
   desktop notifications when enabled and permitted.
 - **Privacy:** local-only SQLite storage, rotating sanitized local logs, no
   telemetry, no cloud sync, no remote logging. The optional YouTube sign-in
-  session stays only in the app's restricted local WebView data store. For
-  authorized private downloads, Fetchly may hand this app's own session to its
-  local `yt-dlp` process through a temporary `0600` cookie jar that is deleted
-  right after the job; it never imports external browser cookies, never logs
-  credentials/tokens, never stores cookies in SQLite, and never sends auth data
-  to project servers. Public content is tried without cookies first; only when
+  session stays only in the app's restricted local WebView data store. The
+  account card shows the signed-in account's YouTube display name, fetched
+  with the app's own session cookies in memory from YouTube's fixed account
+  menu endpoint; only that sanitized display name plus the connection
+  flag/time are stored in local SQLite (never email, channel handle, avatar,
+  cookies, or tokens). For authorized private downloads, Fetchly may hand this
+  app's own session to its local `yt-dlp` process through a temporary `0600`
+  cookie jar that is deleted right after the job; it never imports external
+  browser cookies, never logs credentials/tokens, never stores cookies in
+  SQLite, and never sends auth data to project servers. Public content is tried without cookies first; only when
   authenticated extraction is required may `yt-dlp` fetch its official
   hash-verified JavaScript challenge-solver component from `yt-dlp/ejs` GitHub
   Releases and cache it locally. Update checks contact only GitHub Releases
@@ -600,8 +607,11 @@ behavior, and local diagnostics collection are documented in
 copy a sanitized diagnostics report.
 
 All app data stays local: SQLite (`fetchly.db` under the app data directory)
-stores settings, playlist metadata, download jobs, and the library index. Network
-traffic comes from YouTube via the official embedded player / thumbnail images
+stores settings, playlist metadata, download jobs, the library index, and the
+non-secret YouTube connection flag/time plus sanitized account display name.
+Network traffic comes from YouTube via the official embedded player / thumbnail
+images, one authenticated account display-name request to YouTube's account
+menu endpoint using the app's own session cookies in memory when connected,
 and `yt-dlp` requests when you search, browse, or download, from the browser
 when you choose **Open on YouTube**, and from the built-in updater when it checks
 GitHub Releases over HTTPS on startup/manual request or downloads a signed

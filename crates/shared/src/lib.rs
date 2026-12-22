@@ -26,7 +26,10 @@ pub mod settings;
 pub mod update;
 
 pub use app::AppInfo;
-pub use auth::{MAX_AUTH_TIMESTAMP_LEN, YouTubeAuthStatus};
+pub use auth::{
+    MAX_AUTH_ACCOUNT_NAME_CHARS, MAX_AUTH_TIMESTAMP_LEN, YouTubeAuthStatus, is_bidi_control,
+    is_valid_auth_account_name,
+};
 pub use diagnostics::{DiagnosticsEngine, DiagnosticsInfo};
 pub use download::{
     DownloadJob, DownloadStage, DownloadStatus, PlannedItem, PlaylistPlan, PlaylistSkipReason,

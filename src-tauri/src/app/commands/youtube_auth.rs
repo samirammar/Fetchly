@@ -22,6 +22,8 @@ pub const COMMAND_YOUTUBE_AUTH_STATUS: &str = "youtube_auth_status";
 pub const COMMAND_YOUTUBE_AUTH_CONNECT: &str = "youtube_auth_connect";
 /// Tauri command name: clear local auth session and disconnect.
 pub const COMMAND_YOUTUBE_AUTH_DISCONNECT: &str = "youtube_auth_disconnect";
+/// Tauri command name: fetch/persist the signed-in account display name.
+pub const COMMAND_YOUTUBE_AUTH_REFRESH_ACCOUNT: &str = "youtube_auth_refresh_account";
 
 /// Maps auth-window errors to safe UI errors without paths or raw messages.
 pub fn map_auth_window_error(error: AuthWindowError) -> ApiError {
@@ -35,6 +37,19 @@ pub fn map_auth_window_error(error: AuthWindowError) -> ApiError {
 /// Reads the persisted YouTube authentication status.
 pub async fn youtube_auth_status_for(state: &AppState) -> Result<YouTubeAuthStatus, ApiError> {
     state.youtube_auth().status().await.map_err(ApiError::from)
+}
+
+/// Fetches the signed-in account display name using the app's own session.
+///
+/// Only safe status DTOs cross IPC; failures keep the generic account title.
+pub async fn youtube_auth_refresh_account_for(
+    state: &AppState,
+) -> Result<YouTubeAuthStatus, ApiError> {
+    state
+        .youtube_auth()
+        .refresh_account_name()
+        .await
+        .map_err(ApiError::from)
 }
 
 /// Opens the official YouTube sign-in window unless already connected.
@@ -100,6 +115,14 @@ pub async fn youtube_auth_disconnect(
     disconnect_youtube_auth(&app, state.inner()).await
 }
 
+/// Fetches and stores the signed-in account's YouTube display name.
+#[tauri::command]
+pub async fn youtube_auth_refresh_account(
+    state: State<'_, AppState>,
+) -> Result<YouTubeAuthStatus, ApiError> {
+    youtube_auth_refresh_account_for(state.inner()).await
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -107,6 +130,15 @@ mod tests {
 
     use super::*;
     use crate::app::events::NoopEventEmitter;
+    use crate::services::{AccountNameFuture, YouTubeAccountNameProvider};
+
+    struct FakeNameProvider;
+
+    impl YouTubeAccountNameProvider for FakeNameProvider {
+        fn fetch_account_name(&self) -> AccountNameFuture<'_> {
+            Box::pin(async { Ok(Some("  Sami Creator  ".into())) })
+        }
+    }
 
     struct FakeCleaner {
         fail: bool,
@@ -144,6 +176,28 @@ mod tests {
         assert_eq!(COMMAND_YOUTUBE_AUTH_STATUS, "youtube_auth_status");
         assert_eq!(COMMAND_YOUTUBE_AUTH_CONNECT, "youtube_auth_connect");
         assert_eq!(COMMAND_YOUTUBE_AUTH_DISCONNECT, "youtube_auth_disconnect");
+        assert_eq!(
+            COMMAND_YOUTUBE_AUTH_REFRESH_ACCOUNT,
+            "youtube_auth_refresh_account"
+        );
+    }
+
+    #[tokio::test]
+    async fn refresh_account_command_returns_sanitized_display_name_only_when_connected() {
+        let state = test_state().await;
+        state
+            .youtube_auth()
+            .install_account_name_provider(Arc::new(FakeNameProvider));
+        assert_eq!(
+            youtube_auth_refresh_account_for(&state).await.unwrap(),
+            YouTubeAuthStatus::default()
+        );
+        state.youtube_auth().mark_connected().await.unwrap();
+        let refreshed = youtube_auth_refresh_account_for(&state).await.unwrap();
+        assert!(refreshed.connected);
+        assert_eq!(refreshed.account_name.as_deref(), Some("Sami Creator"));
+        let serialized = serde_json::to_string(&refreshed).unwrap();
+        assert!(!serialized.to_ascii_lowercase().contains("email"));
     }
 
     #[tokio::test]

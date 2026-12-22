@@ -56,7 +56,10 @@ pub use updater::{
     check_for_update, install_update, map_update_info, sanitize_published_at,
     sanitize_release_notes, validate_version,
 };
-pub use youtube_auth::{YouTubeAuthError, YouTubeAuthService};
+pub use youtube_auth::{
+    AccountNameError, AccountNameFuture, YouTubeAccountNameProvider, YouTubeAuthError,
+    YouTubeAuthService, sanitize_account_name, status_from_record,
+};
 pub use youtube_session::{
     CookieJarError, SessionCookie, SessionFileError, TemporaryCookieFile, YouTubeCookieProvider,
     YouTubeSessionService, format_netscape_cookie_file, validate_cookie_file_path,

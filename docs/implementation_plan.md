@@ -27,6 +27,7 @@
 - Viewing through the official embedded player.
 - Public content available without signing in.
 - Authenticated access through official Google/YouTube sign-in to private, unlisted, channel-membership, or YouTube Premium content the signed-in user is explicitly authorized/entitled to access — both viewing and downloading (using only the app's own official session).
+- Sidebar YouTube account card showing sign-in/sign-out controls, connection status/time, and the signed-in account's sanitized YouTube display name (generic fallback; fetched with the app's own session in memory, no email/cookies/tokens stored or logged).
 - Downloading public content and authorized authenticated content through `yt-dlp` + muxing through `FFmpeg` (two external engines).
 - Arabic/English UI with RTL, light/dark/system themes.
 - Windows 10/11 and Linux (Ubuntu 22.04+ or equivalent).
@@ -53,7 +54,7 @@ A new user can — after installing `yt-dlp` and `FFmpeg` — paste a video or p
 | **D-006 Types** | Shared crate `crates/shared` (`fetchly-shared`) with serde only | Used by both UI and core; camelCase |
 | **D-007 Local media** | Custom Tauri protocol `fetchly-media://` serving only library records + Range | No public `asset:` protocol and no paths from the UI |
 | **D-008 Error handling** | Unified `ApiError` + `ErrorCode` with message keys, suggested action, and retryability metadata; unified T-405 stderr/exit/OS classifier with safe log summaries; initial EN/AR error catalog wired into download/watch/playlist/dialog/settings error rendering (T-602 finalizes the dictionary) | No raw stderr shown to users or written to logs; stable codes/keys preserved |
-| **D-009 Privacy** | Local data only, no telemetry or accounts, rotating local logs | No network except YouTube through the player and yt-dlp |
+| **D-009 Privacy** | Local data only, no telemetry or accounts, rotating local logs | No network except YouTube (official player, official authentication, yt-dlp, and one authenticated account display-name lookup using the app's own session) and GitHub Releases update checks |
 | **D-010 Initial release** | Windows + Linux; macOS and auto-update are Backlog | Minimum versions: Windows 10 1903+, Ubuntu 22.04+ |
 | **D-011 v2.0 scope** | Drop the multi-platform scope; YouTube only (playback + video/playlist download) | User request; old tasks deleted and replaced |
 | **D-012 Player origin** | T-003 embedded playback uses a postMessage-only bridge with strict CSP; production Linux `tauri://localhost` returns YouTube error 153. T-205 ships the production `YouTubePlayer` with `OriginPolicy` (origin param only for HTTP(S) origins; no spoofing) and an understandable error-153 state; the loopback-HTTP origin strategy was tracked as Open Decision #6 and is **resolved 2026-12-22** (`1.0.1`): Linux production builds serve embedded Trunk assets over a real loopback HTTP origin `http://127.0.0.1:<ephemeral port>` via `tauri-plugin-localhost` 2.4.0, passing the genuine origin with no spoofing and unchanged CSP (`v1.0.1` published 2026-12-22; packaged AppImage loopback HTTP server smoke passed, real packaged Linux WebView playback retest NOT RUN) | Dev WebKitGTK playback verified; origin passed only for HTTP(S) origins; no bypass; detailed findings in `docs/poc_report.md` §2, D-025, and `docs/PROGRESS.md` Open Decision #6 |
@@ -291,6 +292,7 @@ On startup: running ──► paused (reason: interrupted by app shutdown) — n
 | [T-805](tasks/phase-8-backlog/T-805-subtitles-download.md) | Subtitle Download & Sidecar Files | T-706 | 3–5 h |
 | [T-806](tasks/phase-8-backlog/T-806-authenticated-viewing.md) | Authenticated YouTube Viewing (View-Only Private Content) | T-104, T-105, T-206, T-405, T-705 | 6–10 h |
 | [T-807](tasks/phase-8-backlog/T-807-private-content-downloads.md) | Authenticated Private Content Downloads | T-806, T-202, T-203, T-302, T-303, T-402 | 6–10 h |
+| [T-808](tasks/phase-8-backlog/T-808-sidebar-account-card.md) | Sidebar Account Card (Sign In / Account Display Name / Sign Out) | T-806, T-807 | 1–3 h |
 
 ---
 
@@ -342,11 +344,12 @@ T-301 → T-302 → T-303 → T-304 → T-305 → T-306 → T-307 → T-308 → 
 | Area | Control | Task/Reference |
 |---|---|---|
 | No protection bypass | No DRM/paywall/geo/age/access-control bypass; official Google/YouTube authentication may authorize private/unlisted/account content viewing and downloads for content the user owns or is explicitly authorized to access; only the app's own session may be handed temporarily/securely to its local `yt-dlp` process for authorized jobs; never extract cookie/session data from external browsers/apps; clear message on rejection | T-202, T-405, T-705, T-806+ |
+| Account profile | Signed-in YouTube display name only (sanitized, ≤80 chars) fetched via one fixed HTTPS YouTube request using app-owned cookies in memory; email/channel handle/avatar/tokens never stored or logged; redirects refused, bounded timeout/size | T-806, T-808 (D-071) |
 | Safe external execution | Argument arrays only, no shell, `--ignore-config`, `--` before URLs, `stdin(null)`, timeout and cancellation | T-002, T-301, T-302 |
 | File access | No paths from the UI; path guard; media protocol serves only library records with Range | T-304, T-502, T-505 |
 | Tauri permissions | Least privilege, restricted `capabilities`, opener limited to allowed YouTube links only, dialog for pickers only | T-105, T-206, T-505, T-601 |
 | Viewing | Official player only, no ad blocking, CSP allows YouTube `frame-src` only | T-003, T-205 |
-| Data | Local SQLite only, no telemetry/accounts/API keys | T-103, T-605 |
+| Data | Local SQLite only, no telemetry/accounts/API keys; non-secret YouTube connection flag/time and sanitized display name only | T-103, T-605, T-808 |
 | Logs | Rotating local logs, sanitized of paths/secrets, no raw stderr shown to users | T-405, T-606 |
 | External links | Normalize and reject any non-YouTube host | T-201 |
 | Licenses | yt-dlp/FFmpeg not bundled; document licenses and compliance with YouTube terms | T-705 |

@@ -21,7 +21,9 @@ pub use downloads::{
 pub use library::{LibraryRepository, SqliteLibraryRepository};
 pub use playlists::{PlaylistRecord, PlaylistsRepository, SqlitePlaylistsRepository};
 pub use settings::{SettingsRepository, SqliteSettingsRepository};
-pub use youtube_auth::{YouTubeAuthRecord, get_youtube_auth, set_youtube_auth};
+pub use youtube_auth::{
+    YouTubeAuthRecord, get_youtube_auth, set_youtube_auth, set_youtube_auth_account_name,
+};
 
 use crate::database::DatabaseError;
 
