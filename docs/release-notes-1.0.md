@@ -1,5 +1,32 @@
 # Fetchly Release Notes (1.0.x)
 
+## 1.0.3 — Patch Release (2026-12-23)
+
+**Version:** `1.0.3` (all four workspace crates, `Cargo.lock`, and
+`src-tauri/tauri.conf.json`).
+
+**Status:** Release prep committed and tagged `v1.0.3` on 2026-12-23; GitHub
+Actions builds and publishes the signed Linux/Windows packages and
+`latest.json`.
+
+### Fixed
+
+- **Single-video download titles:** single-video jobs now fetch video metadata
+  through the configured `yt-dlp` before queueing (public-first with the
+  existing authorized-session retry) and persist the real title, channel, and
+  duration. The Downloads list and library show the title instead of the
+  YouTube video ID. Live, scheduled, unavailable, metadata-mismatched, and
+  metadata-failed starts are rejected safely before any job is created; the UI
+  IPC payload remains unchanged (`{videoIdOrUrl, preset}` only).
+
+### Testing
+
+- Offline verification: `cargo fmt --check`, workspace `cargo clippy`
+  (`--all-targets`), core 535 tests (368 unit + 167 integration), shared 43,
+  UI 276, fake-engine 39, WASM check, and `trunk build`.
+- Manual packaged Linux/Windows QA and the real installed-app update e2e
+  remain follow-up release checks.
+
 ## 1.0.2 — Patch Release (2026-12-23)
 
 **Version:** `1.0.2` (all four workspace crates, `Cargo.lock`, and

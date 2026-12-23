@@ -1,6 +1,6 @@
 [package]
 name = "fetchly"
-version = "1.0.2"
+version = "1.0.3"
 description = "Fetchly core application"
 authors = ["Fetchly contributors"]
 edition = "2024"
