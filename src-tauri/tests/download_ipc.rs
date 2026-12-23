@@ -18,8 +18,8 @@ use fetchly_lib::adapters::process_runner::{
 };
 use fetchly_lib::app::AppState;
 use fetchly_lib::app::commands::downloads::{
-    cancel_download, list_downloads, pause_download, resolve_single_video_id, resume_download,
-    retry_download, start_single_download, validate_job_id,
+    cancel_download, create_single_download_job, list_downloads, pause_download,
+    resolve_single_video_id, resume_download, retry_download, validate_job_id,
 };
 use fetchly_lib::app::events::{AppEvent, EventEmitter, EventError, NoopEventEmitter};
 use fetchly_lib::app::paths::AppPaths;
@@ -483,7 +483,7 @@ async fn start_list_and_events_flow_through_command_helpers_with_fake_engine() {
     h.runner.set_success(VIDEO_B);
     let out_dir = h.out_dir();
 
-    let job_a = start_single_download(&h.manager, VIDEO_A, "720p")
+    let job_a = create_single_download_job(&h.manager, VIDEO_A, "720p")
         .await
         .expect("start from bare video ID");
     assert!(Uuid::parse_str(&job_a.id).is_ok());
@@ -517,7 +517,7 @@ async fn start_list_and_events_flow_through_command_helpers_with_fake_engine() {
 
     // Supported URL (with playlist/tracking context ignored for a single video)
     // and audio-only preset.
-    let job_b = start_single_download(
+    let job_b = create_single_download_job(
         &h.manager,
         "https://www.youtube.com/watch?v=BBBBBBBBBBB&list=PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz&si=tracking",
         "audioM4a",
@@ -637,7 +637,7 @@ async fn invalid_start_inputs_and_job_ids_are_rejected_before_side_effects() {
             Some("preset: unknown quality preset"),
         ),
     ] {
-        let error = start_single_download(&h.manager, input, preset)
+        let error = create_single_download_job(&h.manager, input, preset)
             .await
             .expect_err("invalid start input must be rejected");
         assert_eq!(error.code, expected_code, "input: {input}");
@@ -702,7 +702,7 @@ async fn pause_resume_cancel_retry_and_invalid_transitions_work_through_helpers(
     // then resume to completion.
     let pause_pid_file = h.temp.path().join("pause.pid");
     h.runner.set_cancel_with_pid(VIDEO_A, &pause_pid_file);
-    let job_a = start_single_download(&h.manager, VIDEO_A, "720p")
+    let job_a = create_single_download_job(&h.manager, VIDEO_A, "720p")
         .await
         .expect("start pause job");
     wait_for_status(
@@ -781,7 +781,7 @@ async fn pause_resume_cancel_retry_and_invalid_transitions_work_through_helpers(
 
     // Starting the same video again is a safe duplicate error while the file
     // exists.
-    let duplicate = start_single_download(&h.manager, VIDEO_A, "best")
+    let duplicate = create_single_download_job(&h.manager, VIDEO_A, "best")
         .await
         .expect_err("completed video with existing file is a duplicate");
     assert_eq!(duplicate.code, ErrorCode::DuplicateDownload);
@@ -793,7 +793,7 @@ async fn pause_resume_cancel_retry_and_invalid_transitions_work_through_helpers(
 
     // Failed job -> retry -> success.
     h.runner.set_failure(VIDEO_B, "private");
-    let job_b = start_single_download(&h.manager, VIDEO_B, "480p")
+    let job_b = create_single_download_job(&h.manager, VIDEO_B, "480p")
         .await
         .expect("start failing job");
     let failed_b = wait_for_status(
@@ -825,7 +825,7 @@ async fn pause_resume_cancel_retry_and_invalid_transitions_work_through_helpers(
     // Canceled job -> cancel removes job-owned partials and can be retried.
     let cancel_pid_file = h.temp.path().join("cancel.pid");
     h.runner.set_cancel_with_pid(VIDEO_C, &cancel_pid_file);
-    let job_c = start_single_download(&h.manager, VIDEO_C, "360p")
+    let job_c = create_single_download_job(&h.manager, VIDEO_C, "360p")
         .await
         .expect("start cancel job");
     wait_for_status(
@@ -920,7 +920,7 @@ async fn app_state_settings_fake_engine_flow_completes_through_command_helpers()
         .await
         .expect("configure fake engine settings");
 
-    let job = start_single_download(
+    let job = create_single_download_job(
         state.downloads(),
         "https://youtu.be/jNQXAC9IVRw?si=tracking",
         "best",

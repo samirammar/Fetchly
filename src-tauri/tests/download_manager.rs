@@ -455,6 +455,7 @@ async fn create_job(
 }
 
 async fn wait_for_status(
+    events: &TestEmitter,
     manager: &DownloadManager,
     job_id: &str,
     expected: DownloadStatus,
@@ -463,12 +464,19 @@ async fn wait_for_status(
     let started = Instant::now();
     loop {
         let job = manager.get_job(job_id).await.expect("get job");
-        if job.status == expected {
+        let event_emitted = events
+            .state_events_for(job_id)
+            .iter()
+            .any(|event| event.job.status == expected);
+        // The row is persisted before observers/indexing finish and before
+        // the state event is emitted, so tests that inspect the event log must
+        // wait for both to avoid racing finalization.
+        if job.status == expected && event_emitted {
             return job;
         }
         if started.elapsed() > timeout {
             panic!(
-                "timed out waiting for {expected:?}; last status: {:?}",
+                "timed out waiting for {expected:?}; last status: {:?}, event emitted: {event_emitted}",
                 job.status
             );
         }
@@ -617,6 +625,7 @@ async fn creates_jobs_persists_queued_state_and_schedules_fifo_order() {
 
     for id in [&job_a.id, &job_b.id, &job_c.id] {
         wait_for_status(
+            &h.events,
             &h.manager,
             id,
             DownloadStatus::Completed,
@@ -670,6 +679,7 @@ async fn active_downloads_never_exceed_the_configured_concurrency_limit() {
     }
     for id in &ids {
         wait_for_status(
+            &h.events,
             &h.manager,
             id,
             DownloadStatus::Completed,
@@ -738,6 +748,7 @@ async fn pause_keeps_partial_files_and_resume_continues_to_completion() {
 
     let job = create_job(&h.manager, VIDEO_A, FormatPreset::P720, &dest).await;
     wait_for_status(
+        &h.events,
         &h.manager,
         &job.id,
         DownloadStatus::Running,
@@ -799,6 +810,7 @@ async fn pause_keeps_partial_files_and_resume_continues_to_completion() {
     assert_eq!(resumed.status, DownloadStatus::Queued);
     assert_eq!(resumed.started_at, paused.started_at);
     let completed = wait_for_status(
+        &h.events,
         &h.manager,
         &job.id,
         DownloadStatus::Completed,
@@ -845,6 +857,7 @@ async fn cancel_running_job_kills_process_removes_job_partials_and_is_idempotent
     h.runner.set_cancel_with_pid(VIDEO_A, &pid_file);
     let job = create_job(&h.manager, VIDEO_A, FormatPreset::P720, &dest).await;
     wait_for_status(
+        &h.events,
         &h.manager,
         &job.id,
         DownloadStatus::Running,
@@ -950,6 +963,7 @@ async fn cancel_from_queued_and_paused_states_removes_partial_files() {
     h.runner.set_scenario(VIDEO_A, "slow");
     let job_a = create_job(&h.manager, VIDEO_A, FormatPreset::P720, &dest).await;
     wait_for_status(
+        &h.events,
         &h.manager,
         &job_a.id,
         DownloadStatus::Running,
@@ -975,6 +989,7 @@ async fn cancel_from_queued_and_paused_states_removes_partial_files() {
     h.runner.set_cancel_with_pid(VIDEO_C, &pid_file_c);
     let job_c = create_job(&h.manager, VIDEO_C, FormatPreset::P720, &dest).await;
     wait_for_status(
+        &h.events,
         &h.manager,
         &job_c.id,
         DownloadStatus::Running,
@@ -1005,6 +1020,7 @@ async fn cancel_from_queued_and_paused_states_removes_partial_files() {
     );
 
     wait_for_status(
+        &h.events,
         &h.manager,
         &job_a.id,
         DownloadStatus::Completed,
@@ -1031,6 +1047,7 @@ async fn retry_is_bounded_and_recovers_failed_and_canceled_jobs() {
     h.runner.set_failure(VIDEO_A, "private");
     let job_f = create_job(&h.manager, VIDEO_A, FormatPreset::P720, &dest).await;
     let failed = wait_for_status(
+        &h.events,
         &h.manager,
         &job_f.id,
         DownloadStatus::Failed,
@@ -1054,6 +1071,7 @@ async fn retry_is_bounded_and_recovers_failed_and_canceled_jobs() {
     assert_eq!(retried.error_message, None);
     assert_eq!(retried.progress, None);
     let completed = wait_for_status(
+        &h.events,
         &h.manager,
         &job_f.id,
         DownloadStatus::Completed,
@@ -1084,6 +1102,7 @@ async fn retry_is_bounded_and_recovers_failed_and_canceled_jobs() {
     h.runner.set_failure(VIDEO_B, "network");
     let job_b = create_job(&h.manager, VIDEO_B, FormatPreset::P720, &dest).await;
     let failed_b = wait_for_status(
+        &h.events,
         &h.manager,
         &job_b.id,
         DownloadStatus::Failed,
@@ -1100,6 +1119,7 @@ async fn retry_is_bounded_and_recovers_failed_and_canceled_jobs() {
         assert_eq!(retried_b.status, DownloadStatus::Queued);
         assert_eq!(retried_b.retry_count, expected_retry_count);
         let failed_again = wait_for_status(
+            &h.events,
             &h.manager,
             &job_b.id,
             DownloadStatus::Failed,
@@ -1139,6 +1159,7 @@ async fn retry_is_bounded_and_recovers_failed_and_canceled_jobs() {
     h.runner.set_cancel_with_pid(VIDEO_C, &pid_file_c);
     let job_c = create_job(&h.manager, VIDEO_C, FormatPreset::P720, &dest).await;
     wait_for_status(
+        &h.events,
         &h.manager,
         &job_c.id,
         DownloadStatus::Running,
@@ -1162,6 +1183,7 @@ async fn retry_is_bounded_and_recovers_failed_and_canceled_jobs() {
     assert_eq!(retried_c.status, DownloadStatus::Queued);
     assert_eq!(retried_c.retry_count, 1);
     let completed_c = wait_for_status(
+        &h.events,
         &h.manager,
         &job_c.id,
         DownloadStatus::Completed,
@@ -1194,6 +1216,7 @@ async fn failed_job_does_not_stall_the_queue_and_errors_stay_safe() {
     let job_c = create_job(&h.manager, VIDEO_C, FormatPreset::P720, &dest).await;
 
     let failed = wait_for_status(
+        &h.events,
         &h.manager,
         &job_a.id,
         DownloadStatus::Failed,
@@ -1204,6 +1227,7 @@ async fn failed_job_does_not_stall_the_queue_and_errors_stay_safe() {
     assert_eq!(failed.error_message.as_deref(), Some("video_private"));
     assert_eq!(failed.file_path, None);
     wait_for_status(
+        &h.events,
         &h.manager,
         &job_b.id,
         DownloadStatus::Completed,
@@ -1211,6 +1235,7 @@ async fn failed_job_does_not_stall_the_queue_and_errors_stay_safe() {
     )
     .await;
     wait_for_status(
+        &h.events,
         &h.manager,
         &job_c.id,
         DownloadStatus::Completed,
@@ -1268,6 +1293,7 @@ async fn progress_is_throttled_persisted_and_emitted_with_safe_payloads() {
     assert_eq!(running.eta_seconds, Some(5));
 
     let completed = wait_for_status(
+        &h.events,
         &h.manager,
         &job.id,
         DownloadStatus::Completed,
@@ -1322,6 +1348,7 @@ async fn shutdown_pauses_active_jobs_and_terminates_processes_without_auto_start
 
     let job_a = create_job(&h.manager, VIDEO_A, FormatPreset::P720, &dest).await;
     wait_for_status(
+        &h.events,
         &h.manager,
         &job_a.id,
         DownloadStatus::Running,
@@ -1459,6 +1486,7 @@ async fn manager_does_not_auto_start_persisted_jobs_until_explicit_resume() {
     let resumed = manager.resume(&job.id).await.expect("explicit resume");
     assert_eq!(resumed.status, DownloadStatus::Queued);
     let completed = wait_for_status(
+        &events,
         &manager,
         &job.id,
         DownloadStatus::Completed,
@@ -1562,6 +1590,7 @@ async fn uses_effective_download_root_when_dest_dir_is_omitted_and_creates_it_la
     h.runner.set_scenario(VIDEO_HOLD, "slow");
     let hold_job = create_job(&h.manager, VIDEO_HOLD, FormatPreset::P720, &hold_dest).await;
     wait_for_status(
+        &h.events,
         &h.manager,
         &hold_job.id,
         DownloadStatus::Running,
@@ -1586,6 +1615,7 @@ async fn uses_effective_download_root_when_dest_dir_is_omitted_and_creates_it_la
         "default download root must not be created eagerly at job creation"
     );
     wait_for_status(
+        &h.events,
         &h.manager,
         &job_a.id,
         DownloadStatus::Completed,
@@ -1614,6 +1644,7 @@ async fn uses_effective_download_root_when_dest_dir_is_omitted_and_creates_it_la
         Some(custom_dir.to_string_lossy().as_ref())
     );
     wait_for_status(
+        &h.events,
         &h.manager,
         &job_b.id,
         DownloadStatus::Completed,
@@ -1669,6 +1700,7 @@ async fn completed_jobs_reject_invalid_actions_and_missing_job_returns_not_found
     h.runner.set_success(VIDEO_A);
     let job = create_job(&h.manager, VIDEO_A, FormatPreset::P720, &dest).await;
     wait_for_status(
+        &h.events,
         &h.manager,
         &job.id,
         DownloadStatus::Completed,
@@ -1750,6 +1782,7 @@ async fn missing_yt_dlp_fails_job_with_safe_code_without_spawning_engine() {
         .await
         .expect("create job");
     let failed = wait_for_status(
+        &events,
         &manager,
         &job.id,
         DownloadStatus::Failed,

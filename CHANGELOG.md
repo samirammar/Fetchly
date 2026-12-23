@@ -9,6 +9,18 @@ fixing two Linux packaging defects reported from the published v1.0.0 packages
 (`v1.0.1` GitHub Release published 2026-12-22). The repository was developed at
 pre-release version `0.1.0` and advanced to `1.0.0` in T-706.
 
+## Unreleased
+
+### Fixed
+
+- **Single-video download titles:** single-video jobs now fetch video metadata
+  through the configured `yt-dlp` before queueing (public-first with the
+  existing authorized-session retry) and persist the real title, channel, and
+  duration, so the Downloads list and library show the title instead of the
+  YouTube video ID. Live, scheduled, unavailable, metadata-mismatched, and
+  metadata-failed starts are rejected safely before any job is created; the UI
+  IPC payload remains unchanged (`{videoIdOrUrl, preset}` only).
+
 ## 1.0.2 — 2026-12-23 (patch release)
 
 ### Changed

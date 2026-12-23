@@ -35,7 +35,8 @@ use fetchly_lib::adapters::process_runner::{
     StreamingProcessRunner, TokioProcessRunner,
 };
 use fetchly_lib::app::commands::downloads::{
-    cancel_download, pause_download, resume_download, retry_download, start_single_download,
+    cancel_download, create_single_download_job, pause_download, resume_download, retry_download,
+    start_single_download,
 };
 use fetchly_lib::app::commands::library::{delete_library_item, list_library};
 use fetchly_lib::app::commands::system::{
@@ -773,7 +774,7 @@ async fn single_download_library_media_streaming_and_delete_flow() {
     let root = temp.path().join("media-root");
     configure_fake_engine(&state, &root).await;
 
-    let job = start_single_download(
+    let job = create_single_download_job(
         state.downloads(),
         "https://www.youtube.com/watch?v=AAAAAAAAAAA&list=PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz&si=tracking",
         "720p",
@@ -1083,7 +1084,7 @@ async fn pause_resume_and_cancel_flows_through_download_command_helpers() {
     // Pause keeps the job-owned `.part`; resume continues to completion.
     let pause_pid_file = h.temp.path().join("pause.pid");
     h.runner.set_cancel_with_pid(VIDEO_A, &pause_pid_file);
-    let job = start_single_download(&h.manager, "https://youtu.be/AAAAAAAAAAA", "720p")
+    let job = create_single_download_job(&h.manager, "https://youtu.be/AAAAAAAAAAA", "720p")
         .await
         .expect("start pausable job");
     wait_for_job(
@@ -1186,7 +1187,7 @@ async fn pause_resume_and_cancel_flows_through_download_command_helpers() {
 
     let cancel_pid_file = h.temp.path().join("cancel.pid");
     h.runner.set_cancel_with_pid(VIDEO_B, &cancel_pid_file);
-    let job_b = start_single_download(&h.manager, VIDEO_B, "1080p")
+    let job_b = create_single_download_job(&h.manager, VIDEO_B, "1080p")
         .await
         .expect("start cancelable job");
     wait_for_job(
@@ -1346,7 +1347,7 @@ async fn settings_update_persists_and_drives_engines_notifications_and_paths() {
     assert!(disabled_decision.system.is_none());
 
     // Download root follows the updated setting.
-    let job_a = start_single_download(state.downloads(), VIDEO_A, "720p")
+    let job_a = create_single_download_job(state.downloads(), VIDEO_A, "720p")
         .await
         .expect("start in root a");
     let completed_a = wait_for_job(
@@ -1436,7 +1437,7 @@ async fn settings_update_persists_and_drives_engines_notifications_and_paths() {
     assert_eq!(enabled_decision.toasts.len(), 1);
     assert!(enabled_decision.system.is_some());
 
-    let job_b = start_single_download(restarted.downloads(), VIDEO_B, "480p")
+    let job_b = create_single_download_job(restarted.downloads(), VIDEO_B, "480p")
         .await
         .expect("start in root b");
     let completed_b = wait_for_job(
@@ -1491,7 +1492,7 @@ async fn missing_engines_fail_safely_and_audio_only_works_without_ffmpeg() {
     assert!(!status_json.contains("missing-yt-dlp"));
     assert!(!status_json.contains("missing-ffmpeg"));
 
-    let job = start_single_download(state.downloads(), VIDEO_A, "720p")
+    let job = create_single_download_job(state.downloads(), VIDEO_A, "720p")
         .await
         .expect("create job even while engine is missing");
     assert_eq!(job.status, DownloadStatus::Queued);
@@ -1543,7 +1544,7 @@ async fn missing_engines_fail_safely_and_audio_only_works_without_ffmpeg() {
     assert_eq!(refreshed.yt_dlp.state, EngineState::Available);
     assert_eq!(refreshed.ffmpeg.state, EngineState::Missing);
 
-    let video_job = start_single_download(state.downloads(), VIDEO_B, "480p")
+    let video_job = create_single_download_job(state.downloads(), VIDEO_B, "480p")
         .await
         .expect("start video job with missing ffmpeg");
     let video_failed = wait_for_job(
@@ -1560,7 +1561,7 @@ async fn missing_engines_fail_safely_and_audio_only_works_without_ffmpeg() {
     );
     assert_eq!(video_failed.file_path, None);
 
-    let audio_job = start_single_download(state.downloads(), VIDEO_C, "audioM4a")
+    let audio_job = create_single_download_job(state.downloads(), VIDEO_C, "audioM4a")
         .await
         .expect("start audio-only job without ffmpeg");
     assert_eq!(audio_job.preset, FormatPreset::AudioM4a);
@@ -1582,6 +1583,103 @@ async fn missing_engines_fail_safely_and_audio_only_works_without_ffmpeg() {
         sample_mp4()
     );
     assert!(part_files_in(&root).is_empty());
+
+    state.downloads().shutdown().await;
+    state.pool().close().await;
+}
+
+#[tokio::test]
+async fn single_download_resolves_real_title_and_metadata_before_queueing() {
+    let temp = TempDir::new("single-title-metadata");
+    let (state, _emitter) = initialized_state(&temp).await;
+    let root = temp.path().join("single-title-root");
+    configure_fake_engine(&state, &root).await;
+
+    let job = start_single_download(
+        &state,
+        "https://www.youtube.com/watch?v=AAAAAAAAAAA&si=tracking",
+        "720p",
+    )
+    .await
+    .expect("start single download with metadata preflight");
+    assert_eq!(job.video_id, VIDEO_A);
+    assert_eq!(job.title, "Me at the zoo");
+    assert_eq!(job.channel.as_deref(), Some("jawed"));
+    assert_eq!(job.duration_seconds, Some(19));
+    assert_eq!(job.playlist_id, None);
+    assert_eq!(job.playlist_index, None);
+    assert_eq!(job.status, DownloadStatus::Queued);
+
+    let listed = state.downloads().list_jobs().await.expect("list jobs");
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, job.id);
+    assert_eq!(listed[0].title, "Me at the zoo");
+    assert_eq!(listed[0].channel.as_deref(), Some("jawed"));
+    assert_eq!(listed[0].duration_seconds, Some(19));
+
+    let completed = wait_for_job(
+        state.downloads(),
+        &job.id,
+        DownloadStatus::Completed,
+        Duration::from_secs(20),
+    )
+    .await;
+    let final_path = expected_final_path(&root, VIDEO_A);
+    assert_eq!(
+        completed.file_path.as_deref(),
+        Some(final_path.to_string_lossy().as_ref())
+    );
+    assert!(final_path.is_file());
+
+    wait_for_library(&state, 1, Duration::from_secs(5)).await;
+    let items = state
+        .library()
+        .list(None, None)
+        .await
+        .expect("list library");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].video_id, VIDEO_A);
+    assert_eq!(items[0].title, "Me at the zoo");
+    assert_eq!(items[0].channel.as_deref(), Some("jawed"));
+    assert_eq!(items[0].duration_seconds, Some(19));
+    let searched = state
+        .library()
+        .list(Some("zoo"), None)
+        .await
+        .expect("search library by real title");
+    assert_eq!(searched.len(), 1);
+    assert_eq!(searched[0].id, items[0].id);
+
+    state.downloads().shutdown().await;
+    state.pool().close().await;
+}
+
+#[tokio::test]
+async fn single_download_metadata_preflight_fails_safely_without_creating_jobs() {
+    let temp = TempDir::new("single-title-preflight-failure");
+    let (state, _emitter) = initialized_state(&temp).await;
+    let root = temp.path().join("preflight-root");
+    let missing_yt_dlp = temp.path().join("missing-yt-dlp");
+    apply_settings_patch(
+        &state,
+        &SettingsPatch {
+            yt_dlp_path: Some(Some(missing_yt_dlp.to_string_lossy().into_owned())),
+            download_dir: Some(Some(root.to_string_lossy().into_owned())),
+            ..SettingsPatch::default()
+        },
+    )
+    .await
+    .expect("configure missing yt-dlp");
+
+    let error = start_single_download(&state, VIDEO_A, "720p")
+        .await
+        .expect_err("metadata preflight must fail when yt-dlp is missing");
+    assert_eq!(error.code, ErrorCode::EngineNotInstalled);
+    assert_eq!(error.details, None);
+    let serialized = serde_json::to_string(&error).expect("serialize error");
+    assert!(!serialized.contains("missing-yt-dlp"));
+    assert!(state.downloads().list_jobs().await.unwrap().is_empty());
+    assert!(!root.exists());
 
     state.downloads().shutdown().await;
     state.pool().close().await;

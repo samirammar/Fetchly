@@ -616,6 +616,39 @@ async fn wait_for_jobs(
     }
 }
 
+async fn wait_for_terminal_state_events(
+    events: &TestEmitter,
+    job_ids: &HashSet<String>,
+    timeout: Duration,
+) {
+    let started = Instant::now();
+    loop {
+        let mut terminal: HashSet<String> = HashSet::new();
+        for event in events.state_events() {
+            if !job_ids.contains(&event.job.id) {
+                continue;
+            }
+            if matches!(
+                event.job.status,
+                DownloadStatus::Completed | DownloadStatus::Failed | DownloadStatus::Canceled
+            ) {
+                terminal.insert(event.job.id);
+            }
+        }
+        if terminal.len() == job_ids.len() {
+            return;
+        }
+        if started.elapsed() > timeout {
+            panic!(
+                "timed out waiting for terminal state events; saw {} of {}",
+                terminal.len(),
+                job_ids.len()
+            );
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 async fn wait_for_status(
     manager: &DownloadManager,
     job_id: &str,
@@ -1742,6 +1775,10 @@ async fn playlist_jobs_honor_the_global_concurrency_limit_from_settings() {
         )
         .await;
         let job_ids: HashSet<String> = jobs.iter().map(|job| job.id.clone()).collect();
+        // The DB row is persisted before the completed state event is emitted
+        // (after library indexing), so wait for the terminal events before
+        // reconstructing the active set from the event log.
+        wait_for_terminal_state_events(&h.events, &job_ids, Duration::from_secs(5)).await;
 
         let mut active: HashSet<String> = HashSet::new();
         let mut max_active = 0usize;

@@ -10,18 +10,25 @@
 //! Tauri argument names are camelCase on the wire (Tauri's default for
 //! snake_case Rust parameters): `videoIdOrUrl`, `preset`, and `jobId`.
 
+use std::sync::Arc;
+
 use fetchly_shared::media::is_valid_video_id;
 use fetchly_shared::{
     ApiError, DownloadJob, ErrorCode, FormatPreset, PlaylistInfo, PlaylistPlan, PlaylistSummary,
+    VideoInfo, VideoStatus,
 };
 use tauri::State;
 
+use crate::adapters::process_runner::TokioProcessRunner;
+use crate::adapters::youtube_metadata::YoutubeMetadataAdapter;
+use crate::app::commands::youtube::fetch_youtube_video_info_with_session;
 use crate::app::state::AppState;
-use crate::domain::youtube_url::parse_youtube_url;
+use crate::domain::youtube_url::{canonical_video_watch_url, parse_youtube_url};
 use crate::repositories::{
     DownloadsRepository, LibraryRepository, SqliteDownloadsRepository, SqliteLibraryRepository,
 };
 use crate::services::download_manager::{DownloadManager, NewDownloadJob};
+use crate::services::engine_manager::{EngineKind, resolve_engine_path};
 use crate::services::playlist_planner;
 
 /// Tauri command name: start a single-video download (`download_start_single`).
@@ -134,12 +141,106 @@ pub fn validate_job_id(job_id: &str) -> Result<(), ApiError> {
     }
 }
 
-/// Testable helper: validates the video ID/URL and preset wire value, then
-/// creates a single-video download job through the manager.
+/// Builds a validated single-video job input from pre-fetched metadata.
+///
+/// The metadata must describe the requested video and be available for v1
+/// download. Live streams, scheduled premieres, and unavailable/restricted
+/// videos are rejected with stable UI-safe codes before any job is created.
+/// Title, channel, and duration come from the core-managed engine metadata, so
+/// the UI never needs to send display fields and the Downloads/library views
+/// can show the real title instead of the video ID.
+fn single_download_job_from_metadata(
+    video_id: &str,
+    preset: FormatPreset,
+    info: &VideoInfo,
+) -> Result<NewDownloadJob, ApiError> {
+    if info.id != video_id {
+        tracing::warn!(
+            reason = "video_id_mismatch",
+            "single download metadata described a different video"
+        );
+        return Err(ApiError::new(ErrorCode::EngineParseError));
+    }
+    match info.status {
+        VideoStatus::Available => {}
+        VideoStatus::Live => {
+            tracing::warn!(reason = "live_video", "single download rejected live video");
+            return Err(ApiError::new(ErrorCode::LiveUnsupported)
+                .with_details("video: live streams cannot be downloaded in v1"));
+        }
+        VideoStatus::Scheduled => {
+            tracing::warn!(
+                reason = "scheduled_video",
+                "single download rejected scheduled premiere"
+            );
+            return Err(ApiError::new(ErrorCode::InvalidInput).with_details(
+                "video: scheduled premieres cannot be downloaded until they become available",
+            ));
+        }
+        VideoStatus::Unavailable => {
+            tracing::warn!(
+                reason = "unavailable_video",
+                "single download rejected unavailable video"
+            );
+            return Err(ApiError::new(ErrorCode::VideoUnavailable)
+                .with_details("video: video is unavailable"));
+        }
+    }
+    let mut input = NewDownloadJob::new(video_id, preset)
+        .with_title(info.title.clone())
+        .with_duration_seconds(info.duration_seconds);
+    if let Some(channel) = info
+        .channel
+        .as_deref()
+        .filter(|channel| !channel.is_empty())
+    {
+        input = input.with_channel(channel);
+    }
+    Ok(input)
+}
+
+/// Testable helper: validates the video ID/URL and preset wire value, resolves
+/// metadata through the configured `yt-dlp` engine (public-first with the
+/// app-owned session retry for authorized content), and creates a single-video
+/// download job with the real title/channel/duration populated.
 ///
 /// The job always uses the manager's effective download root from settings;
-/// the UI cannot pass paths, templates, or raw engine options.
+/// the UI cannot pass paths, templates, metadata fields, or raw engine options.
 pub async fn start_single_download(
+    state: &AppState,
+    video_id_or_url: &str,
+    preset: &str,
+) -> Result<DownloadJob, ApiError> {
+    let video_id = resolve_single_video_id(video_id_or_url)?;
+    let preset = parse_quality_preset(preset)?;
+    let settings = state.settings().load().await.map_err(ApiError::from)?;
+    let binary = resolve_engine_path(EngineKind::YtDlp, settings.yt_dlp_path.as_deref(), None)
+        .map_err(ApiError::from)?;
+    let adapter =
+        YoutubeMetadataAdapter::new(Arc::new(TokioProcessRunner::new())).with_binary(binary);
+    let canonical_url = canonical_video_watch_url(&video_id).map_err(ApiError::from)?;
+    let info = fetch_youtube_video_info_with_session(
+        &canonical_url,
+        &adapter,
+        Some(state.youtube_session().as_ref()),
+    )
+    .await?;
+    let input = single_download_job_from_metadata(&video_id, preset, &info)?;
+    state
+        .downloads()
+        .create_job(input)
+        .await
+        .map_err(ApiError::from)
+}
+
+/// Testable helper: validates the video ID/URL and preset wire value, then
+/// creates a single-video download job through the manager without metadata
+/// preflight.
+///
+/// Production starts go through [`start_single_download`] so the persisted job
+/// carries the real title and channel. This lower-level helper remains useful
+/// for isolated manager/command tests that exercise queue behavior directly.
+pub async fn create_single_download_job(
     downloads: &DownloadManager,
     video_id_or_url: &str,
     preset: &str,
@@ -417,7 +518,7 @@ pub async fn download_start_single(
     video_id_or_url: String,
     preset: String,
 ) -> Result<DownloadJob, ApiError> {
-    start_single_download(state.downloads(), &video_id_or_url, &preset).await
+    start_single_download(state.inner(), &video_id_or_url, &preset).await
 }
 
 /// Returns all persisted download job snapshots as the initial state when
@@ -723,7 +824,7 @@ mod tests {
         ];
 
         for (input, preset, expected_code) in cases {
-            let error = start_single_download(state.downloads(), input, preset)
+            let error = start_single_download(&state, input, preset)
                 .await
                 .unwrap_err();
             assert_eq!(
@@ -1096,5 +1197,79 @@ mod tests {
 
         assert!(list_downloads(state.downloads()).await.unwrap().is_empty());
         state.pool().close().await;
+    }
+
+    fn sample_video_info() -> VideoInfo {
+        VideoInfo {
+            id: "dQw4w9WgXcQ".to_owned(),
+            title: "Example video".to_owned(),
+            channel: Some("Example channel".to_owned()),
+            duration_seconds: Some(213),
+            thumbnail_url: Some("https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg".to_owned()),
+            status: VideoStatus::Available,
+            available_heights: vec![1080, 720],
+            audio_only_available: true,
+            requires_muxing: false,
+        }
+    }
+
+    #[test]
+    fn single_download_job_input_carries_metadata_and_rejects_unavailable_statuses() {
+        let info = sample_video_info();
+        let input =
+            single_download_job_from_metadata("dQw4w9WgXcQ", FormatPreset::P720, &info).unwrap();
+        assert_eq!(input.video_id, "dQw4w9WgXcQ");
+        assert_eq!(input.preset, FormatPreset::P720);
+        assert_eq!(input.title, "Example video");
+        assert_eq!(input.channel.as_deref(), Some("Example channel"));
+        assert_eq!(input.duration_seconds, Some(213));
+        assert_eq!(input.dest_dir, None);
+        assert_eq!(input.playlist_id, None);
+
+        let mut no_channel = sample_video_info();
+        no_channel.channel = Some(String::new());
+        let input =
+            single_download_job_from_metadata("dQw4w9WgXcQ", FormatPreset::AudioM4a, &no_channel)
+                .unwrap();
+        assert_eq!(input.channel, None);
+        assert_eq!(input.title, "Example video");
+
+        let mut mismatch = sample_video_info();
+        mismatch.id = "AAAAAAAAAAA".to_owned();
+        let error = single_download_job_from_metadata("dQw4w9WgXcQ", FormatPreset::P720, &mismatch)
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::EngineParseError);
+
+        let mut live = sample_video_info();
+        live.status = VideoStatus::Live;
+        let error = single_download_job_from_metadata("dQw4w9WgXcQ", FormatPreset::P720, &live)
+            .unwrap_err();
+        assert_eq!(error.code, ErrorCode::LiveUnsupported);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("video: live streams cannot be downloaded in v1")
+        );
+
+        let mut scheduled = sample_video_info();
+        scheduled.status = VideoStatus::Scheduled;
+        let error =
+            single_download_job_from_metadata("dQw4w9WgXcQ", FormatPreset::P720, &scheduled)
+                .unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidInput);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("video: scheduled premieres cannot be downloaded until they become available")
+        );
+
+        let mut unavailable = sample_video_info();
+        unavailable.status = VideoStatus::Unavailable;
+        let error =
+            single_download_job_from_metadata("dQw4w9WgXcQ", FormatPreset::P720, &unavailable)
+                .unwrap_err();
+        assert_eq!(error.code, ErrorCode::VideoUnavailable);
+        assert_eq!(
+            error.details.as_deref(),
+            Some("video: video is unavailable")
+        );
     }
 }

@@ -32,7 +32,7 @@ use fetchly_lib::adapters::process_runner::{
 };
 use fetchly_lib::app::AppState;
 use fetchly_lib::app::commands::downloads::{
-    cancel_download, list_downloads, retry_download, start_single_download,
+    cancel_download, create_single_download_job, list_downloads, retry_download,
 };
 use fetchly_lib::app::events::{AppEvent, EventEmitter, EventError};
 use fetchly_lib::app::paths::AppPaths;
@@ -626,7 +626,7 @@ async fn url_to_final_file_emits_live_events_and_persists_completion() {
     let out_dir = h.out_dir();
     h.runner.set_scenario(VIDEO_A, "slow");
 
-    let job = start_single_download(
+    let job = create_single_download_job(
         &h.manager,
         "https://www.youtube.com/watch?v=AAAAAAAAAAA&list=PLvCmem6scWG0upqSrDy1-vNXA7pxqKxnz&si=tracking",
         "720p",
@@ -779,7 +779,7 @@ async fn url_to_final_file_emits_live_events_and_persists_completion() {
 
     // Duplicate prevention blocks a new job for the same video while its
     // completed file still exists.
-    let duplicate = start_single_download(
+    let duplicate = create_single_download_job(
         &h.manager,
         "https://www.youtube.com/watch?v=AAAAAAAAAAA",
         "best",
@@ -805,7 +805,7 @@ async fn failure_is_persisted_safely_cleans_partials_and_retry_recovers() {
     // Failure path: click-from-watch URL → queued/running/failed, safe error
     // code persisted and emitted, no final file, no raw stderr.
     h.runner.set_failure(VIDEO_A, "private");
-    let job = start_single_download(
+    let job = create_single_download_job(
         &h.manager,
         "https://youtu.be/AAAAAAAAAAA?si=tracking",
         "480p",
@@ -918,7 +918,7 @@ async fn failure_is_persisted_safely_cleans_partials_and_retry_recovers() {
     // removes the job-owned `.part` file so no partial remains.
     let pid_file = h.temp.path().join("partial-failure.pid");
     h.runner.set_partial_exit_failure(VIDEO_B, &pid_file, 400);
-    let job_b = start_single_download(
+    let job_b = create_single_download_job(
         &h.manager,
         "https://www.youtube.com/watch?v=BBBBBBBBBBB",
         "360p",
@@ -1010,7 +1010,7 @@ async fn cancel_kills_process_tree_removes_job_partials_and_can_retry() {
 
     let pid_file = h.temp.path().join("cancel.pid");
     h.runner.set_cancel_with_pid(VIDEO_C, &pid_file);
-    let job = start_single_download(
+    let job = create_single_download_job(
         &h.manager,
         "https://www.youtube.com/watch?v=CCCCCCCCCCC&si=tracking",
         "1080p",
@@ -1144,7 +1144,7 @@ async fn duplicate_prevention_blocks_active_and_completed_but_allows_missing_fil
     let out_dir = h.out_dir();
     h.runner.set_scenario(VIDEO_D, "slow");
 
-    let first = start_single_download(
+    let first = create_single_download_job(
         &h.manager,
         "https://www.youtube.com/watch?v=DDDDDDDDDDD&si=tracking",
         "720p",
@@ -1153,7 +1153,7 @@ async fn duplicate_prevention_blocks_active_and_completed_but_allows_missing_fil
     .expect("start first job");
 
     // Active duplicate is rejected before a second row/event is created.
-    let active_duplicate = start_single_download(&h.manager, "DDDDDDDDDDD", "best")
+    let active_duplicate = create_single_download_job(&h.manager, "DDDDDDDDDDD", "best")
         .await
         .expect_err("active duplicate must be rejected");
     assert_eq!(active_duplicate.code, ErrorCode::DuplicateDownload);
@@ -1185,7 +1185,7 @@ async fn duplicate_prevention_blocks_active_and_completed_but_allows_missing_fil
     assert_final_file_verified(&out_dir, &final_path);
 
     // Completed duplicate with the file still on disk is rejected.
-    let completed_duplicate = start_single_download(
+    let completed_duplicate = create_single_download_job(
         &h.manager,
         "https://www.youtube.com/watch?v=DDDDDDDDDDD",
         "360p",
@@ -1203,7 +1203,7 @@ async fn duplicate_prevention_blocks_active_and_completed_but_allows_missing_fil
     // Removing the completed file allows a fresh re-download.
     fs::remove_file(&final_path).expect("remove completed file");
     h.runner.set_success(VIDEO_D);
-    let second = start_single_download(
+    let second = create_single_download_job(
         &h.manager,
         "https://www.youtube.com/watch?v=DDDDDDDDDDD",
         "360p",
@@ -1244,7 +1244,7 @@ async fn retries_are_bounded_and_persist_safe_failure_state() {
     let out_dir = h.out_dir();
     h.runner.set_failure(VIDEO_A, "network");
 
-    let job = start_single_download(
+    let job = create_single_download_job(
         &h.manager,
         "https://www.youtube.com/watch?v=AAAAAAAAAAA",
         "480p",
@@ -1368,7 +1368,7 @@ async fn completed_flow_persists_across_restart_without_auto_start() {
         .await
         .expect("configure fake engine settings");
 
-    let job = start_single_download(
+    let job = create_single_download_job(
         state.downloads(),
         "https://www.youtube.com/watch?v=AAAAAAAAAAA",
         "720p",
@@ -1439,7 +1439,7 @@ async fn completed_flow_persists_across_restart_without_auto_start() {
     );
     assert!(final_path.is_file());
 
-    let duplicate = start_single_download(
+    let duplicate = create_single_download_job(
         restarted.downloads(),
         "https://www.youtube.com/watch?v=AAAAAAAAAAA",
         "best",

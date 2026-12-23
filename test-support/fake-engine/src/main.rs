@@ -559,7 +559,29 @@ fn metadata_output(config: &Config) -> io::Result<String> {
             .trim_end()
             .to_owned());
     }
-    Ok(VIDEO_INFO_FIXTURE.trim_end().to_owned())
+    let Some(requested_id) = extract_video_id(url).filter(|id| id != "jNQXAC9IVRw") else {
+        return Ok(VIDEO_INFO_FIXTURE.trim_end().to_owned());
+    };
+    // Keep the fixture's formats/title behavior deterministic while reporting
+    // the requested video ID so adapter ID-match validation works for any
+    // test video ID (and keep the alternate video title consistent with the
+    // download-mode filename for `_OBlgSz8sSM`).
+    let mut value: serde_json::Value =
+        serde_json::from_str(VIDEO_INFO_FIXTURE).map_err(io::Error::other)?;
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| io::Error::other("video metadata fixture is not a JSON object"))?;
+    object.insert(
+        "id".to_owned(),
+        serde_json::Value::from(requested_id.clone()),
+    );
+    if requested_id == "_OBlgSz8sSM" {
+        object.insert(
+            "title".to_owned(),
+            serde_json::Value::from("Charlie bit my finger - again !"),
+        );
+    }
+    serde_json::to_string(&value).map_err(io::Error::other)
 }
 
 fn playlist_metadata_fixture(scenario: Scenario) -> &'static str {

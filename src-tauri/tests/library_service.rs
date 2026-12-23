@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use fetchly_lib::app::AppState;
-use fetchly_lib::app::commands::downloads::{start_playlist_download, start_single_download};
+use fetchly_lib::app::commands::downloads::{create_single_download_job, start_playlist_download};
 use fetchly_lib::app::commands::library::{
     COMMAND_LIBRARY_LIST, COMMAND_LIBRARY_REMOVE_RECORD, COMMAND_LIBRARY_VERIFY, list_library,
     remove_library_record, verify_library,
@@ -329,7 +329,7 @@ async fn single_download_completion_appears_once_in_library_with_verified_fields
     let root = temp.path().join("single-root");
     configure_fake_engine(&state, &root).await;
 
-    let job = start_single_download(
+    let job = create_single_download_job(
         state.downloads(),
         "https://www.youtube.com/watch?v=AAAAAAAAAAA",
         "720p",
@@ -530,7 +530,7 @@ async fn externally_deleted_file_becomes_missing_and_restores_on_verify() {
     let root = temp.path().join("missing-root");
     configure_fake_engine(&state, &root).await;
 
-    let job = start_single_download(state.downloads(), "BBBBBBBBBBB", "480p")
+    let job = create_single_download_job(state.downloads(), "BBBBBBBBBBB", "480p")
         .await
         .expect("start download");
     let completed = wait_for_job(
@@ -598,7 +598,7 @@ async fn restart_preserves_library_rows_and_repeated_completion_never_duplicates
     let root = temp.path().join("restart-root");
     configure_fake_engine(&state, &root).await;
 
-    let job = start_single_download(state.downloads(), "CCCCCCCCCCC", "360p")
+    let job = create_single_download_job(state.downloads(), "CCCCCCCCCCC", "360p")
         .await
         .expect("start download");
     let completed = wait_for_job(

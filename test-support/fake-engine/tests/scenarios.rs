@@ -539,7 +539,39 @@ fn metadata_modes_emit_fixture_json_for_video_playlist_and_search() {
     assert!(video.stderr.is_empty());
     let video_json: Value = serde_json::from_slice(&video.stdout).expect("video JSON");
     assert_eq!(video_json["id"], "jNQXAC9IVRw");
+    assert_eq!(video_json["title"], "Me at the zoo");
     assert!(!video_json["formats"].as_array().unwrap().is_empty());
+
+    // Single-video metadata reports the requested video ID so adapter ID-match
+    // validation works for arbitrary offline test IDs and keeps the alternate
+    // video title aligned with its download filename.
+    let arbitrary = run(&[
+        "--scenario",
+        "success",
+        "--dump-single-json",
+        "--no-playlist",
+        "--",
+        "https://www.youtube.com/watch?v=AAAAAAAAAAA",
+    ]);
+    assert!(arbitrary.status.success());
+    let arbitrary_json: Value = serde_json::from_slice(&arbitrary.stdout).expect("video JSON");
+    assert_eq!(arbitrary_json["id"], "AAAAAAAAAAA");
+    assert_eq!(arbitrary_json["title"], "Me at the zoo");
+    assert!(!arbitrary_json["formats"].as_array().unwrap().is_empty());
+
+    let alternate = run(&[
+        "--scenario",
+        "success",
+        "--dump-single-json",
+        "--no-playlist",
+        "--",
+        "https://www.youtube.com/watch?v=_OBlgSz8sSM",
+    ]);
+    assert!(alternate.status.success());
+    let alternate_json: Value =
+        serde_json::from_slice(&alternate.stdout).expect("alternate video JSON");
+    assert_eq!(alternate_json["id"], "_OBlgSz8sSM");
+    assert_eq!(alternate_json["title"], "Charlie bit my finger - again !");
 
     let playlist = run(&[
         "--scenario",

@@ -177,7 +177,10 @@ With `--dump-single-json`, the engine prints fixture JSON and exits `0`:
   (367 entries), `playlist-unavailable` → `playlist-with-unavailable.json`,
   `playlist-empty` → `playlist-empty.json`, `playlist-large` →
   `playlist-large.json`.
-- Any other URL (or no URL): `video-info.json`.
+- Any other URL (or no URL): `video-info.json`; the reported `id` is updated to the
+  requested 11-character video ID (defaulting to `jNQXAC9IVRw` when none is present), and
+  `_OBlgSz8sSM` uses its download-mode title (`Charlie bit my finger - again !`) so
+  metadata ID-match validation and filenames stay consistent for arbitrary offline test IDs.
 
 `failure` overrides metadata mode and prints the selected stderr sample with exit `1`;
 `cancel` with `--dump-single-json` waits silently until killed or `--duration-ms` elapses.
