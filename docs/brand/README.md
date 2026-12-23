@@ -21,7 +21,8 @@ sizes.
   with `cargo tauri icon docs/brand/fetchly-logo-1024.png`), including the
   live window/taskbar icon applied with `WebviewWindowBuilder::icon` from
   Tauri's bundled default window icon.
-- Shell top bar and About page: `BrandMark` in `src/components/icon.rs`.
+- Shell top bar (logo-only home link, accessible label kept) and About page:
+  `BrandMark` in `src/components/icon.rs`.
 - Startup splash: inline SVG in `index.html` and `splash.css`.
 
 When changing the mark, update the PhotoCraft master, re-export the PNG,

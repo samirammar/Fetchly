@@ -356,9 +356,9 @@ textarea:disabled {
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.25rem 0.45rem;
-  margin-inline-start: -0.45rem;
+  justify-content: center;
+  padding: 0.3rem;
+  margin-inline-start: -0.3rem;
   color: var(--text);
   text-decoration: none;
   border-radius: var(--radius-md);
@@ -371,10 +371,10 @@ textarea:disabled {
 }
 
 .brand-svg {
-  width: 2.15rem;
-  height: 2.15rem;
+  width: 2.5rem;
+  height: 2.5rem;
   flex-shrink: 0;
-  border-radius: 0.6rem;
+  border-radius: 0.7rem;
   filter: drop-shadow(0 6px 14px rgba(29, 78, 216, 0.34));
 }
 
@@ -383,12 +383,6 @@ textarea:disabled {
   height: 3.35rem;
   border-radius: 0.95rem;
   filter: drop-shadow(0 10px 22px rgba(29, 78, 216, 0.4));
-}
-
-.brand-name {
-  font-size: 1.22rem;
-  font-weight: 800;
-  letter-spacing: -0.02em;
 }
 
 .topbar-actions {

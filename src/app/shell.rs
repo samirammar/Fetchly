@@ -309,7 +309,6 @@ pub fn AppShell() -> impl IntoView {
                     aria-label=move || t(language.get(), MessageKey::ShellBrandHomeAria)
                 >
                     <BrandMark/>
-                    <span class="brand-name">"Fetchly"</span>
                 </a>
                 <div class="topbar-actions">
                     {move || {
