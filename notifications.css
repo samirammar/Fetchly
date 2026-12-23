@@ -33,9 +33,12 @@
   border-inline-start: 4px solid var(--accent);
   border-radius: var(--radius-md);
   background: var(--surface);
+  background: var(--surface-glass);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  backdrop-filter: blur(16px) saturate(140%);
   color: var(--text);
   box-shadow: var(--shadow-lg);
-  animation: toast-enter 160ms ease-out;
+  animation: toast-enter 180ms var(--ease-out);
 }
 
 .toast-info {

@@ -9,6 +9,46 @@ fixing two Linux packaging defects reported from the published v1.0.0 packages
 (`v1.0.1` GitHub Release published 2026-12-22). The repository was developed at
 pre-release version `0.1.0` and advanced to `1.0.0` in T-706.
 
+## Unreleased — Modern UI refresh, splash screen, and scroll fixes
+
+### Changed
+
+- **Modern visual refresh:** updated design tokens, surfaces, spacing, radii,
+  shadows, typography, and gradients across light/dark/system themes while
+  preserving WCAG AA/AA-UI contrast (verified for every text, accent, status,
+  focus, and interactive-border token pair in both themes). Added refined
+  buttons, form controls, cards, tabs/badges, dialogs with blurred backdrops,
+  progress bars, skeletons, empty states, toasts, sidebar navigation/account
+  card, and responsive RTL-safe layouts. No external assets, fonts, CDN
+  dependencies, inline styles, or CSP changes were introduced.
+- **Fixed app shell layout:** the top bar and sidebar now stay fixed while only
+  the main pane scrolls. The sidebar (including the YouTube account card) no
+  longer scrolls out of view, and the main pane keeps its own scroll position
+  during live progress/state updates, filtering, and list re-renders. Route
+  changes alone reset the main pane to the top.
+
+### Fixed
+
+- **Startup splash screen:** replaced the empty dark startup window with a
+  branded Fetchly splash (deep aurora background, gradient logo, sliding brand
+  wordmark, and animated loading ring) shown immediately from static HTML/CSS
+  with no inline styles. It fades out only after the app shell mounts and the
+  initial settings load completes (with a 6-second failsafe), and the native
+  window background now matches the splash to avoid any black flash.
+- **Mouse-wheel over scrollbars:** removed the nested scroll container and
+  `overscroll-behavior: contain` from the playlist entries list (which trapped
+  wheel input and broke scrolling in WebKitGTK/Linux) so playlists flow in the
+  single main pane. Added custom WebKit/WebView2 scrollbar rendering (WebKit's
+  own scrollbar path rather than the GTK overlay widget) with slim pill thumbs
+  and stable scrollbar gutters; wheel scrolling now works the same over page
+  content and over the scrollbar itself, in LTR and RTL.
+- **Disappearing list / unexpected jump to top:** the playlist list no longer
+  sits in a clipped nested scroller, keyed lists remain mounted during live
+  updates, and the sidebar/top bar remain visible while the main pane scrolls.
+  Live download progress and state events preserve the main pane scroll
+  position instead of resetting the view; only actual route changes scroll back
+  to the top.
+
 ## 1.0.1 — 2026-12-22 (published patch release)
 
 > **Release status:** **Published 2026-12-22** as GitHub Release

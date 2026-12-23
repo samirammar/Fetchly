@@ -4,10 +4,43 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#0b1020" />
     <title>Fetchly</title>
     <link data-trunk rel="css" href="styles.css" />
     <link data-trunk rel="css" href="notifications.css" />
+    <link data-trunk rel="css" href="splash.css" />
     <link data-trunk rel="rust" data-wasm-opt="z" />
   </head>
-  <body></body>
+  <body>
+    <div
+      id="splash-screen"
+      class="splash-screen"
+      role="status"
+      aria-live="polite"
+      aria-label="Loading Fetchly"
+    >
+      <div class="splash-aurora" aria-hidden="true"></div>
+      <div class="splash-grid" aria-hidden="true"></div>
+      <div class="splash-content">
+        <div class="splash-logo" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="76" height="76" focusable="false">
+            <defs>
+              <linearGradient id="fetchly-splash-gradient" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+                <stop offset="0" stop-color="#3b82f6"/>
+                <stop offset="0.55" stop-color="#6366f1"/>
+                <stop offset="1" stop-color="#a855f7"/>
+              </linearGradient>
+            </defs>
+            <rect x="4" y="4" width="56" height="56" rx="17" fill="url(#fetchly-splash-gradient)"/>
+            <path d="M25 18.5 46 32 25 45.5Z" fill="#ffffff"/>
+          </svg>
+        </div>
+        <p class="splash-brand">Fetchly</p>
+        <div class="splash-loader" aria-hidden="true">
+          <span class="splash-loader-ring"></span>
+        </div>
+      </div>
+    </div>
+    <div id="app-root"></div>
+  </body>
 </html>

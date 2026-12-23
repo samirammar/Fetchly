@@ -204,6 +204,19 @@ pub fn BrandMark() -> impl IntoView {
             aria-hidden="true"
             focusable="false"
         >
+            <defs>
+                <linearGradient
+                    id="fetchly-brand-gradient"
+                    x1="2"
+                    y1="2"
+                    x2="30"
+                    y2="30"
+                    gradientUnits="userSpaceOnUse"
+                >
+                    <stop offset="0" class="brand-stop-start"/>
+                    <stop offset="1" class="brand-stop-end"/>
+                </linearGradient>
+            </defs>
             <rect class="brand-bg" x="2" y="2" width="28" height="28" rx="8"/>
             <path class="brand-play" d="M12 9.5 22 16l-10 6.5z"/>
         </svg>

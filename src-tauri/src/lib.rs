@@ -193,7 +193,11 @@ pub fn run() {
             let mut window_builder =
                 WebviewWindowBuilder::new(app, loopback::MAIN_WINDOW_LABEL, window_url)
                     .title(loopback::MAIN_WINDOW_TITLE)
-                    .inner_size(loopback::MAIN_WINDOW_WIDTH, loopback::MAIN_WINDOW_HEIGHT);
+                    .inner_size(loopback::MAIN_WINDOW_WIDTH, loopback::MAIN_WINDOW_HEIGHT)
+                    // Match the branded splash background so the first native
+                    // paint never flashes plain black or white before the
+                    // frontend stylesheet and splash screen render.
+                    .background_color(tauri::window::Color(11, 16, 32, 255));
             if let Some(data_dir) = webview_data_dir {
                 window_builder = window_builder.data_directory(data_dir);
             }

@@ -4,6 +4,7 @@
 pub mod pages;
 pub mod router;
 pub mod shell;
+pub mod splash;
 pub mod theme;
 
 use leptos::prelude::*;
@@ -19,6 +20,15 @@ use shell::AppShell;
 pub fn App() -> impl IntoView {
     let settings = SettingsStore::new();
     settings.load();
+
+    // Keep the branded startup splash visible until the initial settings load
+    // settles so the first visible shell paint already uses the stored theme
+    // and language, then fade it out.
+    Effect::new(move |_| {
+        if !settings.loading().get() {
+            splash::dismiss_splash();
+        }
+    });
     provide_context(settings);
 
     // T-801: one non-blocking startup update check per app session. It only

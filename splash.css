@@ -1,0 +1,180 @@
+/* ==========================================================================
+   Fetchly branded splash screen.
+   Static, self-contained and CSP-safe (no inline styles, no external assets).
+   Shown immediately while the WASM bundle boots and initial settings load,
+   then faded out and removed by the application once the shell is ready.
+   ========================================================================== */
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+}
+
+#app-root {
+  min-height: 100vh;
+}
+
+.splash-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 38%, #16224a 0%, #0c1226 46%, #070b16 100%);
+  color: #f8fafc;
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 320ms ease,
+    visibility 320ms ease;
+}
+
+.splash-screen-leaving {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.splash-aurora {
+  position: absolute;
+  inset: -20%;
+  background:
+    radial-gradient(closest-side at 30% 34%, rgba(59, 130, 246, 0.34), transparent 72%),
+    radial-gradient(closest-side at 72% 66%, rgba(168, 85, 247, 0.28), transparent 72%),
+    radial-gradient(closest-side at 56% 88%, rgba(34, 211, 238, 0.16), transparent 70%);
+  filter: blur(18px);
+  animation: splash-aurora-drift 9s ease-in-out infinite alternate;
+}
+
+.splash-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(148, 163, 184, 0.07) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.07) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(circle at center, #000 0%, transparent 72%);
+  -webkit-mask-image: radial-gradient(circle at center, #000 0%, transparent 72%);
+}
+
+.splash-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.15rem;
+  padding: 1.5rem;
+  animation: splash-rise 480ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.splash-logo {
+  display: grid;
+  place-items: center;
+  width: 5.25rem;
+  height: 5.25rem;
+  border-radius: 1.7rem;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 22px 60px -18px rgba(56, 132, 255, 0.75),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  animation: splash-float 3.6s ease-in-out infinite;
+}
+
+.splash-logo svg {
+  display: block;
+  width: 3.75rem;
+  height: 3.75rem;
+  filter: drop-shadow(0 10px 22px rgba(79, 70, 229, 0.5));
+}
+
+.splash-brand {
+  margin: 0;
+  font-family:
+    system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    "Noto Sans", "Noto Sans Arabic", sans-serif;
+  font-size: 1.85rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: #f8fafc;
+}
+
+.splash-loader {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 2.35rem;
+  block-size: 2.35rem;
+}
+
+.splash-loader-ring {
+  display: block;
+  inline-size: 2.05rem;
+  block-size: 2.05rem;
+  border-radius: 50%;
+  border: 3px solid rgba(148, 163, 184, 0.24);
+  border-block-start-color: #60a5fa;
+  border-inline-end-color: #a78bfa;
+  box-shadow: 0 0 22px -6px rgba(96, 165, 250, 0.55);
+  animation: splash-spin 780ms linear infinite;
+}
+
+@keyframes splash-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes splash-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(-0.35rem);
+  }
+}
+
+@keyframes splash-aurora-drift {
+  from {
+    transform: translate3d(-2%, -1%, 0) scale(1);
+  }
+
+  to {
+    transform: translate3d(2%, 2%, 0) scale(1.06);
+  }
+}
+
+@keyframes splash-rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.6rem) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash-aurora,
+  .splash-content,
+  .splash-logo,
+  .splash-loader-ring {
+    animation: none;
+  }
+
+  .splash-screen {
+    transition-duration: 0.01ms;
+  }
+}

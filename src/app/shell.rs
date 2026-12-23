@@ -26,7 +26,16 @@ const THEME_OPTIONS: [(Theme, MessageKey, IconName); 3] = [
 
 #[cfg(target_arch = "wasm32")]
 fn scroll_to_top() {
-    if let Some(window) = web_sys::window() {
+    // The main pane is the single scroll container of the fixed app shell.
+    // Scroll only that pane (never the document) so the sidebar and top bar
+    // stay put and route changes start at the top without disturbing header
+    // or list scroll state during reactive updates.
+    if let Some(main) = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.get_element_by_id("app-main"))
+    {
+        main.set_scroll_top(0);
+    } else if let Some(window) = web_sys::window() {
         window.scroll_to_with_x_and_y(0.0, 0.0);
     }
 }
@@ -283,7 +292,9 @@ pub fn AppShell() -> impl IntoView {
     let current = route.signal();
     let language = language_signal();
 
-    // Move focus of the viewport back to the top when the route changes.
+    // Return the main scroll pane to the top only when the top-level route
+    // actually changes. Route-parameter updates (for example switching videos
+    // or playlist entries) and live data refreshes keep their scroll position.
     Effect::new(move |_| {
         let _ = current.get();
         scroll_to_top();
@@ -408,7 +419,7 @@ pub fn AppShell() -> impl IntoView {
                 <SidebarAccount/>
             </aside>
 
-            <div class="app-main">
+            <div class="app-main" id="app-main">
                 <main class="app-content" id="main-content" tabindex="-1">
                     {move || {
                         store
