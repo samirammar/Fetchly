@@ -5,9 +5,13 @@
 **Version:** `1.0.2` (all four workspace crates, `Cargo.lock`, and
 `src-tauri/tauri.conf.json`).
 
-**Status:** Release prep committed and tagged `v1.0.2` on 2026-12-23; GitHub
-Actions builds and publishes the signed Linux/Windows packages and
-`latest.json`.
+**Status:** **Published 2026-12-23** — GitHub Release
+[v1.0.2](https://github.com/samirammar/Fetchly/releases/tag/v1.0.2) (annotated
+tag `v1.0.2`, tag object `c5a98918…` → commit
+`81c2d6d5ab84f9604f405aa3a0241173a0002b37`) was built by release workflow run
+`51218809846` **success**; all nine signed assets and the live `latest.json`
+(version `1.0.2`) were published and verified. Windows installers remain
+unsigned Authenticode (SmartScreen warning expected).
 
 ### Highlights
 
@@ -36,6 +40,47 @@ Actions builds and publishes the signed Linux/Windows packages and
   `trunk build`.
 - Manual packaged Linux/Windows QA and the real installed-app update e2e
   remain follow-up release checks.
+
+### Published 1.0.2 artifacts (verified 2026-12-23)
+
+GitHub Release [v1.0.2](https://github.com/samirammar/Fetchly/releases/tag/v1.0.2)
+was published `2026-12-23T01:43:22Z` (not draft/prerelease; annotated tag
+`v1.0.2` tag object `c5a98918…` → commit
+`81c2d6d5ab84f9604f405aa3a0241173a0002b37`). Release workflow run
+`51218809846` completed **success** (Linux job on `ubuntu-22.04`, Windows job
+on `windows-latest`). All nine assets (download prefix
+`https://github.com/samirammar/Fetchly/releases/download/v1.0.2/`) were
+verified against the published release digests / downloads:
+
+| Asset | Bytes | SHA-256 |
+|---|---:|---|
+| `Fetchly_1.0.2_amd64.AppImage` | 87,652,856 | `76fade38b8d1018cf63295781f5fcc887d0778d4504f671e0b75b1700ba3a936` |
+| `Fetchly_1.0.2_amd64.AppImage.sig` | 436 | `9cc53f746131aea98e39e430170bad6ffc1a7ff0820fbd3e1e478292a985f002` |
+| `Fetchly_1.0.2_amd64.deb` | 9,676,902 | `9c5af1ec3c624a8ecaecacefc8ce24422a107c09a565f7fecbcf1a66594e3c85` |
+| `Fetchly_1.0.2_amd64.deb.sig` | 432 | `d9267e6a92128a5d4dca53e3625bc2f15d4d31bf9da3b9129a4c138c4358db2d` |
+| `Fetchly_1.0.2_x64-setup.exe` | 6,460,599 | `95329b4c95257aa5afddea9f222c89d0deb00bfce0b90c2fcc2021e5b1ca6f26` |
+| `Fetchly_1.0.2_x64-setup.exe.sig` | 436 | `c8b3662373dd3ee99d55f88d60723e6406787066827a475149b19dc497448fa2` |
+| `Fetchly_1.0.2_x64_en-US.msi` | 7,970,816 | `a88e052eb3eea87332201b5da88e6bbcb47ec35b431e25018a6d730b422e7474` |
+| `Fetchly_1.0.2_x64_en-US.msi.sig` | 436 | `294a84d2da9814257bfbf0d4d3c306a2af62662065fd61cf16518e835958790a` |
+| `latest.json` | 3,898 | `d464e1e8eac20fcd9a2742c249b88f9d84bab00a3bfcce79380ec0bdbc490ff1` |
+
+The live updater manifest at
+`https://github.com/samirammar/Fetchly/releases/latest/download/latest.json`
+now reports `version: "1.0.2"`, `pub_date: "2026-12-23T01:43:22.080Z"`, and
+all six platform entries (`linux-x86_64`, `linux-x86_64-appimage`,
+`linux-x86_64-deb`, `windows-x86_64`, `windows-x86_64-nsis`,
+`windows-x86_64-msi`) with signatures and GitHub asset URLs. Windows
+installers remain unsigned Authenticode (the `.sig` files sign updater
+artifacts only).
+
+### Remaining manual QA for 1.0.2 (NOT RUN)
+
+- Real packaged Linux/Windows manual QA, authenticated YouTube flows and
+  private/membership download retest with the real engines, and a real
+  installed-app update `1.0.0`/`1.0.1` → `1.0.2` via the live `latest.json`.
+- Clean-machine Windows 10/11 and Ubuntu 22.04/24.04 installed-package QA,
+  Windows WebView2 playback, and Windows Authenticode signing
+  decision/SmartScreen.
 
 ## 1.0.1 — Patch Release (2026-12-22; published)
 
@@ -337,27 +382,27 @@ scripts.
 
 ## Install
 
-Current published release: <https://github.com/samirammar/Fetchly/releases/tag/v1.0.1>
-(published `2026-12-22T13:51:00Z`, annotated tag `v1.0.1` → commit `d7564c34`;
+Current published release: <https://github.com/samirammar/Fetchly/releases/tag/v1.0.2>
+(published `2026-12-23T01:43:22Z`, annotated tag `v1.0.2` → commit `81c2d6d5`;
 download URL prefix
-`https://github.com/samirammar/Fetchly/releases/download/v1.0.1/`). All nine
-assets from release workflow run `51072104013` (**success**) were verified:
+`https://github.com/samirammar/Fetchly/releases/download/v1.0.2/`). All nine
+assets from release workflow run `51218809846` (**success**) were verified:
 
 | Asset | Bytes | SHA-256 |
 |---|---:|---|
-| `Fetchly_1.0.1_amd64.AppImage` | 87,431,672 | `6a205b72dfaa06fdb68f4801c6a13bf8ae7e333e24836848833e6574280c6a86` |
-| `Fetchly_1.0.1_amd64.AppImage.sig` | 436 | `9729ae9437ad2c932db73d26d933cce9ecd4a2ce8139fa058c44e3e2ed100dfe` |
-| `Fetchly_1.0.1_amd64.deb` | 9,434,988 | `c221f6d5da1febe2788ec5d0cc57341aed641eb3f044245a00daf20cdb0ec374` |
-| `Fetchly_1.0.1_amd64.deb.sig` | 432 | `be7873c4869b82f5de32af4995d593e7e054dfcc4664bf6e7224d4ea65e87306` |
-| `Fetchly_1.0.1_x64-setup.exe` | 6,410,279 | `3cbf428568a148541bf930ae086282eea6d8a9b4d3381bab4d4c500c5605392e` |
-| `Fetchly_1.0.1_x64-setup.exe.sig` | 436 | `5e3bd0ea27273adb8105b3d58b4e077ed8ef71b8ea2753723ea7d583e073d826` |
-| `Fetchly_1.0.1_x64_en-US.msi` | 7,888,896 | `f97f93ad741efcfa2ff8ec50d5c6295e8ea69b8862ff10cba488e845785d2500` |
-| `Fetchly_1.0.1_x64_en-US.msi.sig` | 436 | `f85815e2cb48ffbaa0e464017e9adc91eba8c8c1d2e9465f21ddace65ef5fca3` |
-| `latest.json` | 3,898 | `5230afc3f122642e6b75aa766fdcb25bbab00399ac1ed3df819f7cc0c7a826b1` |
+| `Fetchly_1.0.2_amd64.AppImage` | 87,652,856 | `76fade38b8d1018cf63295781f5fcc887d0778d4504f671e0b75b1700ba3a936` |
+| `Fetchly_1.0.2_amd64.AppImage.sig` | 436 | `9cc53f746131aea98e39e430170bad6ffc1a7ff0820fbd3e1e478292a985f002` |
+| `Fetchly_1.0.2_amd64.deb` | 9,676,902 | `9c5af1ec3c624a8ecaecacefc8ce24422a107c09a565f7fecbcf1a66594e3c85` |
+| `Fetchly_1.0.2_amd64.deb.sig` | 432 | `d9267e6a92128a5d4dca53e3625bc2f15d4d31bf9da3b9129a4c138c4358db2d` |
+| `Fetchly_1.0.2_x64-setup.exe` | 6,460,599 | `95329b4c95257aa5afddea9f222c89d0deb00bfce0b90c2fcc2021e5b1ca6f26` |
+| `Fetchly_1.0.2_x64-setup.exe.sig` | 436 | `c8b3662373dd3ee99d55f88d60723e6406787066827a475149b19dc497448fa2` |
+| `Fetchly_1.0.2_x64_en-US.msi` | 7,970,816 | `a88e052eb3eea87332201b5da88e6bbcb47ec35b431e25018a6d730b422e7474` |
+| `Fetchly_1.0.2_x64_en-US.msi.sig` | 436 | `294a84d2da9814257bfbf0d4d3c306a2af62662065fd61cf16518e835958790a` |
+| `latest.json` | 3,898 | `d464e1e8eac20fcd9a2742c249b88f9d84bab00a3bfcce79380ec0bdbc490ff1` |
 
 The live updater manifest at
 `https://github.com/samirammar/Fetchly/releases/latest/download/latest.json`
-reports `version: "1.0.1"`, `pub_date: "2026-12-22T13:57:03.833Z"`, and all
+reports `version: "1.0.2"`, `pub_date: "2026-12-23T01:43:22.080Z"`, and all
 six platform entries (`linux-x86_64`, `linux-x86_64-appimage`,
 `linux-x86_64-deb`, `windows-x86_64`, `windows-x86_64-nsis`,
 `windows-x86_64-msi`), each with a signature and GitHub asset URL. The `.sig`
@@ -365,7 +410,13 @@ files sign the updater artifacts; Windows executables/installers themselves
 have no Authenticode certificate signature. See
 [docs/updater.md](updater.md) for key/release policy.
 
-### Historical published `1.0.0` assets (superseded for Linux)
+### Historical published `1.0.1` assets (superseded for Linux)
+
+GitHub Release [v1.0.1](https://github.com/samirammar/Fetchly/releases/tag/v1.0.1)
+(commit `d7564c34`; release workflow run `51072104013` success) fixed the
+Linux loopback player origin (error 153) and AppImage engine environment.
+Per-asset checksums are recorded in the
+[1.0.1 release section](#published-101-artifacts-verified-2026-12-22).
 
 GitHub Release [v1.0.0](https://github.com/samirammar/Fetchly/releases/tag/v1.0.0)
 was published `2026-12-22T03:38:13Z` (annotated tag `v1.0.0` → `d17f6fe`) by

@@ -14,79 +14,84 @@ only when your signed-in account is entitled to access it.
 Built with **Tauri 2** (Rust core) + **Leptos 0.8** (CSR Rust/WASM) + **Trunk**
 + organized CSS + SQLite (`sqlx`). No Node.js, Vite, React, or Tailwind.
 
-> **Status:** **Fetchly `1.0.1` is the current published release (2026-12-22).**
+> **Status:** **Fetchly `1.0.2` is the current published release (2026-12-23).**
 > GitHub Release
-> [v1.0.1](https://github.com/samirammar/Fetchly/releases/tag/v1.0.1)
-> (published `2026-12-22T13:51:00Z`, not draft/prerelease; annotated tag
-> `v1.0.1` tag object `61780e4b…` → commit
-> `d7564c34cb6b0a4b94fcee4b835dab4ee256ed26`) was built by release workflow
-> run `51072104013` **success** (Linux on `ubuntu-22.04`, Windows on
+> [v1.0.2](https://github.com/samirammar/Fetchly/releases/tag/v1.0.2)
+> (published `2026-12-23T01:43:22Z`, not draft/prerelease; annotated tag
+> `v1.0.2` tag object `c5a98918…` → commit
+> `81c2d6d5ab84f9604f405aa3a0241173a0002b37`) was built by release workflow
+> run `51218809846` **success** (Linux on `ubuntu-22.04`, Windows on
 > `windows-latest`; Windows installers are **unsigned Authenticode** — expect a
-> SmartScreen warning). Version `1.0.1` fixes two Linux packaging defects found
-> in the published `v1.0.0` package: Linux production embedded-player origin
-> error 153 (now served from a real loopback HTTP origin via
-> `tauri-plugin-localhost`, resolving Open Decision #6) and the AppImage
-> inherited environment breaking external `yt-dlp`/`FFmpeg` (sanitized
-> external-engine child environment). The live updater manifest at
+> SmartScreen warning). Version `1.0.2` adds the new PhotoCraft-designed
+> Fetchly brand mark (window/taskbar/package icons, logo-only top bar, startup
+> splash, About page), the modern light/dark/RTL UI refresh with branded
+> splash and fixed shell/scroll behavior, authenticated YouTube support
+> (private/unlisted, channel-membership/Premium viewing and downloads, sidebar
+> account card), and library improvements (playlist titles, Linux loopback
+> media server, Play in OS default player). The live updater manifest at
 > `https://github.com/samirammar/Fetchly/releases/latest/download/latest.json`
-> now reports `version: "1.0.1"` (`pub_date: "2026-12-22T13:57:03.833Z"`,
+> now reports `version: "1.0.2"` (`pub_date: "2026-12-23T01:43:22.080Z"`,
 > 3,898 B, SHA-256
-> `5230afc3f122642e6b75aa766fdcb25bbab00399ac1ed3df819f7cc0c7a826b1`, all six
-> platform entries), so a published `1.0.0` app can check and approve the
-> update to `1.0.1`. CI runs on `d7564c3` (`51072104157`, `51072092479`) are
-> green. The published `1.0.1` AppImage passed a packaged loopback HTTP server
-> smoke (HTTP 200 strict-CSP HTML + `200 application/wasm`; 106,839,798 B).
-> **Remaining manual QA (NOT RUN; T-706 `🔄 In progress`, Gate G7 open):** real
-> packaged Linux WebView YouTube playback retest (confirm error 153 gone), real
-> `1.0.1` AppImage UI download with system `yt-dlp`/`FFmpeg` (confirm engine
-> failure gone), clean-machine Windows 10/11 and Ubuntu 22.04/24.04
-> installed-package QA, real installed-app update `1.0.0` → `1.0.1` via the
-> live `latest.json`, Windows WebView2 playback, and Windows Authenticode
-> signing decision/SmartScreen. Implementation through Phase 6 and T-801
-> (signed, approval-gated auto-updates) is complete and verified offline; the
-> ignored local `target/` `0.1.0` Fedora 44 bundles from T-704 remain stale
-> verification builds and not release artifacts. See
-> [CHANGELOG.md](CHANGELOG.md),
+> `d464e1e8eac20fcd9a2742c249b88f9d84bab00a3bfcce79380ec0bdbc490ff1`, all six
+> platform entries), so a published `1.0.0` or `1.0.1` app can check and
+> approve the update to `1.0.2`. **Remaining manual QA (NOT RUN; T-706
+> `🔄 In progress`, Gate G7 open):** real packaged Linux WebView YouTube
+> playback and authenticated/private flow retest, real `1.0.2` AppImage UI
+> download with system `yt-dlp`/`FFmpeg`, clean-machine Windows 10/11 and
+> Ubuntu 22.04/24.04 installed-package QA, real installed-app update
+> `1.0.0`/`1.0.1` → `1.0.2` via the live `latest.json`, Windows WebView2
+> playback, and Windows Authenticode signing decision/SmartScreen.
+> Implementation through Phase 6 and T-801 (signed, approval-gated
+> auto-updates) is complete and verified offline; the ignored local `target/`
+> `0.1.0` Fedora 44 bundles from T-704 remain stale verification builds and
+> not release artifacts. See [CHANGELOG.md](CHANGELOG.md),
 > [docs/release-notes-1.0.md](docs/release-notes-1.0.md), and
 > [docs/PROGRESS.md](docs/PROGRESS.md).
 
 ## Download
 
-### Current release (`1.0.1`, published 2026-12-22)
+### Current release (`1.0.2`, published 2026-12-23)
 
 Download all assets from
-<https://github.com/samirammar/Fetchly/releases/tag/v1.0.1> (download URL
-prefix `https://github.com/samirammar/Fetchly/releases/download/v1.0.1/`). All
-nine assets from release workflow run `51072104013` (**success**) were
+<https://github.com/samirammar/Fetchly/releases/tag/v1.0.2> (download URL
+prefix `https://github.com/samirammar/Fetchly/releases/download/v1.0.2/`). All
+nine assets from release workflow run `51218809846` (**success**) were
 verified:
 
 | Asset | Bytes | SHA-256 |
 |---|---:|---|
-| `Fetchly_1.0.1_amd64.AppImage` | 87,431,672 | `6a205b72dfaa06fdb68f4801c6a13bf8ae7e333e24836848833e6574280c6a86` |
-| `Fetchly_1.0.1_amd64.AppImage.sig` | 436 | `9729ae9437ad2c932db73d26d933cce9ecd4a2ce8139fa058c44e3e2ed100dfe` |
-| `Fetchly_1.0.1_amd64.deb` | 9,434,988 | `c221f6d5da1febe2788ec5d0cc57341aed641eb3f044245a00daf20cdb0ec374` |
-| `Fetchly_1.0.1_amd64.deb.sig` | 432 | `be7873c4869b82f5de32af4995d593e7e054dfcc4664bf6e7224d4ea65e87306` |
-| `Fetchly_1.0.1_x64-setup.exe` | 6,410,279 | `3cbf428568a148541bf930ae086282eea6d8a9b4d3381bab4d4c500c5605392e` |
-| `Fetchly_1.0.1_x64-setup.exe.sig` | 436 | `5e3bd0ea27273adb8105b3d58b4e077ed8ef71b8ea2753723ea7d583e073d826` |
-| `Fetchly_1.0.1_x64_en-US.msi` | 7,888,896 | `f97f93ad741efcfa2ff8ec50d5c6295e8ea69b8862ff10cba488e845785d2500` |
-| `Fetchly_1.0.1_x64_en-US.msi.sig` | 436 | `f85815e2cb48ffbaa0e464017e9adc91eba8c8c1d2e9465f21ddace65ef5fca3` |
-| `latest.json` | 3,898 | `5230afc3f122642e6b75aa766fdcb25bbab00399ac1ed3df819f7cc0c7a826b1` |
+| `Fetchly_1.0.2_amd64.AppImage` | 87,652,856 | `76fade38b8d1018cf63295781f5fcc887d0778d4504f671e0b75b1700ba3a936` |
+| `Fetchly_1.0.2_amd64.AppImage.sig` | 436 | `9cc53f746131aea98e39e430170bad6ffc1a7ff0820fbd3e1e478292a985f002` |
+| `Fetchly_1.0.2_amd64.deb` | 9,676,902 | `9c5af1ec3c624a8ecaecacefc8ce24422a107c09a565f7fecbcf1a66594e3c85` |
+| `Fetchly_1.0.2_amd64.deb.sig` | 432 | `d9267e6a92128a5d4dca53e3625bc2f15d4d31bf9da3b9129a4c138c4358db2d` |
+| `Fetchly_1.0.2_x64-setup.exe` | 6,460,599 | `95329b4c95257aa5afddea9f222c89d0deb00bfce0b90c2fcc2021e5b1ca6f26` |
+| `Fetchly_1.0.2_x64-setup.exe.sig` | 436 | `c8b3662373dd3ee99d55f88d60723e6406787066827a475149b19dc497448fa2` |
+| `Fetchly_1.0.2_x64_en-US.msi` | 7,970,816 | `a88e052eb3eea87332201b5da88e6bbcb47ec35b431e25018a6d730b422e7474` |
+| `Fetchly_1.0.2_x64_en-US.msi.sig` | 436 | `294a84d2da9814257bfbf0d4d3c306a2af62662065fd61cf16518e835958790a` |
+| `latest.json` | 3,898 | `d464e1e8eac20fcd9a2742c249b88f9d84bab00a3bfcce79380ec0bdbc490ff1` |
 
 The live updater manifest at
 `https://github.com/samirammar/Fetchly/releases/latest/download/latest.json`
-reports `version: "1.0.1"`, `pub_date: "2026-12-22T13:57:03.833Z"`, with all
+reports `version: "1.0.2"`, `pub_date: "2026-12-23T01:43:22.080Z"`, with all
 six platform entries (`linux-x86_64`, `linux-x86_64-appimage`,
 `linux-x86_64-deb`, `windows-x86_64`, `windows-x86_64-nsis`,
 `windows-x86_64-msi`). Windows installers remain **unsigned Authenticode**
 (expect a SmartScreen warning; the `.sig` files sign updater artifacts only).
-The published `1.0.1` AppImage passed a packaged loopback HTTP server smoke
-(200 strict-CSP HTML + `200 application/wasm`); real packaged WebView
-playback and a real AppImage UI download still need manual QA. A published
-`1.0.0` app can check and approve the update to `1.0.1` through **About →
-Updates**; the real installed-app updater e2e remains manual QA (**NOT RUN**).
-Exact per-asset SHA-256 checksums and release/CI evidence are in
-[docs/release-notes-1.0.md](docs/release-notes-1.0.md#install). `yt-dlp` and
+A published `1.0.0`/`1.0.1` app can check and approve the update to `1.0.2`
+through **About → Updates**; the real installed-app updater e2e remains manual
+QA (**NOT RUN**). Exact per-asset SHA-256 checksums and release/CI evidence are
+in [docs/release-notes-1.0.md](docs/release-notes-1.0.md#install). `yt-dlp` and
 `FFmpeg` remain external user-installed tools.
+
+### Historical published `1.0.1` artifacts
+
+Download all `1.0.1` assets from
+<https://github.com/samirammar/Fetchly/releases/tag/v1.0.1>. Linux packages
+(tag `v1.0.1` → commit `d7564c3`) fixed the loopback HTTP player origin
+(error 153) and AppImage engine environment; Windows MSI/NSIS installers are
+unsigned Authenticode. Release workflow run `51072104013` **success**;
+per-asset SHA-256 checksums are recorded in
+[docs/release-notes-1.0.md](docs/release-notes-1.0.md#published-101-artifacts-verified-2026-12-22).
 
 ### Historical published `1.0.0` artifacts (superseded for Linux)
 
