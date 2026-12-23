@@ -9,10 +9,19 @@ fixing two Linux packaging defects reported from the published v1.0.0 packages
 (`v1.0.1` GitHub Release published 2026-12-22). The repository was developed at
 pre-release version `0.1.0` and advanced to `1.0.0` in T-706.
 
-## Unreleased — Modern UI refresh, splash screen, and scroll fixes
+## 1.0.2 — 2026-12-23 (patch release)
 
 ### Changed
 
+- **New brand mark:** added the PhotoCraft-designed Fetchly logo (tile
+  gradient plus F-play monogram) as package/window icons, logo-only top-bar
+  home link, startup splash logo, and About page mark.
+- **Authenticated YouTube content:** official Google/YouTube sign-in, private
+  and unlisted content support, authorized channel-membership/YouTube Premium
+  downloads, and sidebar account card with sanitized display name.
+- **Library playback and metadata:** library entries show playlist titles,
+  Linux local media streams through the tokenized loopback server, and Play
+  launches the verified file in the OS default video player.
 - **Modern visual refresh:** updated design tokens, surfaces, spacing, radii,
   shadows, typography, and gradients across light/dark/system themes while
   preserving WCAG AA/AA-UI contrast (verified for every text, accent, status,

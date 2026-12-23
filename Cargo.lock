@@ -1235,7 +1235,7 @@ dependencies = [
 
 [[package]]
 name = "fetchly"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "base64 0.23.1",
  "fetchly-shared",
@@ -1266,14 +1266,14 @@ dependencies = [
 
 [[package]]
 name = "fetchly-fake-engine"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "fetchly-shared"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -1281,7 +1281,7 @@ dependencies = [
 
 [[package]]
 name = "fetchly-ui"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "console_error_panic_hook",
  "fetchly-shared",

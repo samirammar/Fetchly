@@ -1,5 +1,42 @@
 # Fetchly Release Notes (1.0.x)
 
+## 1.0.2 — Patch Release (2026-12-23)
+
+**Version:** `1.0.2` (all four workspace crates, `Cargo.lock`, and
+`src-tauri/tauri.conf.json`).
+
+**Status:** Release prep committed and tagged `v1.0.2` on 2026-12-23; GitHub
+Actions builds and publishes the signed Linux/Windows packages and
+`latest.json`.
+
+### Highlights
+
+- **New Fetchly brand mark:** a rounded gradient tile with the F-play
+  monogram, created in PhotoCraft and mirrored as inline SVG. It appears as
+  the live window/taskbar and package icon, the logo-only home link in the top
+  bar, the startup splash, and the About page.
+- **Modern UI refresh and branded splash:** refreshed light/dark/system design
+  tokens, cards, dialogs, forms, badges, toasts, and responsive RTL-safe shell;
+  fixed top bar/sidebar with a single scrolling main pane; custom scrollbars
+  and scroll-position preservation; dark branded splash with animated loading
+  ring.
+- **Authenticated YouTube support:** official Google/YouTube sign-in with
+  private/unlisted content and authorized channel-membership/YouTube Premium
+  viewing and downloads through the normal quality/queue/playlist/library
+  flows, plus the sidebar account card showing the sanitized signed-in display
+  name.
+- **Library improvements:** playlist titles on library cards/filters, Linux
+  loopback media serving, and **Play** opening the verified file in the
+  operating system's default video player.
+
+### Testing
+
+- Offline verification: `cargo fmt --check`, workspace `cargo clippy`, UI
+  tests (276), core library tests (367), shared tests (43), WASM check, and
+  `trunk build`.
+- Manual packaged Linux/Windows QA and the real installed-app update e2e
+  remain follow-up release checks.
+
 ## 1.0.1 — Patch Release (2026-12-22; published)
 
 **Version:** `1.0.1` (all four workspace crates, `Cargo.lock`, and
