@@ -77,22 +77,17 @@ body {
 .splash-logo {
   display: grid;
   place-items: center;
-  width: 5.25rem;
-  height: 5.25rem;
-  border-radius: 1.7rem;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow:
-    0 22px 60px -18px rgba(56, 132, 255, 0.75),
-    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  width: 6rem;
+  height: 6rem;
+  filter: drop-shadow(0 20px 42px rgba(37, 99, 235, 0.5));
   animation: splash-float 3.6s ease-in-out infinite;
 }
 
 .splash-logo svg {
   display: block;
-  width: 3.75rem;
-  height: 3.75rem;
-  filter: drop-shadow(0 10px 22px rgba(79, 70, 229, 0.5));
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 10px 20px rgba(8, 17, 58, 0.45));
 }
 
 .splash-brand {

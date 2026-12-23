@@ -198,6 +198,11 @@ pub fn run() {
                     // paint never flashes plain black or white before the
                     // frontend stylesheet and splash screen render.
                     .background_color(tauri::window::Color(11, 16, 32, 255));
+            // Use the bundled Fetchly brand mark as the live window/taskbar
+            // icon (the generated icon set under `src-tauri/icons/`).
+            if let Some(icon) = app.default_window_icon() {
+                window_builder = window_builder.icon(icon.clone())?;
+            }
             if let Some(data_dir) = webview_data_dir {
                 window_builder = window_builder.data_directory(data_dir);
             }

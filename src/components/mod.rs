@@ -19,7 +19,7 @@ pub mod toast;
 pub use button::{Button, ButtonSize, ButtonVariant};
 pub use empty_state::EmptyState;
 pub use error_banner::ErrorBanner;
-pub use icon::{BrandMark, Icon, IconName};
+pub use icon::{BrandMark, BrandMarkVariant, Icon, IconName};
 pub use modal::Modal;
 pub use progress_bar::ProgressBar;
 pub use skeleton::{Skeleton, SkeletonVariant};

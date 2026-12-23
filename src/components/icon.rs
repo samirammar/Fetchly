@@ -192,13 +192,35 @@ fn icon_paths(name: IconName) -> AnyView {
     }
 }
 
-/// Fetchly brand mark used in the shell top bar.
+/// Visual scale of the Fetchly brand mark.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BrandMarkVariant {
+    /// Compact mark shown in the shell top bar.
+    #[default]
+    Shell,
+    /// Larger presentation mark used on the About page.
+    Large,
+}
+
+/// Fetchly brand mark: a rounded app tile with the F-play monogram.
+///
+/// The geometry mirrors the PhotoCraft master logo (`docs/brand/`): the
+/// letter F fuses with a right-pointing play wedge so the mark reads as
+/// "fetch" + "play" at both large and icon sizes.
 #[component]
-pub fn BrandMark() -> impl IntoView {
+pub fn BrandMark(#[prop(optional)] variant: BrandMarkVariant) -> impl IntoView {
+    let (class, tile_gradient, glyph_gradient) = match variant {
+        BrandMarkVariant::Shell => ("brand-svg", "fetchly-brand-gradient", "fetchly-brand-glyph"),
+        BrandMarkVariant::Large => (
+            "brand-svg brand-svg-large",
+            "fetchly-brand-gradient-large",
+            "fetchly-brand-glyph-large",
+        ),
+    };
     view! {
         <svg
-            class="brand-svg"
-            viewBox="0 0 32 32"
+            class=class
+            viewBox="0 0 64 64"
             width="32"
             height="32"
             aria-hidden="true"
@@ -206,19 +228,60 @@ pub fn BrandMark() -> impl IntoView {
         >
             <defs>
                 <linearGradient
-                    id="fetchly-brand-gradient"
-                    x1="2"
-                    y1="2"
-                    x2="30"
-                    y2="30"
+                    id=tile_gradient
+                    x1="60"
+                    y1="60"
+                    x2="4"
+                    y2="4"
                     gradientUnits="userSpaceOnUse"
                 >
-                    <stop offset="0" class="brand-stop-start"/>
-                    <stop offset="1" class="brand-stop-end"/>
+                    <stop offset="0" stop-color="#08113a"/>
+                    <stop offset="0.42" stop-color="#1d4ed8"/>
+                    <stop offset="0.74" stop-color="#4f46e5"/>
+                    <stop offset="1" stop-color="#8b5cf6"/>
+                </linearGradient>
+                <linearGradient
+                    id=glyph_gradient
+                    x1="32"
+                    y1="17"
+                    x2="32"
+                    y2="48"
+                    gradientUnits="userSpaceOnUse"
+                >
+                    <stop offset="0" stop-color="#ffffff"/>
+                    <stop offset="1" stop-color="#e6eeff"/>
                 </linearGradient>
             </defs>
-            <rect class="brand-bg" x="2" y="2" width="28" height="28" rx="8"/>
-            <path class="brand-play" d="M12 9.5 22 16l-10 6.5z"/>
+            <rect
+                x="4"
+                y="4"
+                width="56"
+                height="56"
+                rx="14"
+                fill=format!("url(#{tile_gradient})")
+            />
+            <rect
+                x="4.15"
+                y="4.15"
+                width="55.7"
+                height="55.7"
+                rx="13.85"
+                fill="none"
+                stroke="#ffffff"
+                stroke-opacity="0.24"
+                stroke-width="0.25"
+            />
+            <g fill=format!("url(#{glyph_gradient})")>
+                <rect x="20.625" y="16.875" width="8.25" height="31.25" rx="4.125"/>
+                <rect
+                    x="20.625"
+                    y="16.875"
+                    width="24.375"
+                    height="9.125"
+                    rx="4.5625"
+                />
+                <path d="M 22.000 32.625 C 22.000 31.175 23.113 30.378 24.486 30.844 L 42.889 37.093 C 44.262 37.560 44.262 38.315 42.889 38.782 L 24.486 45.031 C 23.113 45.497 22.000 44.700 22.000 43.250 L 22.000 32.625 Z"/>
+            </g>
         </svg>
     }
 }

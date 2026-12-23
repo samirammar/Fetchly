@@ -374,24 +374,15 @@ textarea:disabled {
   width: 2.15rem;
   height: 2.15rem;
   flex-shrink: 0;
-  filter: drop-shadow(0 5px 12px rgba(79, 70, 229, 0.28));
+  border-radius: 0.6rem;
+  filter: drop-shadow(0 6px 14px rgba(29, 78, 216, 0.34));
 }
 
-.brand-bg {
-  fill: var(--accent);
-  fill: url(#fetchly-brand-gradient);
-}
-
-.brand-play {
-  fill: var(--accent-contrast);
-}
-
-.brand-stop-start {
-  stop-color: var(--accent);
-}
-
-.brand-stop-end {
-  stop-color: var(--accent-2);
+.brand-svg-large {
+  width: 3.35rem;
+  height: 3.35rem;
+  border-radius: 0.95rem;
+  filter: drop-shadow(0 10px 22px rgba(29, 78, 216, 0.4));
 }
 
 .brand-name {
@@ -5205,6 +5196,13 @@ details summary {
   align-items: center;
   gap: var(--space-3);
   min-inline-size: 0;
+}
+
+.about-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .about-app-name {

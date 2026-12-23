@@ -41,7 +41,8 @@ use leptos::task::spawn_local;
 
 use crate::app::router::Route;
 use crate::components::{
-    ErrorBanner, Icon, IconName, Modal, Skeleton, SkeletonVariant, Spinner, SpinnerSize,
+    BrandMark, BrandMarkVariant, ErrorBanner, Icon, IconName, Modal, Skeleton, SkeletonVariant,
+    Spinner, SpinnerSize,
 };
 use crate::features::settings::form::{EngineCardView, engine_cards_view_in};
 use crate::i18n::{MessageKey, error_action, error_message, t};
@@ -180,6 +181,9 @@ fn render_app_section(app: AppInfo, language: Language) -> AnyView {
                 </p>
             </header>
             <div class="about-app-head">
+                <span class="about-brand-mark" aria-hidden="true">
+                    <BrandMark variant=BrandMarkVariant::Large/>
+                </span>
                 <p class="about-app-name" data-about-app-name="true">{app.name.clone()}</p>
                 <p class="about-version-badge" data-about-app-version="true">
                     <span>{t(language, MessageKey::AboutAppVersionLabel)}</span>
