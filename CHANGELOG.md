@@ -8,7 +8,7 @@ and bundle version (`Cargo.toml` packages and `src-tauri/tauri.conf.json`).
 reported from the published v1.0.0 packages (`v1.0.1` GitHub Release published
 2026-12-22); `1.0.2` added the Fetchly brand mark, modern UI refresh,
 authenticated YouTube support, and library improvements (published 2026-12-23);
-`1.0.3` fixes single-video download titles. The repository was developed at
+`1.0.3` fixes single-video download titles (published 2026-12-23). The repository was developed at
 pre-release version `0.1.0` and advanced to `1.0.0` in T-706.
 
 ## 1.0.3 — 2026-12-23 (patch release)

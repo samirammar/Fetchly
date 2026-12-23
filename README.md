@@ -14,32 +14,36 @@ only when your signed-in account is entitled to access it.
 Built with **Tauri 2** (Rust core) + **Leptos 0.8** (CSR Rust/WASM) + **Trunk**
 + organized CSS + SQLite (`sqlx`). No Node.js, Vite, React, or Tailwind.
 
-> **Status:** **Fetchly `1.0.2` is the current published release (2026-12-23).**
+> **Status:** **Fetchly `1.0.3` is the current published release (2026-12-23).**
 > GitHub Release
-> [v1.0.2](https://github.com/samirammar/Fetchly/releases/tag/v1.0.2)
-> (published `2026-12-23T01:43:22Z`, not draft/prerelease; annotated tag
-> `v1.0.2` tag object `c5a98918…` → commit
-> `81c2d6d5ab84f9604f405aa3a0241173a0002b37`) was built by release workflow
-> run `51218809846` **success** (Linux on `ubuntu-22.04`, Windows on
+> [v1.0.3](https://github.com/samirammar/Fetchly/releases/tag/v1.0.3)
+> (published `2026-12-23T04:17:55Z`, not draft/prerelease; annotated tag
+> `v1.0.3` tag object `cb6cea98…` → commit
+> `e3c62989e2778fd3656a9b46d2f86edc530a5097`) was built by release workflow
+> run `51244566696` **success** (Linux on `ubuntu-22.04`, Windows on
 > `windows-latest`; Windows installers are **unsigned Authenticode** — expect a
-> SmartScreen warning). Version `1.0.2` adds the new PhotoCraft-designed
-> Fetchly brand mark (window/taskbar/package icons, logo-only top bar, startup
-> splash, About page), the modern light/dark/RTL UI refresh with branded
-> splash and fixed shell/scroll behavior, authenticated YouTube support
+> SmartScreen warning). Version `1.0.3` fixes single-video download titles:
+> `download_start_single` resolves metadata through the configured `yt-dlp`
+> before queueing (public-first with the existing authorized-session retry),
+> persists the real title/channel/duration, and rejects live, scheduled,
+> unavailable, metadata-mismatched, and metadata-failed starts safely before
+> creating a job (UI IPC payload remains `{videoIdOrUrl, preset}` only). It
+> includes the `1.0.2` brand mark, modern light/dark/RTL UI refresh with
+> branded splash and fixed shell/scroll behavior, authenticated YouTube support
 > (private/unlisted, channel-membership/Premium viewing and downloads, sidebar
 > account card), and library improvements (playlist titles, Linux loopback
 > media server, Play in OS default player). The live updater manifest at
 > `https://github.com/samirammar/Fetchly/releases/latest/download/latest.json`
-> now reports `version: "1.0.2"` (`pub_date: "2026-12-23T01:43:22.080Z"`,
+> now reports `version: "1.0.3"` (`pub_date: "2026-12-23T04:25:03.945Z"`,
 > 3,898 B, SHA-256
-> `d464e1e8eac20fcd9a2742c249b88f9d84bab00a3bfcce79380ec0bdbc490ff1`, all six
-> platform entries), so a published `1.0.0` or `1.0.1` app can check and
-> approve the update to `1.0.2`. **Remaining manual QA (NOT RUN; T-706
+> `35af1e5bbeec53728344cf665cfebb94d15739da365ff7a2071ebbf325d8a1fb`, all six
+> platform entries), so a published `1.0.0`, `1.0.1`, or `1.0.2` app can check
+> and approve the update to `1.0.3`. **Remaining manual QA (NOT RUN; T-706
 > `🔄 In progress`, Gate G7 open):** real packaged Linux WebView YouTube
-> playback and authenticated/private flow retest, real `1.0.2` AppImage UI
+> playback and authenticated/private flow retest, real `1.0.3` AppImage UI
 > download with system `yt-dlp`/`FFmpeg`, clean-machine Windows 10/11 and
 > Ubuntu 22.04/24.04 installed-package QA, real installed-app update
-> `1.0.0`/`1.0.1` → `1.0.2` via the live `latest.json`, Windows WebView2
+> `1.0.0`/`1.0.1`/`1.0.2` → `1.0.3` via the live `latest.json`, Windows WebView2
 > playback, and Windows Authenticode signing decision/SmartScreen.
 > Implementation through Phase 6 and T-801 (signed, approval-gated
 > auto-updates) is complete and verified offline; the ignored local `target/`
@@ -50,38 +54,47 @@ Built with **Tauri 2** (Rust core) + **Leptos 0.8** (CSR Rust/WASM) + **Trunk**
 
 ## Download
 
-### Current release (`1.0.2`, published 2026-12-23)
+### Current release (`1.0.3`, published 2026-12-23)
 
 Download all assets from
-<https://github.com/samirammar/Fetchly/releases/tag/v1.0.2> (download URL
-prefix `https://github.com/samirammar/Fetchly/releases/download/v1.0.2/`). All
-nine assets from release workflow run `51218809846` (**success**) were
+<https://github.com/samirammar/Fetchly/releases/tag/v1.0.3> (download URL
+prefix `https://github.com/samirammar/Fetchly/releases/download/v1.0.3/`). All
+nine assets from release workflow run `51244566696` (**success**) were
 verified:
 
 | Asset | Bytes | SHA-256 |
 |---|---:|---|
-| `Fetchly_1.0.2_amd64.AppImage` | 87,652,856 | `76fade38b8d1018cf63295781f5fcc887d0778d4504f671e0b75b1700ba3a936` |
-| `Fetchly_1.0.2_amd64.AppImage.sig` | 436 | `9cc53f746131aea98e39e430170bad6ffc1a7ff0820fbd3e1e478292a985f002` |
-| `Fetchly_1.0.2_amd64.deb` | 9,676,902 | `9c5af1ec3c624a8ecaecacefc8ce24422a107c09a565f7fecbcf1a66594e3c85` |
-| `Fetchly_1.0.2_amd64.deb.sig` | 432 | `d9267e6a92128a5d4dca53e3625bc2f15d4d31bf9da3b9129a4c138c4358db2d` |
-| `Fetchly_1.0.2_x64-setup.exe` | 6,460,599 | `95329b4c95257aa5afddea9f222c89d0deb00bfce0b90c2fcc2021e5b1ca6f26` |
-| `Fetchly_1.0.2_x64-setup.exe.sig` | 436 | `c8b3662373dd3ee99d55f88d60723e6406787066827a475149b19dc497448fa2` |
-| `Fetchly_1.0.2_x64_en-US.msi` | 7,970,816 | `a88e052eb3eea87332201b5da88e6bbcb47ec35b431e25018a6d730b422e7474` |
-| `Fetchly_1.0.2_x64_en-US.msi.sig` | 436 | `294a84d2da9814257bfbf0d4d3c306a2af62662065fd61cf16518e835958790a` |
-| `latest.json` | 3,898 | `d464e1e8eac20fcd9a2742c249b88f9d84bab00a3bfcce79380ec0bdbc490ff1` |
+| `Fetchly_1.0.3_amd64.AppImage` | 87,652,856 | `e75e4d277b82741808d352313d7ea7a730d9ca15ec1d8d3a8f98546ccbc8d40a` |
+| `Fetchly_1.0.3_amd64.AppImage.sig` | 436 | `93a9ca237f80211888c555634c3cf7b04bfb3a939666ec1457c4684b17554f98` |
+| `Fetchly_1.0.3_amd64.deb` | 9,681,912 | `cd80fb64636d45d1590d1ad532e39236bd3366753ec683f9dbc9cf2f8ef3b991` |
+| `Fetchly_1.0.3_amd64.deb.sig` | 432 | `bdf9f00d16eaef1a48a89f2896f00b3d894c6460f5f9c65177e779eaa77fe7e6` |
+| `Fetchly_1.0.3_x64-setup.exe` | 6,463,005 | `e004e6e6713a2cda6de3bbcf47e8836a26863b96fa1cac37d7ecfebf215e11f3` |
+| `Fetchly_1.0.3_x64-setup.exe.sig` | 436 | `5bb268764548db5beecc88da9c54c06c7c498cfc1570b80513fad3d7361d76f5` |
+| `Fetchly_1.0.3_x64_en-US.msi` | 7,974,912 | `ddf010f63ed52e80403a2ebfabcb00abd824f213c1ea9ba2f39012cb7148ed08` |
+| `Fetchly_1.0.3_x64_en-US.msi.sig` | 436 | `20eaa44365c85a100fc245f00fbdeae1d2896d8eb4b2f83afbbf6ea381f50ae6` |
+| `latest.json` | 3,898 | `35af1e5bbeec53728344cf665cfebb94d15739da365ff7a2071ebbf325d8a1fb` |
 
 The live updater manifest at
 `https://github.com/samirammar/Fetchly/releases/latest/download/latest.json`
-reports `version: "1.0.2"`, `pub_date: "2026-12-23T01:43:22.080Z"`, with all
+reports `version: "1.0.3"`, `pub_date: "2026-12-23T04:25:03.945Z"`, with all
 six platform entries (`linux-x86_64`, `linux-x86_64-appimage`,
 `linux-x86_64-deb`, `windows-x86_64`, `windows-x86_64-nsis`,
 `windows-x86_64-msi`). Windows installers remain **unsigned Authenticode**
 (expect a SmartScreen warning; the `.sig` files sign updater artifacts only).
-A published `1.0.0`/`1.0.1` app can check and approve the update to `1.0.2`
-through **About → Updates**; the real installed-app updater e2e remains manual
-QA (**NOT RUN**). Exact per-asset SHA-256 checksums and release/CI evidence are
-in [docs/release-notes-1.0.md](docs/release-notes-1.0.md#install). `yt-dlp` and
-`FFmpeg` remain external user-installed tools.
+A published `1.0.0`/`1.0.1`/`1.0.2` app can check and approve the update to
+`1.0.3` through **About → Updates**; the real installed-app updater e2e remains
+manual QA (**NOT RUN**). Exact per-asset SHA-256 checksums and release/CI
+evidence are in [docs/release-notes-1.0.md](docs/release-notes-1.0.md#install).
+`yt-dlp` and `FFmpeg` remain external user-installed tools.
+
+### Historical published `1.0.2` artifacts
+
+Download all `1.0.2` assets from
+<https://github.com/samirammar/Fetchly/releases/tag/v1.0.2>. The `1.0.2` patch
+(tag `v1.0.2` → commit `81c2d6d5`; release workflow run `51218809846`
+**success**) added the brand mark, modern UI refresh, authenticated YouTube
+support, and library improvements. Per-asset SHA-256 checksums are recorded in
+[docs/release-notes-1.0.md](docs/release-notes-1.0.md#published-102-artifacts-verified-2026-12-23).
 
 ### Historical published `1.0.1` artifacts
 
@@ -103,12 +116,12 @@ Download all `1.0.0` assets from
   `Fetchly_1.0.0_amd64.deb` (8,976,754 B), `Fetchly_1.0.0_amd64.AppImage`
   (87,022,072 B), and their `.sig` files.
 - Windows (built on `windows-latest`, unsigned Authenticode; superseded by
-  published `1.0.1`): `Fetchly_1.0.0_x64-setup.exe` (6,397,269 B),
+  later releases): `Fetchly_1.0.0_x64-setup.exe` (6,397,269 B),
   `Fetchly_1.0.0_x64_en-US.msi` (7,868,416 B), and their `.sig` files.
 - Updater manifest (`1.0.0` historical): `latest.json` (3,898 B, SHA-256
   `ce2ae746a48f39017d0185fc5feb379d8fc7d44c089ceeab330560d59172200c`) was
-  served at the `v1.0.0` release; the live endpoint now serves the `1.0.1`
-  manifest above.
+  served at the `v1.0.0` release; the live endpoint now serves the current
+  `1.0.3` manifest above.
 
 ## Scope and features
 
@@ -286,34 +299,35 @@ configuration is used for Windows packaging (see
 select formats with `--bundles`: the full Linux `"all"` expansion also includes
 `rpm` and `pacman`, which require `rpmbuild`/`makepkg` on the build host.
 
-Current version `1.0.1` on x86_64 is **published** (2026-12-22, release
-workflow run `51072104013` **success** on `ubuntu-22.04`, glibc 2.35 baseline):
-`Fetchly_1.0.1_amd64.deb` (9,434,988 B) and `Fetchly_1.0.1_amd64.AppImage`
-(87,431,672 B), with `.sig` files and exact SHA-256 hashes in
-[docs/release-notes-1.0.md](docs/release-notes-1.0.md#install). The published
-`1.0.1` AppImage passed a loopback HTTP server smoke (strict-CSP HTML 200 +
-WASM `200 application/wasm`). Source builds produce the same-named artifacts
-under `target/release/bundle/deb/` and `target/release/bundle/appimage/`.
+Current version `1.0.3` on x86_64 is **published** (2026-12-23, release
+workflow run `51244566696` **success** on `ubuntu-22.04`, glibc 2.35 baseline):
+`Fetchly_1.0.3_amd64.deb` (9,681,912 B) and `Fetchly_1.0.3_amd64.AppImage`
+(87,652,856 B), with `.sig` files and exact SHA-256 hashes in
+[docs/release-notes-1.0.md](docs/release-notes-1.0.md#install). Source builds
+produce the same-named artifacts under `target/release/bundle/deb/` and
+`target/release/bundle/appimage/`.
 
 The previously published `1.0.0` Linux artifacts (`Fetchly_1.0.0_amd64.deb`
 8,976,754 B, `Fetchly_1.0.0_amd64.AppImage` 87,022,072 B, built on
 `ubuntu-22.04` by release workflow run `50962508337`) are **historical**: they
 have the Linux production embedded-origin error 153 and AppImage engine
 environment defects fixed in published `1.0.1` (see
-[Known limitations](#known-limitations)).
+[Known limitations](#known-limitations)). The published `1.0.1` AppImage passed
+a loopback HTTP server smoke (strict-CSP HTML 200 + WASM `200 application/wasm`);
+real packaged `1.0.3` AppImage UI download/playback QA remains **NOT RUN**.
 
-**Install and run (published `1.0.1` artifacts, or substitute the
+**Install and run (published `1.0.3` artifacts, or substitute the
 `target/release/bundle/...` source-build paths):**
 
 ```bash
 # Debian/Ubuntu package (apt resolves declared dependencies)
-sudo apt install ./Fetchly_1.0.1_amd64.deb
+sudo apt install ./Fetchly_1.0.3_amd64.deb
 fetchly                  # or launch Fetchly from the desktop menu
 sudo apt remove fetchly
 
 # AppImage (no system install)
-chmod +x Fetchly_1.0.1_amd64.AppImage
-./Fetchly_1.0.1_amd64.AppImage
+chmod +x Fetchly_1.0.3_amd64.AppImage
+./Fetchly_1.0.3_amd64.AppImage
 ```
 
 The `.deb` depends on `xdg-utils` (opening links, logs, and documents) plus
@@ -350,8 +364,8 @@ frontend assets (no filesystem/download data/secrets); IPC remains ACL-gated.
 See [docs/linux-packaging.md](docs/linux-packaging.md).
 
 > **Release build baseline:** AppImages do not bundle glibc, and both packages
-> depend on the build host's C library baseline. The published `1.0.1` (and
-> historical `1.0.0`) `.deb`/AppImage were built by `.github/workflows/release.yml`
+> depend on the build host's C library baseline. The published `1.0.3` (and
+> historical `1.0.0`–`1.0.2`) `.deb`/AppImage were built by `.github/workflows/release.yml`
 > on the `ubuntu-22.04` runner (glibc 2.35 baseline), so they resolve the earlier
 > T-704 Fedora 44 GLIBC_2.39 limitation; the ignored local `Fetchly_0.1.0_*`
 > bundles remain stale verification artifacts. Clean-machine Ubuntu QA remains
@@ -428,40 +442,40 @@ config stays cross-platform; on Windows pass `--bundles nsis,msi` to select
 both native installer targets explicitly. Tauri runs `trunk build` and the
 release build (LTO), so a cold build takes several minutes.
 
-Current version `1.0.1` on x64 is **published** (2026-12-22, release workflow
-run `51072104013` **success** on `windows-latest`, **unsigned Authenticode**):
+Current version `1.0.3` on x64 is **published** (2026-12-23, release workflow
+run `51244566696` **success** on `windows-latest`, **unsigned Authenticode**):
 
-- `Fetchly_1.0.1_x64-setup.exe` — **6,410,279 B**, SHA-256
-  `3cbf428568a148541bf930ae086282eea6d8a9b4d3381bab4d4c500c5605392e`
-- `Fetchly_1.0.1_x64_en-US.msi` — **7,888,896 B**, SHA-256
-  `f97f93ad741efcfa2ff8ec50d5c6295e8ea69b8862ff10cba488e845785d2500`
+- `Fetchly_1.0.3_x64-setup.exe` — **6,463,005 B**, SHA-256
+  `e004e6e6713a2cda6de3bbcf47e8836a26863b96fa1cac37d7ecfebf215e11f3`
+- `Fetchly_1.0.3_x64_en-US.msi` — **7,974,912 B**, SHA-256
+  `ddf010f63ed52e80403a2ebfabcb00abd824f213c1ea9ba2f39012cb7148ed08`
 
-Updater signatures (`Fetchly_1.0.1_x64-setup.exe.sig` 436 B, SHA-256
-`5e3bd0ea27273adb8105b3d58b4e077ed8ef71b8ea2753723ea7d583e073d826`;
-`Fetchly_1.0.1_x64_en-US.msi.sig` 436 B, SHA-256
-`f85815e2cb48ffbaa0e464017e9adc91eba8c8c1d2e9465f21ddace65ef5fca3`), all
-release hashes, and historical `1.0.0` artifacts are in
+Updater signatures (`Fetchly_1.0.3_x64-setup.exe.sig` 436 B, SHA-256
+`5bb268764548db5eecc88da9c54c06c7c498cfc1570b80513fad3d7361d76f5`;
+`Fetchly_1.0.3_x64_en-US.msi.sig` 436 B, SHA-256
+`20eaa44365c85a100fc245f00fbdeae1d2896d8eb4b2f83afbbf6ea381f50ae6`), all
+release hashes, and historical `1.0.0`–`1.0.2` artifacts are in
 [docs/release-notes-1.0.md](docs/release-notes-1.0.md#install). Source builds
 produce the same-named installers under
 `target/release/bundle/nsis/` and `target/release/bundle/msi/` in this
 workspace (or `src-tauri/target/release/bundle/{nsis,msi}/` in a standalone
 Tauri layout).
 
-Previously published `1.0.0` artifacts on x64 (built by release workflow run
-`50962508337` on `windows-latest`, **unsigned Authenticode**):
-`Fetchly_1.0.0_x64-setup.exe` (6,397,269 B) and
-`Fetchly_1.0.0_x64_en-US.msi` (7,868,416 B). They remain historical release
-evidence; `1.0.1` is the current published release.
+Previously published `1.0.2` artifacts on x64 (built by release workflow run
+`51218809846` on `windows-latest`, **unsigned Authenticode**):
+`Fetchly_1.0.2_x64-setup.exe` (6,460,599 B) and
+`Fetchly_1.0.2_x64_en-US.msi` (7,970,816 B). Earlier `1.0.1`/`1.0.0` artifacts
+also remain historical release evidence.
 
-**Install and run (published `1.0.1` installers, or substitute the
+**Install and run (published `1.0.3` installers, or substitute the
 `target\release\bundle\...` source-build paths):**
 
 ```powershell
 # NSIS per-user installer (no admin needed; installs to %LOCALAPPDATA%\Fetchly)
-.\Fetchly_1.0.1_x64-setup.exe
+.\Fetchly_1.0.3_x64-setup.exe
 
 # MSI per-machine installer (requires administrator elevation)
-msiexec /i .\Fetchly_1.0.1_x64_en-US.msi
+msiexec /i .\Fetchly_1.0.3_x64_en-US.msi
 ```
 
 Uninstall through **Windows Settings > Apps** (search for Fetchly) or the
@@ -512,15 +526,15 @@ custom `bundle.windows.signCommand`) and verification steps are documented in
    sanitized logs; record all results in
    [docs/qa-matrix.md](docs/qa-matrix.md) Windows columns.
 
-> **Windows verification status:** the current published `1.0.1` installers
-> (`Fetchly_1.0.1_x64-setup.exe` 6,410,279 B and
-> `Fetchly_1.0.1_x64_en-US.msi` 7,888,896 B) were built on GitHub Actions
-> `windows-latest` by release workflow run `51072104013` and published in the
-> [v1.0.1 GitHub Release](https://github.com/samirammar/Fetchly/releases/tag/v1.0.1);
-> historical `Fetchly_1.0.0_x64-setup.exe` / `Fetchly_1.0.0_x64_en-US.msi` remain
-> in the `v1.0.0` release. Both are **unsigned Authenticode** (SmartScreen
-> warning may appear). Earlier static validation covered JSON/schema checks,
-> `cargo check`, `csp_config` 4/4, fmt/clippy, core suite, icons/resources, and
+> **Windows verification status:** the current published `1.0.3` installers
+> (`Fetchly_1.0.3_x64-setup.exe` 6,463,005 B and
+> `Fetchly_1.0.3_x64_en-US.msi` 7,974,912 B) were built on GitHub Actions
+> `windows-latest` by release workflow run `51244566696` and published in the
+> [v1.0.3 GitHub Release](https://github.com/samirammar/Fetchly/releases/tag/v1.0.3);
+> historical `1.0.2`, `1.0.1`, and `1.0.0` installers remain in their releases.
+> The installers are **unsigned Authenticode** (SmartScreen warning may appear).
+> Earlier static validation covered JSON/schema checks, `cargo check`,
+> `csp_config` 4/4, fmt/clippy, core suite, icons/resources, and
 > `cargo tauri inspect wix-upgrade-code`. **No clean-machine Windows
 > install/launch/playback/download/uninstall QA has been run** in this headless
 > environment (`WIN NOT RUN` in [docs/qa-matrix.md](docs/qa-matrix.md) §9), and
@@ -597,8 +611,13 @@ on `ubuntu-22.04` 13:40:47→13:51:25 UTC, Windows job on `windows-latest`
 the updated live `latest.json` (`version: "1.0.1"`, `pub_date`
 `2026-12-22T13:57:03.833Z`, 3,898 B, SHA-256
 `5230afc3f122642e6b75aa766fdcb25bbab00399ac1ed3df819f7cc0c7a826b1`, all six
-platform entries). CI runs on `d7564c3` (`51072104157`, `51072092479`) and
-prior `b81cc8b` (`51055441692`) are green. Signing key policy, release steps,
+platform entries). Later runs `51218809846` and `51244566696` **success**
+published [v1.0.2](https://github.com/samirammar/Fetchly/releases/tag/v1.0.2)
+and [v1.0.3](https://github.com/samirammar/Fetchly/releases/tag/v1.0.3) (the
+live `latest.json` now reports `version: "1.0.3"`, all six platform entries).
+CI runs on `e3c6298` (`51244566669`, `51244556590`) and prior commits
+`acdfff5` (`51238234398`), `6304bb9` (`51223926256`), and `d7564c3`
+(`51072104157`, `51072092479`) are green. Signing key policy, release steps,
 verification evidence, and limits are in
 [docs/updater.md](docs/updater.md).
 
@@ -653,16 +672,17 @@ filesystem/download data or secrets, and IPC remains ACL-gated.
 - **Manual platform QA is still pending:** automated tests are offline; real
   Windows/Linux WebView playback, native pickers, clipboard, OS file-manager
   actions, OS notifications, and local media decoding/seeking/fullscreen are
-  checked during manual release QA. The published `1.0.1` and historical `1.0.0`
-  Linux `.deb`/AppImage were built on GitHub Actions `ubuntu-22.04` (glibc 2.35
-  baseline), and the Windows NSIS/MSI installers on `windows-latest` (see
+  checked during manual release QA. The published `1.0.3` and historical
+  `1.0.0`–`1.0.2` Linux `.deb`/AppImage were built on GitHub Actions
+  `ubuntu-22.04` (glibc 2.35 baseline), and the Windows NSIS/MSI installers on
+  `windows-latest` (see
   [docs/release-notes-1.0.md](docs/release-notes-1.0.md) for sizes/SHA-256).
   Clean-machine install/launch/playback/download/uninstall QA on Windows and
   Ubuntu 22.04 remains **NOT RUN** (`WIN NOT RUN`/`GUI NOT RUN` in
   [docs/qa-matrix.md](docs/qa-matrix.md)) and is a remaining blocker for T-706
   and Gate G7.
 - **Windows packages are unsigned Authenticode:** no code-signing certificate is
-  configured, so the published `1.0.0` and `1.0.1` NSIS/MSI installers may
+  configured, so the published `1.0.0`–`1.0.3` NSIS/MSI installers may
   trigger a SmartScreen "Unknown publisher" warning (updater `.sig` files are
   independent minisign signatures); this remains the case unless a certificate
   signing path is applied or unsigned behavior is explicitly accepted. Signing
@@ -674,11 +694,12 @@ filesystem/download data or secrets, and IPC remains ACL-gated.
 - **Linux release build baseline resolved via release workflow:** the T-704
   verification packages built locally on Fedora 44 at `0.1.0` required
   glibc 2.39 (Ubuntu 24.04+) and remain stale non-release artifacts. The
-  published `1.0.1` packages (`Fetchly_1.0.1_amd64.deb` 9,434,988 B,
-  `Fetchly_1.0.1_amd64.AppImage` 87,431,672 B) and historical `1.0.0` packages
-  were built on GitHub Actions `ubuntu-22.04` (glibc 2.35 baseline) in release
-  runs `51072104013` and `50962508337`. Clean-machine Ubuntu 22.04/24.04
-  install/playback/uninstall QA is still **NOT RUN**.
+  published `1.0.3` packages (`Fetchly_1.0.3_amd64.deb` 9,681,912 B,
+  `Fetchly_1.0.3_amd64.AppImage` 87,652,856 B) and historical `1.0.0`–`1.0.2`
+  packages were built on GitHub Actions `ubuntu-22.04` (glibc 2.35 baseline)
+  in release runs `51244566696`, `51218809846`, `51072104013`, and
+  `50962508337`. Clean-machine Ubuntu 22.04/24.04 install/playback/uninstall
+  QA is still **NOT RUN**.
 - **yt-dlp JavaScript runtime / authenticated extraction:** recent `yt-dlp`
   needs a supported JavaScript runtime plus its official `yt-dlp/ejs` solver
   script for authenticated (private/unlisted) extraction. Fetchly enables
@@ -689,12 +710,12 @@ filesystem/download data or secrets, and IPC remains ACL-gated.
   on `PATH` if private metadata/download fails; signed-in public downloads are
   retried without cookies first and keep working without a runtime.
 - **Built-in updates are published; installed-app update remains manual QA:**
-  the signed `v1.0.0` and `v1.0.1` releases and live `latest.json` (now
-  announcing `1.0.1`) are published, and the updater requires explicit approval
-  plus valid signature and signed-version verification before installing; About
-  → Updates can install the signed `1.0.1` release from an installed `1.0.0`
-  build after confirmation. The real installed-app update from `1.0.0` to
-  `1.0.1` on Windows/Ubuntu 22.04 remains **NOT RUN** manual release QA.
+  the signed `v1.0.0`–`v1.0.3` releases and live `latest.json` (now announcing
+  `1.0.3`) are published, and the updater requires explicit approval plus
+  valid signature and signed-version verification before installing; About →
+  Updates can install the signed `1.0.3` release from an installed older build
+  after confirmation. The real installed-app update from `1.0.0`–`1.0.2` to
+  `1.0.3` on Windows/Ubuntu 22.04 remains **NOT RUN** manual release QA.
   External `yt-dlp`/`FFmpeg` are not updated by the app. See
   [docs/updater.md](docs/updater.md).
 - **No live downloads, MP3, subtitles, proxies, or macOS in v1.** Optional
@@ -721,15 +742,13 @@ For full details and the current execution status, see
 
 ## Documentation
 
-- [CHANGELOG.md](CHANGELOG.md) — release history: published `1.0.1` Linux fixes
-  (loopback origin, AppImage engine environment) with artifact checksums, plus
-  the historical `1.0.0` feature summary/checksums and known limitations
-- [docs/release-notes-1.0.md](docs/release-notes-1.0.md) — published `1.0.1`
-  patch notes (what broke in `1.0.0` Linux packages, fixes, local and packaged
-  AppImage verification, remaining manual QA) plus the historical `1.0.0`
-  release record with artifact sizes/SHA-256, install/engine requirements,
-  verification and GitHub release/CI evidence, and remaining manual-QA
-  checklist
+- [CHANGELOG.md](CHANGELOG.md) — release history: published `1.0.3` single-video
+  title fix, `1.0.2` brand/UI/auth/library additions, `1.0.1` Linux fixes, and
+  the historical `1.0.0` feature summary, with release notes
+- [docs/release-notes-1.0.md](docs/release-notes-1.0.md) — published `1.0.3`
+  patch notes and artifact checksums, plus historical `1.0.2`/`1.0.1`/`1.0.0`
+  release records, install/engine requirements, verification and GitHub
+  release/CI evidence, and remaining manual-QA checklist
 - [docs/user-guide.md](docs/user-guide.md) — step-by-step usage: search, watch,
   single/playlist download, queue, library, settings, About/diagnostics,
   updates, notifications, privacy, troubleshooting, known issues
@@ -753,13 +772,14 @@ For full details and the current execution status, see
 - [docs/linux-packaging.md](docs/linux-packaging.md) — Linux bundle
   configuration (including `1.0.1` loopback HTTP origin and AppImage engine
   environment sanitization), build prerequisites, deb/AppImage runtime
-  dependencies, package contents, verification results, published `1.0.1`
+  dependencies, package contents, verification results, published `1.0.3`
   artifacts, and manual QA status
 - [docs/windows-packaging.md](docs/windows-packaging.md) — Windows bundle
   configuration (WebView2 bootstrapper, NSIS/MSI), build prerequisites and
-  commands, signing/SmartScreen notes, published `1.0.1` and historical `1.0.0`
-  release artifacts (unsigned Authenticode), configuration validation results,
-  and the clean Windows verification checklist (Windows manual QA not yet run)
+  commands, signing/SmartScreen notes, published `1.0.3` and historical
+  `1.0.0`–`1.0.2` release artifacts (unsigned Authenticode), configuration
+  validation results, and the clean Windows verification checklist (Windows
+  manual QA not yet run)
 - [docs/dev-environment.md](docs/dev-environment.md) — verified development
   toolchain matrix
 - [docs/poc_report.md](docs/poc_report.md) — Phase 0 PoC findings and Gate G0

@@ -44,7 +44,7 @@ user-installed (backlog T-803).
 | Capabilities | No `updater:` permission is added to `src-tauri/capabilities/default.json`; the UI communicates only through the core commands |
 | UI store | `src/state/update.rs`: `Idle → Checking → UpToDate / Available → Installing → Installed / Error`; one non-blocking startup check per app session; duplicate checks/installs guarded by state + request generations; no auto-install |
 | About UI | Updates section on `#/about`: current version, check status, available version, sanitized selectable release notes, date; **Download & install** opens a confirmation modal with version/notes and **Install update** / **Cancel** |
-| Release workflow | `.github/workflows/release.yml`: `v*` tag push or manual `workflow_dispatch` with a tag input; Ubuntu 22.04 signed deb/AppImage job followed by Windows signed NSIS/MSI job; publishes assets + `.sig` files + `latest.json` to the GitHub Release. Ran successfully as run `50962508337` and published `v1.0.0` (2026-12-22), then as run `51072104013` and published [v1.0.1](https://github.com/samirammar/Fetchly/releases/tag/v1.0.1) (2026-12-22; live `latest.json` now reports `version: "1.0.1"`, all six platform entries). |
+| Release workflow | `.github/workflows/release.yml`: `v*` tag push or manual `workflow_dispatch` with a tag input; Ubuntu 22.04 signed deb/AppImage job followed by Windows signed NSIS/MSI job; publishes assets + `.sig` files + `latest.json` to the GitHub Release. Ran successfully as runs `50962508337` (`v1.0.0`), `51072104013` (`v1.0.1`), `51218809846` (`v1.0.2`), and `51244566696` (`v1.0.3`, current; published 2026-12-23; live `latest.json` reports `version: "1.0.3"`, all six platform entries). |
 
 ### Safety rules in the core
 
@@ -196,7 +196,31 @@ or publish a release with the configured secrets could publish an update.
      each platform's artifact is signed and its trusted comment carries the
      signed version, which the app checks against the announced version
      (`requireSignedVersion`). Protect the repository/release/tag permissions.
-   - **Current published release (`v1.0.1`, verified 2026-12-22):**
+   - **Current published release (`v1.0.3`, verified 2026-12-23):**
+     `.github/workflows/release.yml` run `51244566696` completed
+     **successfully** (created 2026-12-23T04:11:20Z): Linux job `Signed Linux
+     packages (Ubuntu 22.04)` 6m 50s on `ubuntu-22.04`; Windows job `Signed
+     Windows packages (NSIS/MSI)` 7m 9s on `windows-latest`. GitHub Release
+     <https://github.com/samirammar/Fetchly/releases/tag/v1.0.3> was published
+     `2026-12-23T04:17:55Z` (not draft/prerelease; annotated tag `v1.0.3` tag
+     object `cb6cea98…` → commit
+     `e3c62989e2778fd3656a9b46d2f86edc530a5097`). The live manifest was fetched
+     and verified: `version: "1.0.3"`, `pub_date:
+     "2026-12-23T04:25:03.945Z"`, 3,898 B, SHA-256
+     `35af1e5bbeec53728344cf665cfebb94d15739da365ff7a2071ebbf325d8a1fb`, all
+     six platform entries (`linux-x86_64`, `linux-x86_64-appimage`,
+     `linux-x86_64-deb`, `windows-x86_64`, `windows-x86_64-nsis`,
+     `windows-x86_64-msi`) with signature + GitHub asset URL. All nine `v1.0.3`
+     assets (download prefix
+     `https://github.com/samirammar/Fetchly/releases/download/v1.0.3/`) are
+     listed with sizes/SHA-256 in
+     [release-notes-1.0.md](release-notes-1.0.md#published-103-artifacts-verified-2026-12-23).
+     CI runs `51244566669` (`v1.0.3`) and `51244556590` (`main`) on `e3c6298`
+     both completed **success**. Earlier runs `51218809846` (`v1.0.2`) and
+     `51072104013` (`v1.0.1`) also succeeded. Windows installers remain
+     **unsigned Authenticode**. **Real installed-app update e2e and manual
+     packaged QA remain NOT RUN.**
+   - **Historical published release (`v1.0.1`, verified 2026-12-22):**
      `.github/workflows/release.yml` run `51072104013` completed
      **successfully**: Linux job `Signed Linux packages (Ubuntu 22.04)` on
      `ubuntu-22.04` 13:40:47→13:51:25 UTC; Windows job `Signed Windows
@@ -278,15 +302,16 @@ newer release) on a real Windows or Ubuntu 22.04+ machine:
    with a mismatched signed version; installation must fail safely without
    replacing the app and without raw error text in the UI/logs.
 
-As of 2026-12-22 both signed releases are published — `v1.0.0` and `v1.0.1`
-— and the live `latest.json` reports `version: "1.0.1"` with all six platform
-entries, so the installed `1.0.0` → `1.0.1` update path above is testable
-through About → Updates; however, the installed-app end-to-end update test
-remains **NOT RUN** (no real Tauri/WebView run has been executed). Clean-machine
-Windows/Ubuntu manual QA also remains **NOT RUN** (T-706 `🔄 In progress`;
-Gate G7 open). The published `1.0.1` AppImage passed a loopback HTTP server
-smoke, not a real WebView/update test. Automated offline tests cover the
-logic, config, release workflow, and signature rejection below.
+As of 2026-12-23 signed releases `v1.0.0` through `v1.0.3` are published and
+the live `latest.json` reports `version: "1.0.3"` with all six platform
+entries, so the installed-app update paths above (for example `1.0.0`/`1.0.1`/
+`1.0.2` → `1.0.3`) are testable through About → Updates; however, the
+installed-app end-to-end update test remains **NOT RUN** (no real
+Tauri/WebView update run has been executed). Clean-machine Windows/Ubuntu
+manual QA also remains **NOT RUN** (T-706 `🔄 In progress`; Gate G7 open). The
+published `1.0.1` AppImage passed a loopback HTTP server smoke, not a real
+WebView/update test. Automated offline tests cover the logic, config, release
+workflow, and signature rejection below.
 
 ## Updating behavior on each platform
 
@@ -294,7 +319,7 @@ logic, config, release workflow, and signature rejection below.
   installer, launches it in passive mode (visible progress, not silent), and
   the app exits after the installer is launched (`tauri-plugin-updater`
   behavior). A restart is required to run the new version. The published
-  Windows `1.0.0` and `1.0.1` packages are **unsigned Authenticode** (no
+  Windows `1.0.0`–`1.0.3` packages are **unsigned Authenticode** (no
   code-signing certificate configured; SmartScreen warning applies); the updater
   minisign signature is independent and still protects update delivery.
   Clean-machine Windows runtime/updater QA remains NOT RUN.
@@ -405,6 +430,16 @@ The published `Fetchly_1.0.1_amd64.AppImage` passed a packaged loopback HTTP
 server smoke (200 strict-CSP HTML + WASM `200 application/wasm`). Installed
 updater e2e `1.0.0` → `1.0.1` and clean-machine manual QA remain **NOT RUN**.
 
+**`1.0.2` and `1.0.3` publication (2026-12-23; update code unchanged):**
+offline verification for `1.0.3` passed with `fetchly-shared` 43, `fetchly`
+core 535 (368 lib + 167 integration), `fetchly-ui` 276,
+`fetchly-fake-engine` 39; `updater_config` 5/5 remains green;
+`cargo fmt --check`, workspace clippy, WASM check, and `trunk build` passed.
+Release workflow run `51218809846` **success** published `v1.0.2` (live
+manifest reported `1.0.2`), and run `51244566696` **success** published
+`v1.0.3` (live `latest.json` reports `1.0.3` with all six platform entries). Installed updater e2e from `1.0.0`/`1.0.1`/`1.0.2` to
+`1.0.3` and clean-machine manual QA remain **NOT RUN**.
+
 ## Troubleshooting
 
 - **Release workflow fails with `failed to decode secret key: incorrect updater
@@ -419,7 +454,7 @@ updater e2e `1.0.0` → `1.0.1` and clean-machine manual QA remain **NOT RUN**.
   workflow for the intended tag. Never log the secret or private key.
 - **“Couldn't check for updates”** — GitHub Releases was unreachable or no
   release exists yet; check connectivity, retry from About, or wait for a
-  published `latest.json`. The live manifest reports `1.0.1` at the endpoint
+  published `latest.json`. The live manifest reports `1.0.3` at the endpoint
   above.
 - **“Couldn't install the update” / verification error** — the manifest/version
   changed, the artifact signature or signed version did not verify, the release
@@ -435,6 +470,6 @@ updater e2e `1.0.0` → `1.0.1` and clean-machine manual QA remain **NOT RUN**.
 - **No update shown** — the running version is equal to or newer than the
   release, the endpoint has no newer release, or release was not published as
   the latest GitHub Release. Equal/older versions are ignored. As of
-  2026-12-22 the live manifest reports `1.0.1`, so the published `1.0.0` app
-  should see the signed `1.0.1` update offer (the real installed-app update
-  e2e remains NOT RUN; see the manual checklist above).
+  2026-12-23 the live manifest reports `1.0.3`, so published older builds
+  (`1.0.0`–`1.0.2`) should see the signed `1.0.3` update offer (the real
+  installed-app update e2e remains NOT RUN; see the manual checklist above).
